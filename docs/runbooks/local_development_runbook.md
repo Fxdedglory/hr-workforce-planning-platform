@@ -74,7 +74,10 @@ The preflight checks for:
 
 - Forbidden container and uv lock files.
 - Generated data accidentally placed in tracked source paths.
-- Simple secret-like patterns in text files.
+- Generated data accidentally staged for commit.
+- Secret-like patterns in working tree and staged text files.
+- Required docs, DDL, and startup helper files.
+- Frontend build inputs and build script readiness.
 
 ## Backend
 
@@ -103,6 +106,42 @@ Invoke-RestMethod `
 
 These actions run against local CSV/JSON simulator storage.
 
+## Optional PostgreSQL Mode
+
+CSV remains the default and is the only storage mode required for local tests.
+When you already have a PostgreSQL database available, set:
+
+```powershell
+$env:SIMULATOR_STORAGE_BACKEND = "postgresql"
+$env:SIMULATOR_DATABASE_URL = "postgresql://<user>:<password>@<host>:5432/<database>"
+```
+
+Initialize the optional source schema:
+
+```powershell
+python scripts/init_postgresql_database.py --database-url $env:SIMULATOR_DATABASE_URL
+```
+
+Generate CSV seed data and load it into PostgreSQL:
+
+```powershell
+python scripts/load_seed_data_to_postgresql.py `
+  --database-url $env:SIMULATOR_DATABASE_URL `
+  --output-root data\synthetic `
+  --generate-first
+```
+
+Export a database-backed batch:
+
+```powershell
+python scripts/export_postgresql_batches.py `
+  --database-url $env:SIMULATOR_DATABASE_URL `
+  --export-root data\synthetic\exports `
+  --batch-id pg_smoke_batch
+```
+
+Do not commit the connection string or database exports.
+
 ## Frontend
 
 Run:
@@ -120,6 +159,15 @@ http://localhost:5173
 ```
 
 The UI reads the FastAPI endpoints when the backend is running and falls back to an offline preview state when it is not.
+
+For local split frontend/backend development, set:
+
+```powershell
+$env:VITE_SIMULATOR_API_BASE_URL = "http://127.0.0.1:8000"
+```
+
+For same-origin hosting through FastAPI, leave `VITE_SIMULATOR_API_BASE_URL`
+empty during the frontend build.
 
 ## Data Generation
 
@@ -171,6 +219,21 @@ python scripts/export_source_batches.py
 ```
 
 Continuous mutation is implemented for local CSV/JSON mode. Larger scenario tuning and richer schema drift remain future milestones.
+
+## App Service Startup Helper
+
+After building the frontend, FastAPI can serve the built React app:
+
+```powershell
+cd app/frontend
+npm run build
+cd ..\..
+$env:SIMULATOR_SERVE_FRONTEND = "true"
+python scripts/start_app_service.py
+```
+
+The helper uses `PORT` when it is supplied by App Service and otherwise falls
+back to `SIMULATOR_API_PORT`.
 
 ## Generated Data Rules
 

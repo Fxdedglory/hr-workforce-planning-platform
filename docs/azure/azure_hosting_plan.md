@@ -8,9 +8,9 @@ This document records simple Azure hosting readiness for a later pass. It does n
 
 | Component | Preferred Azure option | Notes |
 | --- | --- | --- |
-| Backend API | Azure App Service | Host FastAPI with a startup command such as `uvicorn app.backend.main:app --host 0.0.0.0 --port $PORT` |
-| Frontend | Same App Service or static hosting option | Decide later based on deployment simplicity |
-| Persistence | Azure Database for PostgreSQL | Optional future mode; CSV/JSON remains default locally |
+| Backend API | Azure App Service | Host FastAPI with `python scripts/start_app_service.py` |
+| Frontend | Same App Service | Build React with Vite and let FastAPI serve `app/frontend/dist` when `SIMULATOR_SERVE_FRONTEND=true` |
+| Persistence | CSV/JSON by default, Azure Database for PostgreSQL optional | Use PostgreSQL only when durable database state is needed |
 | Exports/logs | Azure Storage | Optional for batch exports and durable logs |
 | Observability | Application Insights | Optional simple telemetry |
 
@@ -20,16 +20,17 @@ This repository currently contains:
 
 - App settings plan.
 - Runtime configuration variables.
-- Local-first storage abstraction.
+- Local-first storage abstraction with optional PostgreSQL mode.
 - API and frontend scaffolds.
 - Preflight guardrails.
+- App Service startup helper.
 
 This repository does not currently contain:
 
 - Azure resource provisioning.
-- Cloud deployment scripts.
+- Resource deployment scripts.
 - Production auth.
-- Managed database migrations.
+- Managed database migrations beyond the optional source DDL.
 - Cloud storage upload implementation.
 
 ## App Service Notes
@@ -42,6 +43,8 @@ Future App Service setup should:
 - Use external storage or PostgreSQL if generated data must persist beyond App Service instance lifecycle.
 - Configure CORS only for the selected frontend origin.
 - Enable Application Insights if available and simple.
+- Use `python scripts/start_app_service.py` as the startup command.
+- Build the frontend before deployment if serving the admin UI from FastAPI.
 
 ## Quota Warning
 
@@ -70,13 +73,17 @@ Before any Azure deployment pass:
 - Run frontend build if dependencies are installed.
 - Confirm no secrets are committed.
 
-## App Startup Concept
+## App Startup
 
-Future backend startup command:
+Recommended App Service startup command:
 
 ```text
-uvicorn app.backend.main:app --host 0.0.0.0 --port $PORT
+python scripts/start_app_service.py
 ```
 
-Future frontend strategy should be selected after the admin UI is connected to the API. For the first pass, Vite is local development only.
+The helper reads `PORT`, starts FastAPI on `0.0.0.0`, and enables static
+frontend serving when `SIMULATOR_SERVE_FRONTEND=true`.
 
+For a same-origin App Service deployment, build the UI with no
+`VITE_SIMULATOR_API_BASE_URL` value or set it to an empty string. For split
+frontend/API hosting, set it to the public API base URL during the Vite build.

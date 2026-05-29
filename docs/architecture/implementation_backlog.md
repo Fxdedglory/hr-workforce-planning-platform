@@ -1,6 +1,6 @@
 # Implementation Backlog
 
-This backlog is intentionally staged. The current implementation includes the first working local simulator pass, with row-level continuous activity and optional PostgreSQL mode still deferred.
+This backlog is intentionally staged. The current implementation includes the first working local simulator pass, row-level continuous activity, optional PostgreSQL persistence, and App Service readiness scaffolding.
 
 ## Milestone 0: First-Pass Docs and Scaffold
 
@@ -86,9 +86,6 @@ Completed:
 - Support explicit infinite mode opt-in.
 - Support stop-file shutdown.
 - Track continuous logs and status metadata.
-
-- Implement `scripts/generate_incremental_events.py`.
-- Support daily increments, late-arriving records, historical corrections, retro pay, benefit changes, timecard corrections, and forecast version updates.
 - Track batch metadata, extraction timestamps, and freshness state.
 
 Acceptance:
@@ -149,25 +146,36 @@ Acceptance:
 
 ## Milestone 8: Optional PostgreSQL Mode
 
-Goals:
+Status: implemented as an optional mode.
+
+Completed:
 
 - Add PostgreSQL storage adapter while keeping CSV/JSON as default.
-- Add source DDL and migration notes.
+- Add source DDL and persistence notes.
+- Add database initialization script.
+- Add seed CSV load script.
+- Add database-backed export batch script.
+- Add PostgreSQL health details when the API is configured for database mode.
 - Keep local tests independent of PostgreSQL.
 
 Acceptance:
 
 - `SIMULATOR_STORAGE_BACKEND=csv` remains the default.
-- `SIMULATOR_STORAGE_BACKEND=postgres` can be enabled later with `SIMULATOR_DATABASE_URL`.
+- `SIMULATOR_STORAGE_BACKEND=postgresql` can be enabled with `SIMULATOR_DATABASE_URL`.
+- PostgreSQL is not required for local smoke tests.
 
 ## Milestone 9: Azure Readiness
 
-Goals:
+Status: implemented as deployment readiness documentation and startup support.
+
+Completed:
 
 - Add App Service deployment notes.
 - Add app settings checklist.
 - Add Application Insights notes.
 - Add quota and naming checks.
+- Add FastAPI static frontend serving support.
+- Add `scripts/start_app_service.py`.
 
 Acceptance:
 

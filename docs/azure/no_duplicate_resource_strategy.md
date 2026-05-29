@@ -31,6 +31,7 @@ Before creating any resource later:
 - List existing resource groups matching the project prefix.
 - List existing App Service plans in the target region.
 - Check quota for the target SKU.
+- Treat the prior ERP simulator App Service quota blocker as a stop-and-check warning before creating anything.
 - Check whether an existing plan can host the simulator safely.
 - Check whether a PostgreSQL server already exists for this portfolio environment.
 - Check whether existing storage can be reused without mixing unrelated data.
@@ -56,4 +57,3 @@ Stop before provisioning if:
 - Required app settings are not known.
 - Secret handling has not been decided.
 - The repository contains generated data or secrets.
-

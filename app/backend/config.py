@@ -20,6 +20,8 @@ class Settings:
     data_root: Path = Path(os.getenv("SIMULATOR_DATA_ROOT", "data/synthetic"))
     export_root: Path = Path(os.getenv("SIMULATOR_EXPORT_ROOT", "data/synthetic/exports"))
     database_url: str = os.getenv("SIMULATOR_DATABASE_URL", "")
+    serve_frontend: bool = _as_bool(os.getenv("SIMULATOR_SERVE_FRONTEND"), False)
+    frontend_dist: Path = Path(os.getenv("SIMULATOR_FRONTEND_DIST", "app/frontend/dist"))
     random_seed: int = int(os.getenv("SIMULATOR_RANDOM_SEED", "20260529"))
     default_company_code: str = os.getenv("SIMULATOR_DEFAULT_COMPANY_CODE", "EGN-CDMO")
     fiscal_year_start_month: int = int(os.getenv("SIMULATOR_FISCAL_YEAR_START_MONTH", "1"))

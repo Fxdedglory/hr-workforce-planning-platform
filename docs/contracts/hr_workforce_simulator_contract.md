@@ -9,7 +9,7 @@ The simulator should feel like two enterprise SaaS sources:
 - ADP-like workforce operations system.
 - Workday Adaptive-like planning system.
 
-The first working implementation writes CSV source tables locally, JSON run metadata, JSON validation metadata, and timestamped export batches.
+The working implementation writes CSV source tables locally, JSON run metadata, JSON validation metadata, and timestamped export batches. Optional PostgreSQL mode can persist the same source rows as JSONB payloads while preserving CSV as the default local mode.
 
 ## Global Record Contract
 
@@ -64,6 +64,27 @@ Implemented export manifests include:
 - `row_count`
 - per-file row counts
 - per-file SHA-256 checksums
+
+Optional PostgreSQL-backed exports must use the same manifest shape and batch
+folder layout.
+
+## Persistence Contract
+
+Default persistence:
+
+- `SIMULATOR_STORAGE_BACKEND=csv`
+- CSV source tables under `data/synthetic/adp` and `data/synthetic/workday_adaptive`
+- JSON metadata under `data/synthetic/metadata`
+- Export batches under `data/synthetic/exports`
+
+Optional PostgreSQL persistence:
+
+- `SIMULATOR_STORAGE_BACKEND=postgresql`
+- `SIMULATOR_DATABASE_URL` must be supplied outside source control
+- Source rows are stored in `adp_like` and `workday_adaptive_like` schemas
+- Metadata is stored in `simulator_metadata`
+- Source row payloads are JSONB to preserve source-style schema drift
+- PostgreSQL is not required for local automated tests
 
 ## ADP-Like Domains
 
@@ -127,6 +148,7 @@ Current implementation status:
 - Validation is implemented.
 - Export batch creation is implemented.
 - Run history is implemented under generated metadata.
+- Optional PostgreSQL DDL, seed loading, database export, and API health support are implemented.
 - Richer schema drift scenarios remain a future milestone.
 
 ## Confirmation Gates

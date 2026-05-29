@@ -1,4 +1,6 @@
-const API_BASE_URL = import.meta.env.VITE_SIMULATOR_API_BASE_URL || 'http://127.0.0.1:8000';
+const configuredApiBaseUrl = import.meta.env.VITE_SIMULATOR_API_BASE_URL;
+const API_BASE_URL =
+  configuredApiBaseUrl === undefined ? '' : configuredApiBaseUrl.replace(/\/$/, '');
 
 const endpoints = {
   health: '/api/health',

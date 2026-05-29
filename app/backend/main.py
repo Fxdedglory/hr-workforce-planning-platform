@@ -10,6 +10,8 @@ from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from .config import settings
 from .storage import SourceStorage
@@ -64,6 +66,23 @@ def _pct(numerator: float, denominator: float) -> str:
 
 def _table(domain: str, table_name: str, limit: int, offset: int) -> dict[str, Any]:
     return storage.read_table(domain, table_name, limit=limit, offset=offset)
+
+
+def _postgres_enabled() -> bool:
+    return storage.backend == "postgresql"
+
+
+def _sync_postgres_from_csv() -> None:
+    if not _postgres_enabled():
+        return
+    from scripts.load_seed_data_to_postgresql import load_csv_root_to_postgresql
+
+    load_csv_root_to_postgresql(
+        database_url=settings.database_url,
+        root=settings.data_root,
+        replace=True,
+        initialize=True,
+    )
 
 
 def _dashboard_metrics() -> dict[str, Any]:
@@ -132,11 +151,16 @@ def _source_freshness_payload() -> dict[str, Any]:
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
+    storage_health = storage.health().__dict__
+    health_status = "ok"
+    if storage.backend == "postgresql" and storage_health.get("database_status") != "ok":
+        health_status = "degraded"
     return {
-        "status": "ok",
+        "status": health_status,
         "service": "hr-workforce-simulator",
         "timestamp_utc": _now_iso(),
-        "storage": storage.health().__dict__,
+        "storage": storage_health,
+        "active_storage_backend": storage.backend,
         "data_status": _source_freshness_payload()["status"],
     }
 
@@ -145,9 +169,13 @@ def health() -> dict[str, Any]:
 def simulator_config() -> dict[str, Any]:
     return {
         "environment": settings.simulator_env,
-        "storage_backend": settings.storage_backend,
+        "storage_backend": storage.backend,
         "data_root": str(settings.data_root),
         "export_root": str(settings.export_root),
+        "database_url_configured": bool(settings.database_url),
+        "serve_frontend": settings.serve_frontend,
+        "frontend_dist": str(settings.frontend_dist),
+        "cors_origins": list(settings.cors_origins),
         "default_company_code": settings.default_company_code,
         "fiscal_year_start_month": settings.fiscal_year_start_month,
         "require_confirmation": settings.require_confirmation,
@@ -173,9 +201,7 @@ def generation_status() -> dict[str, Any]:
 
 @app.get("/api/generation/runs")
 def generation_runs() -> dict[str, Any]:
-    from scripts.simulator_common import read_run_history
-
-    runs = read_run_history(settings.data_root)
+    runs = storage.read_run_history()
     return {"runs": list(reversed(runs)), "status": "ok" if runs else "no_data"}
 
 
@@ -190,7 +216,13 @@ def generation_seed(x_confirm_generation: str | None = Header(default=None)) -> 
     from scripts.simulator_generator import generate_all
 
     result = generate_all(seed=settings.random_seed, root=settings.data_root)
-    return {"status": "completed", "action": "seed_generation", "row_counts": result["status"]["row_counts"]}
+    _sync_postgres_from_csv()
+    return {
+        "status": "completed",
+        "action": "seed_generation",
+        "storage_backend": storage.backend,
+        "row_counts": result["status"]["row_counts"],
+    }
 
 
 @app.post("/api/generation/incremental")
@@ -201,7 +233,14 @@ def generation_incremental(
     from scripts.incremental_mutations import run_incremental
 
     result = run_incremental(seed=settings.random_seed, root=settings.data_root, scale=1)
-    return {"status": "completed", "action": "incremental_generation", "action_count": result["action_count"], "actions": result["actions"]}
+    _sync_postgres_from_csv()
+    return {
+        "status": "completed",
+        "action": "incremental_generation",
+        "storage_backend": storage.backend,
+        "action_count": result["action_count"],
+        "actions": result["actions"],
+    }
 
 
 @app.post("/api/generation/validate")
@@ -226,6 +265,14 @@ def generation_export(
     _require_confirmation(x_confirm_generation)
     from scripts.export_source_batches import create_export_batch
 
+    if _postgres_enabled():
+        from scripts.export_postgresql_batches import create_postgresql_export_batch
+
+        return create_postgresql_export_batch(
+            database_url=settings.database_url,
+            export_root_override=settings.export_root,
+            batch_id=batch_id,
+        )
     return create_export_batch(root=settings.data_root, export_root_override=settings.export_root, batch_id=batch_id)
 
 
@@ -416,3 +463,22 @@ def schema_drift() -> dict[str, Any]:
         "enabled": settings.allow_schema_drift,
         "planned_modes": ["nullable_column_addition", "enum_expansion", "late_field_population"],
     }
+
+
+frontend_dist = settings.frontend_dist
+if settings.serve_frontend and frontend_dist.exists():
+    assets_path = frontend_dist / "assets"
+    if assets_path.exists():
+        app.mount("/assets", StaticFiles(directory=assets_path), name="frontend-assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_frontend(full_path: str) -> FileResponse:
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Not found")
+        requested_path = frontend_dist / full_path
+        if requested_path.is_file():
+            return FileResponse(requested_path)
+        index_path = frontend_dist / "index.html"
+        if not index_path.exists():
+            raise HTTPException(status_code=404, detail="Frontend build not found")
+        return FileResponse(index_path)

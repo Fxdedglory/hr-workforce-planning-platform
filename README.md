@@ -6,14 +6,15 @@ This repository is the source-system side only. It is designed to generate reali
 
 ## Simulator Status
 
-This repo now includes a first working local simulator pass. It generates deterministic ADP-like and Workday Adaptive-like CSV source data, validates generated relationships, creates export batches, exposes FastAPI read endpoints, and provides a React/Vite admin dashboard.
+This repo now includes a working local simulator pass. It generates deterministic ADP-like and Workday Adaptive-like CSV source data, validates generated relationships, creates export batches, exposes FastAPI read endpoints, provides a React/Vite admin dashboard, and includes optional PostgreSQL persistence for source-system testing.
 
 Current scope:
 
 - ADP-like HR, payroll, time, labor, benefits, and worker lifecycle source domains.
 - Workday Adaptive-like workforce planning, headcount, labor budget, and scenario planning domains.
 - Local file-based simulator storage using CSV/JSON under `data/synthetic`.
-- FastAPI backend using local CSV/JSON storage.
+- Optional PostgreSQL persistence using JSONB source payload tables.
+- FastAPI backend using a storage abstraction with CSV as the default.
 - React/Vite admin UI with simulator sections and dashboard metrics.
 - Azure hosting readiness notes for simple App Service deployment later.
 - Future handoff notes for the downstream data platform.
@@ -110,7 +111,7 @@ python scripts/validate_hr_data.py
 python scripts/export_source_batches.py
 ```
 
-Run the backend scaffold:
+Run the backend:
 
 ```powershell
 uvicorn app.backend.main:app --reload
@@ -124,7 +125,7 @@ npm install
 npm run dev
 ```
 
-The frontend expects the backend at `http://127.0.0.1:8000` unless `VITE_SIMULATOR_API_BASE_URL` is configured.
+For local split frontend/backend development, set `VITE_SIMULATOR_API_BASE_URL` to the backend URL. If it is omitted, the frontend uses same-origin API calls, which is useful when FastAPI serves the built React app.
 
 ## Backend API
 
@@ -154,7 +155,7 @@ Route groups:
 - `/api/monitoring/source-freshness`
 - `/api/monitoring/schema-drift`
 
-## Planned Storage Modes
+## Storage Modes
 
 Default local mode:
 
@@ -164,13 +165,22 @@ SIMULATOR_DATA_ROOT=data/synthetic
 SIMULATOR_EXPORT_ROOT=data/synthetic/exports
 ```
 
-Future optional mode:
+Optional PostgreSQL mode:
 
 ```text
-SIMULATOR_DATABASE_URL=
+SIMULATOR_STORAGE_BACKEND=postgresql
+SIMULATOR_DATABASE_URL=postgresql://<user>:<password>@<host>:5432/<database>
 ```
 
-PostgreSQL must not be required for local tests.
+PostgreSQL is optional and is not required for local tests. Initialize and load it only when you have an existing database available:
+
+```powershell
+python scripts/init_postgresql_database.py --database-url $env:SIMULATOR_DATABASE_URL
+python scripts/load_seed_data_to_postgresql.py --database-url $env:SIMULATOR_DATABASE_URL --generate-first
+python scripts/export_postgresql_batches.py --database-url $env:SIMULATOR_DATABASE_URL --batch-id pg_smoke_batch
+```
+
+The DDL lives at `sql/source_ddl/hr_source_postgresql.sql`. It stores each source row as a JSONB payload plus source metadata columns so controlled schema drift remains easy to simulate.
 
 ## Implemented Local Scripts
 
@@ -181,6 +191,10 @@ scripts/generate_workday_adaptive_planning_data.py
 scripts/generate_incremental_events.py
 scripts/validate_hr_data.py
 scripts/export_source_batches.py
+scripts/init_postgresql_database.py
+scripts/load_seed_data_to_postgresql.py
+scripts/export_postgresql_batches.py
+scripts/start_app_service.py
 scripts/preflight_check.py
 ```
 
@@ -230,6 +244,21 @@ data/synthetic/exports
 
 Each batch includes `manifest.json`, row counts, SHA-256 checksums, `generated_at`, `source_system`, and `extraction_batch_id`.
 
+PostgreSQL-backed exports use `scripts/export_postgresql_batches.py` and write the same export folder/manifest shape.
+
+## App Service Packaging
+
+For simple Azure App Service hosting, build the frontend and start FastAPI with:
+
+```powershell
+cd app/frontend
+npm run build
+cd ..\..
+python scripts/start_app_service.py
+```
+
+The startup helper reads `PORT`, binds to `0.0.0.0`, and can serve `app/frontend/dist` when `SIMULATOR_SERVE_FRONTEND=true`.
+
 ## Run History
 
 Run metadata is written under ignored local metadata paths:
@@ -253,6 +282,7 @@ These files are generated runtime state and are not committed.
 
 - [Project overview](docs/architecture/project_overview.md)
 - [Implementation backlog](docs/architecture/implementation_backlog.md)
+- [Persistence strategy](docs/architecture/persistence_strategy.md)
 - [Simulator contract](docs/contracts/hr_workforce_simulator_contract.md)
 - [ADP-like domain model](docs/mappings/adp_like_domain_model.md)
 - [Workday Adaptive-like domain model](docs/mappings/workday_adaptive_like_domain_model.md)
