@@ -133,7 +133,11 @@ def add_source_metadata(
     record_status: str = "active",
 ) -> dict[str, Any]:
     enriched = dict(row)
+    source_record_id = enriched.get("source_record_id")
+    if source_record_id is None:
+        source_record_id = next((enriched[key] for key in enriched if key.endswith("_id")), "")
     enriched.setdefault("source_system", source_system)
+    enriched.setdefault("source_record_id", str(source_record_id))
     enriched.setdefault("created_at", created_at)
     enriched.setdefault("updated_at", updated_at)
     enriched.setdefault("extracted_at", extracted_at)

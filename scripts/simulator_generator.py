@@ -1382,6 +1382,7 @@ def generate_adaptive(
             with_meta(
                 {
                     "planning_period_id": f"PER-2026-{month:02d}",
+                    "period_name": f"2026-{month:02d}",
                     "fiscal_year": "2026",
                     "fiscal_quarter": f"Q{((month - 1) // 3) + 1}",
                     "fiscal_month": f"{month:02d}",

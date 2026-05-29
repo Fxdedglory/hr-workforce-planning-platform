@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 from collections import defaultdict
 from math import isclose
 from pathlib import Path
@@ -55,6 +56,27 @@ def _load_tables(root: Path) -> dict[str, list[dict[str, str]]]:
         **{table: read_table("adp", table, root) for table in ADP_TABLES},
         **{table: read_table("workday_adaptive", table, root) for table in ADAPTIVE_TABLES},
     }
+
+
+EXPECTED_SITE_IDS = {
+    "SITE-ALACHUA",
+    "SITE-WLAF",
+    "SITE-EP",
+    "SITE-GLENCOE",
+    "SITE-NEUNK",
+    "SITE-GLASGOW",
+    "SITE-MARTON",
+}
+
+COMMON_METADATA_FIELDS = {
+    "source_system",
+    "source_record_id",
+    "created_at",
+    "updated_at",
+    "extracted_at",
+    "ingestion_batch_id",
+}
+VALID_SOURCE_SYSTEMS = {"adp_like", "workday_adaptive_like"}
 
 
 def validate_required_files(root: Path) -> list[dict[str, str]]:
@@ -272,6 +294,73 @@ def validate_plan_actual(tables: dict[str, list[dict[str, str]]]) -> list[dict[s
     return issues
 
 
+def validate_enterprise_integration_contract(tables: dict[str, list[dict[str, str]]]) -> list[dict[str, str]]:
+    issues: list[dict[str, str]] = []
+    adp_site_ids = {row["site_id"] for row in tables["adp_sites"]}
+    adaptive_site_ids = {
+        row["source_site_id"]
+        for row in tables["adaptive_departments"]
+        if row.get("source_site_id")
+    }
+    if adp_site_ids != EXPECTED_SITE_IDS:
+        issues.append(
+            _issue(
+                "error",
+                "enterprise_site_alignment",
+                f"ADP sites do not match conformed site ids: missing={sorted(EXPECTED_SITE_IDS - adp_site_ids)} extra={sorted(adp_site_ids - EXPECTED_SITE_IDS)}",
+                "adp_sites",
+            )
+        )
+    if not adaptive_site_ids.issubset(EXPECTED_SITE_IDS):
+        issues.append(
+            _issue(
+                "error",
+                "enterprise_site_alignment",
+                f"Adaptive departments contain non-conformed site ids: {sorted(adaptive_site_ids - EXPECTED_SITE_IDS)}",
+                "adaptive_departments",
+            )
+        )
+
+    for table_name, rows in tables.items():
+        if not rows:
+            continue
+        missing_metadata = COMMON_METADATA_FIELDS - set(rows[0])
+        if missing_metadata:
+            issues.append(
+                _issue(
+                    "error",
+                    "source_metadata",
+                    f"{table_name} missing source metadata columns: {sorted(missing_metadata)}",
+                    table_name,
+                )
+            )
+            continue
+        bad_sources = sorted({row.get("source_system", "") for row in rows} - VALID_SOURCE_SYSTEMS)
+        if bad_sources:
+            issues.append(
+                _issue(
+                    "error",
+                    "source_metadata",
+                    f"{table_name} contains invalid source_system values: {bad_sources}",
+                    table_name,
+                )
+            )
+
+    period_pattern = re.compile(r"^20\d{2}-(0[1-9]|1[0-2])$")
+    for period in tables["adaptive_planning_periods"]:
+        if not period_pattern.match(period.get("period_name", "")):
+            issues.append(
+                _issue(
+                    "error",
+                    "fiscal_period_format",
+                    "Adaptive planning period_name must use YYYY-MM format.",
+                    "adaptive_planning_periods",
+                    period.get("planning_period_id", ""),
+                )
+            )
+    return issues
+
+
 def validate_all(root: Path | None = None) -> dict[str, Any]:
     root = root or data_root()
     validated_at = now_utc_iso()
@@ -286,6 +375,7 @@ def validate_all(root: Path | None = None) -> dict[str, Any]:
         issues.extend(validate_time_and_labor(tables))
         issues.extend(validate_pto(tables))
         issues.extend(validate_plan_actual(tables))
+        issues.extend(validate_enterprise_integration_contract(tables))
     error_count = sum(1 for issue in issues if issue["severity"] == "error")
     warning_count = sum(1 for issue in issues if issue["severity"] == "warning")
     status = "passed" if error_count == 0 else "failed"

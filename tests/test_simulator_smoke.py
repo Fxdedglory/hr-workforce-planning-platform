@@ -32,3 +32,15 @@ def test_generate_validate_export_smoke(tmp_path):
     continuous = run_continuous_generation(interval_seconds=1, cycles=1, seed=42, root=tmp_path)
     assert continuous["status"] == "completed"
     assert continuous["cycles_completed"] == 1
+
+
+def test_enterprise_site_and_metadata_contract(tmp_path):
+    generate_all(root=tmp_path)
+
+    validation = validate_all(root=tmp_path)
+    assert validation["validation_status"] == "passed"
+
+    checks = {issue["check"] for issue in validation["issues"]}
+    assert "enterprise_site_alignment" not in checks
+    assert "source_metadata" not in checks
+    assert "fiscal_period_format" not in checks
