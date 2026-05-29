@@ -5,6 +5,11 @@ const endpoints = {
   config: '/api/simulator/config',
   dashboard: '/api/dashboard/summary',
   generation: '/api/generation/status',
+  runs: '/api/runs',
+  validationLatest: '/api/validation/latest',
+  exportLatest: '/api/exports/latest',
+  continuous: '/api/continuous/status',
+  continuousLogs: '/api/continuous/logs?limit=80',
   workers: '/api/adp/workers?limit=25',
   departments: '/api/adp/departments?limit=50',
   positions: '/api/adp/positions?limit=50',
@@ -43,7 +48,29 @@ export async function loadSimulatorData() {
 }
 
 export async function postGenerationAction(action) {
-  const response = await fetch(`${API_BASE_URL}/api/generation/${action}`, {
+  const pathByAction = {
+    seed: '/api/generation/seed',
+    incremental: '/api/generation/incremental',
+    validate: '/api/generation/validate',
+    export: '/api/generation/export',
+  };
+  const path = pathByAction[action] || `/api/generation/${action}`;
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Confirm-Generation': 'true',
+    },
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(detail || `${response.status} ${response.statusText}`);
+  }
+  return response.json();
+}
+
+export async function postSimulatorAction(path) {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -58,4 +85,3 @@ export async function postGenerationAction(action) {
 }
 
 export { API_BASE_URL };
-

@@ -11,6 +11,7 @@ try:
     from .simulator_common import (
         ADAPTIVE_TABLES,
         ADP_TABLES,
+        append_run_history,
         checksum_file,
         count_rows,
         csv_path,
@@ -23,6 +24,7 @@ except ImportError:  # pragma: no cover - supports direct script execution.
     from simulator_common import (
         ADAPTIVE_TABLES,
         ADP_TABLES,
+        append_run_history,
         checksum_file,
         count_rows,
         csv_path,
@@ -81,6 +83,21 @@ def create_export_batch(
     }
     write_json(batch_root / "manifest.json", manifest)
     write_json(exports_root / "latest_manifest.json", manifest)
+    append_run_history(
+        {
+            "run_id": extraction_batch_id,
+            "run_type": "export",
+            "mode": "batch",
+            "status": "completed",
+            "generated_at": generated_at,
+            "row_count": manifest["row_count"],
+            "table_count": manifest["file_count"],
+            "errors": 0,
+            "warnings": 0,
+            "extraction_batch_id": extraction_batch_id,
+        },
+        root,
+    )
     return manifest
 
 

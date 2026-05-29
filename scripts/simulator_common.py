@@ -180,6 +180,17 @@ def read_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def read_json_list(path: Path) -> list[dict[str, Any]]:
+    if not path.exists():
+        return []
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(payload, list):
+        return payload
+    if isinstance(payload, dict) and isinstance(payload.get("runs"), list):
+        return payload["runs"]
+    return []
+
+
 def count_rows(path: Path) -> int:
     return len(read_csv(path))
 
@@ -217,6 +228,24 @@ def write_generation_status(payload: dict[str, Any], root: Path | None = None) -
     return status_path
 
 
+def run_history_path(root: Path | None = None) -> Path:
+    return metadata_root(root) / "run_history.json"
+
+
+def append_run_history(payload: dict[str, Any], root: Path | None = None) -> Path:
+    path = run_history_path(root)
+    rows = read_json_list(path)
+    rows.append(payload)
+    write_json(path, {"runs": rows[-250:]})
+    return path
+
+
+def read_run_history(root: Path | None = None) -> list[dict[str, Any]]:
+    payload = read_json(run_history_path(root))
+    runs = payload.get("runs", [])
+    return runs if isinstance(runs, list) else []
+
+
 def write_validation_status(payload: dict[str, Any], root: Path | None = None) -> Path:
     status_path = metadata_root(root) / "validation_latest.json"
     write_json(status_path, payload)
@@ -228,4 +257,3 @@ def latest_file_timestamp(paths: Iterable[Path]) -> str | None:
     if not mtimes:
         return None
     return datetime.fromtimestamp(max(mtimes), timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-

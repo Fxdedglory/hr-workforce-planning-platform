@@ -148,6 +148,17 @@ h2 {
   justify-content: flex-end;
 }
 
+input {
+  border: 1px solid #bcc7d1;
+  border-radius: 6px;
+  color: #17202a;
+  font: inherit;
+  font-size: 0.9rem;
+  min-height: 38px;
+  padding: 0.55rem 0.65rem;
+  width: 120px;
+}
+
 .connection {
   align-items: center;
   border: 1px solid #d8e0e7;
@@ -186,6 +197,10 @@ h2 {
   display: grid;
   gap: 0.8rem;
   grid-template-columns: repeat(5, minmax(160px, 1fr));
+}
+
+.kpi-grid.compact {
+  grid-template-columns: repeat(3, minmax(160px, 1fr));
 }
 
 .kpi-card,
@@ -254,6 +269,60 @@ h2 {
   border-bottom: 1px solid #edf1f4;
   justify-content: flex-start;
   padding: 0.85rem 1rem;
+}
+
+.control-form {
+  align-items: end;
+  border-bottom: 1px solid #edf1f4;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+}
+
+.control-form label {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.control-form label span {
+  color: #687682;
+  font-size: 0.76rem;
+  font-weight: 750;
+  text-transform: uppercase;
+}
+
+.metric-strip {
+  display: grid;
+  gap: 0;
+  grid-template-columns: repeat(4, minmax(130px, 1fr));
+}
+
+.metric-strip div {
+  border-right: 1px solid #edf1f4;
+  padding: 0.85rem 1rem;
+}
+
+.metric-strip div:last-child {
+  border-right: 0;
+}
+
+.metric-strip span,
+.metric-strip strong {
+  display: block;
+}
+
+.metric-strip span {
+  color: #687682;
+  font-size: 0.76rem;
+  font-weight: 750;
+  text-transform: uppercase;
+}
+
+.metric-strip strong {
+  color: #255e70;
+  margin-top: 0.35rem;
+  overflow-wrap: anywhere;
 }
 
 .table-wrap {
@@ -342,6 +411,11 @@ td {
     grid-template-columns: repeat(2, minmax(150px, 1fr));
   }
 
+  .kpi-grid.compact,
+  .metric-strip {
+    grid-template-columns: repeat(2, minmax(150px, 1fr));
+  }
+
   .content-grid,
   .section-grid {
     grid-template-columns: 1fr;
@@ -364,12 +438,15 @@ td {
   }
 
   .actions button,
-  .control-row button {
+  .control-row button,
+  .control-form button {
     flex: 1;
   }
 
   nav,
-  .kpi-grid {
+  .kpi-grid,
+  .kpi-grid.compact,
+  .metric-strip {
     grid-template-columns: 1fr;
   }
 
@@ -378,4 +455,3 @@ td {
     display: grid;
   }
 }
-

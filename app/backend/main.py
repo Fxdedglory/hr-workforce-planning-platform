@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, Query, status
@@ -163,14 +166,22 @@ def dashboard_summary() -> dict[str, Any]:
 def generation_status() -> dict[str, Any]:
     status_payload = storage.read_metadata("generation_status.json")
     if status_payload:
+        status_payload["continuous"] = storage.read_metadata("continuous_status.json") or {"status": "stopped"}
         return status_payload
     return {"status": "no_data", "last_run": None, "next_steps": ["Run scripts/generate_seed_data.py"]}
 
 
 @app.get("/api/generation/runs")
 def generation_runs() -> dict[str, Any]:
-    latest = storage.read_metadata("generation_status.json")
-    return {"runs": [latest] if latest else [], "status": "ok" if latest else "no_data"}
+    from scripts.simulator_common import read_run_history
+
+    runs = read_run_history(settings.data_root)
+    return {"runs": list(reversed(runs)), "status": "ok" if runs else "no_data"}
+
+
+@app.get("/api/runs")
+def all_runs() -> dict[str, Any]:
+    return generation_runs()
 
 
 @app.post("/api/generation/seed")
@@ -187,16 +198,10 @@ def generation_incremental(
     x_confirm_generation: str | None = Header(default=None),
 ) -> dict[str, Any]:
     _require_confirmation(x_confirm_generation)
-    from scripts.simulator_common import write_json
+    from scripts.incremental_mutations import run_incremental
 
-    payload = {
-        "status": "planned_ready",
-        "action": "incremental_generation_metadata",
-        "timestamp_utc": _now_iso(),
-        "note": "Seed generator is implemented; row-level incremental mutation engine is a later milestone.",
-    }
-    write_json(settings.data_root / "metadata" / "incremental_latest.json", payload)
-    return payload
+    result = run_incremental(seed=settings.random_seed, root=settings.data_root, scale=1)
+    return {"status": "completed", "action": "incremental_generation", "action_count": result["action_count"], "actions": result["actions"]}
 
 
 @app.post("/api/generation/validate")
@@ -205,6 +210,105 @@ def generation_validate(x_confirm_generation: str | None = Header(default=None))
     from scripts.validate_hr_data import validate_all
 
     return validate_all(root=settings.data_root)
+
+
+@app.get("/api/validation/latest")
+def validation_latest() -> dict[str, Any]:
+    payload = storage.read_metadata("validation_latest.json")
+    return payload or {"validation_status": "not_run", "issues": []}
+
+
+@app.post("/api/generation/export")
+def generation_export(
+    batch_id: str | None = Query(default=None),
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    from scripts.export_source_batches import create_export_batch
+
+    return create_export_batch(root=settings.data_root, export_root_override=settings.export_root, batch_id=batch_id)
+
+
+@app.get("/api/exports/latest")
+def exports_latest() -> dict[str, Any]:
+    return storage.latest_export_manifest() or {"status": "no_data"}
+
+
+@app.get("/api/continuous/status")
+def continuous_status() -> dict[str, Any]:
+    from scripts.run_continuous_generation import read_continuous_status
+
+    return read_continuous_status(settings.data_root)
+
+
+@app.get("/api/continuous/logs")
+def continuous_logs(limit: int = Query(100, ge=1, le=500)) -> dict[str, Any]:
+    path = Path("logs") / "continuous_generation.log"
+    if not path.exists():
+        return {"status": "no_data", "log_path": str(path), "lines": []}
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return {"status": "ok", "log_path": str(path), "lines": lines[-limit:]}
+
+
+@app.post("/api/continuous/start")
+def continuous_start(
+    interval_seconds: int = Query(5, ge=1),
+    cycles: int = Query(1, ge=1, le=100),
+    seed: int = Query(20260529),
+    scale: int = Query(1, ge=1, le=1),
+    infinite: bool = Query(False),
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    from scripts.run_continuous_generation import MAX_CYCLES, MIN_INTERVAL_SECONDS, read_continuous_status
+
+    if infinite and interval_seconds < MIN_INTERVAL_SECONDS:
+        raise HTTPException(status_code=400, detail=f"Infinite mode requires interval_seconds >= {MIN_INTERVAL_SECONDS}.")
+    if not infinite and cycles > MAX_CYCLES:
+        raise HTTPException(status_code=400, detail=f"Cycles must be <= {MAX_CYCLES}.")
+    if not infinite and cycles > 1 and interval_seconds < MIN_INTERVAL_SECONDS:
+        raise HTTPException(status_code=400, detail=f"More than one cycle requires interval_seconds >= {MIN_INTERVAL_SECONDS}.")
+    current = read_continuous_status(settings.data_root)
+    if current.get("status") == "running":
+        raise HTTPException(status_code=409, detail="Continuous generation is already running.")
+
+    args = [
+        sys.executable,
+        "-m",
+        "scripts.run_continuous_generation",
+        "--interval-seconds",
+        str(interval_seconds),
+        "--cycles",
+        str(cycles),
+        "--seed",
+        str(seed),
+        "--scale",
+        str(scale),
+        "--output-root",
+        str(settings.data_root),
+        "--export-root",
+        str(settings.export_root),
+    ]
+    if infinite:
+        args.append("--infinite")
+    creationflags = subprocess.CREATE_NO_WINDOW if sys.platform.startswith("win") else 0
+    process = subprocess.Popen(args, cwd=Path.cwd(), creationflags=creationflags)
+    return {
+        "status": "started",
+        "pid": process.pid,
+        "interval_seconds": interval_seconds,
+        "cycles": "infinite" if infinite else cycles,
+        "seed": seed,
+        "scale": scale,
+    }
+
+
+@app.post("/api/continuous/stop")
+def continuous_stop(x_confirm_generation: str | None = Header(default=None)) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    from scripts.run_continuous_generation import request_continuous_stop
+
+    return request_continuous_stop(settings.data_root)
 
 
 @app.get("/api/adp/workers")

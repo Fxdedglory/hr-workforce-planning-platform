@@ -75,13 +75,17 @@ Acceptance:
 
 ## Milestone 4: Incremental Activity and Corrections
 
-Status: partial.
+Status: implemented for the first living-source-system pass.
 
 Completed:
 
-- Implement `scripts/generate_incremental_events.py` as a metadata marker for incremental mode.
-
-Remaining:
+- Implement `scripts/generate_incremental_events.py`.
+- Support row-level changes for hires, terminations, transfers, promotions, compensation, manager changes, timecard corrections, PTO, payroll adjustments, training, and Adaptive planning records.
+- Implement `scripts/run_continuous_generation.py`.
+- Support guarded finite continuous cycles.
+- Support explicit infinite mode opt-in.
+- Support stop-file shutdown.
+- Track continuous logs and status metadata.
 
 - Implement `scripts/generate_incremental_events.py`.
 - Support daily increments, late-arriving records, historical corrections, retro pay, benefit changes, timecard corrections, and forecast version updates.

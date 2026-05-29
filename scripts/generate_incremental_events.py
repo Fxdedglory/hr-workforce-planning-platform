@@ -1,31 +1,30 @@
-"""Generate a small deterministic incremental event batch placeholder.
-
-The full continuous activity engine is a later milestone. This first working
-implementation emits metadata that downstream tests can use to confirm that
-incremental behavior is represented separately from seed generation.
-"""
+"""Generate row-level incremental source-system changes."""
 
 from __future__ import annotations
 
+import argparse
+from pathlib import Path
+
 try:
-    from .simulator_common import metadata_root, now_utc_iso, write_json
+    from .incremental_mutations import run_incremental
+    from .simulator_common import data_root
 except ImportError:  # pragma: no cover - supports direct script execution.
-    from simulator_common import metadata_root, now_utc_iso, write_json
+    from incremental_mutations import run_incremental
+    from simulator_common import data_root
 
 
 def main() -> None:
-    payload = {
-        "generation_mode": "incremental",
-        "status": "planned_ready",
-        "generated_at": now_utc_iso(),
-        "notes": [
-            "Seed data generator is implemented.",
-            "Daily incremental row mutation engine remains a later milestone.",
-        ],
-    }
-    path = metadata_root() / "incremental_latest.json"
-    write_json(path, payload)
-    print(f"Wrote incremental generation metadata: {path}")
+    parser = argparse.ArgumentParser(description="Generate incremental HR simulator source changes.")
+    parser.add_argument("--output-root", default=str(data_root()), help="Root folder for generated synthetic data.")
+    parser.add_argument("--seed", type=int, default=20260529, help="Deterministic random seed.")
+    parser.add_argument("--scale", type=int, default=1, help="Dataset scale. Only scale 1 is currently supported.")
+    parser.add_argument("--cycle", type=int, default=1, help="Cycle number used to vary deterministic mutations.")
+    args = parser.parse_args()
+    result = run_incremental(seed=args.seed, root=Path(args.output_root), scale=args.scale, cycle=args.cycle)
+    print(
+        f"Incremental generation {result['generation_run_id']} completed with "
+        f"{result['action_count']} actions."
+    )
 
 
 if __name__ == "__main__":

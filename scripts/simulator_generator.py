@@ -16,11 +16,13 @@ try:
         BASE_EXTRACTED_AT,
         DEFAULT_BATCH_ID,
         add_source_metadata,
+        append_run_history,
         adaptive_root,
         csv_path,
         data_root,
         ensure_data_roots,
         metadata_root,
+        now_utc_iso,
         read_table,
         table_inventory,
         write_csv,
@@ -34,11 +36,13 @@ except ImportError:  # pragma: no cover - supports direct script execution.
         BASE_EXTRACTED_AT,
         DEFAULT_BATCH_ID,
         add_source_metadata,
+        append_run_history,
         adaptive_root,
         csv_path,
         data_root,
         ensure_data_roots,
         metadata_root,
+        now_utc_iso,
         read_table,
         table_inventory,
         write_csv,
@@ -1750,7 +1754,7 @@ def generate_all(seed: int = 20260529, root: Path | None = None, scale: int = 1)
         "generation_run_id": DEFAULT_BATCH_ID,
         "generation_mode": "seed",
         "random_seed": seed,
-        "generated_at": BASE_EXTRACTED_AT,
+        "generated_at": now_utc_iso(),
         "status": "completed",
         "source_systems": ["adp_like", "workday_adaptive_like"],
         "tables_written": inventory,
@@ -1759,6 +1763,21 @@ def generate_all(seed: int = 20260529, root: Path | None = None, scale: int = 1)
     }
     write_generation_status(status, root)
     write_json(metadata_root(root) / "source_freshness.json", status)
+    append_run_history(
+        {
+            "run_id": status["generation_run_id"],
+            "run_type": "generation",
+            "mode": "seed",
+            "status": "completed",
+            "generated_at": status["generated_at"],
+            "row_count": sum(row["row_count"] for row in inventory),
+            "table_count": len(inventory),
+            "errors": 0,
+            "warnings": 0,
+            "extraction_batch_id": "",
+        },
+        root,
+    )
     return {
         "adp": adp_tables,
         "workday_adaptive": adaptive_tables,

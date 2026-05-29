@@ -14,6 +14,8 @@ try:
         ADP_TABLES,
         csv_path,
         data_root,
+        append_run_history,
+        now_utc_iso,
         read_table,
         table_inventory,
         write_validation_status,
@@ -24,6 +26,8 @@ except ImportError:  # pragma: no cover - supports direct script execution.
         ADP_TABLES,
         csv_path,
         data_root,
+        append_run_history,
+        now_utc_iso,
         read_table,
         table_inventory,
         write_validation_status,
@@ -156,7 +160,7 @@ def validate_manager_cycles(tables: dict[str, list[dict[str, str]]]) -> list[dic
 def validate_payroll(tables: dict[str, list[dict[str, str]]]) -> list[dict[str, str]]:
     issues: list[dict[str, str]] = []
     runs = {row["payroll_run_id"] for row in tables["adp_payroll_runs"]}
-    active_workers = {row["worker_id"] for row in tables["adp_workers"] if row["current_status"] == "active"}
+    workers_by_id = {row["worker_id"]: row for row in tables["adp_workers"]}
     lines_by_statement: dict[str, list[dict[str, str]]] = defaultdict(list)
     for line in tables["adp_pay_statement_lines"]:
         lines_by_statement[line["pay_statement_id"]].append(line)
@@ -164,8 +168,13 @@ def validate_payroll(tables: dict[str, list[dict[str, str]]]) -> list[dict[str, 
         statement_id = statement["pay_statement_id"]
         if statement["payroll_run_id"] not in runs:
             issues.append(_issue("error", "payroll_fk", "Pay statement references missing payroll run", "adp_pay_statements", statement_id))
-        if statement["worker_id"] not in active_workers:
-            issues.append(_issue("error", "payroll_fk", "Pay statement belongs to non-active worker", "adp_pay_statements", statement_id))
+        worker = workers_by_id.get(statement["worker_id"])
+        if not worker:
+            issues.append(_issue("error", "payroll_fk", "Pay statement references missing worker", "adp_pay_statements", statement_id))
+        elif worker["current_status"] != "active":
+            termination_date = worker.get("termination_date")
+            if not termination_date or statement["period_end_date"] > termination_date:
+                issues.append(_issue("error", "payroll_fk", "Pay statement falls after worker termination", "adp_pay_statements", statement_id))
         lines = lines_by_statement.get(statement_id, [])
         if not lines:
             issues.append(_issue("error", "payroll_reconciliation", "Pay statement has no lines", "adp_pay_statements", statement_id))
@@ -186,7 +195,7 @@ def validate_payroll(tables: dict[str, list[dict[str, str]]]) -> list[dict[str, 
 
 def validate_time_and_labor(tables: dict[str, list[dict[str, str]]]) -> list[dict[str, str]]:
     issues: list[dict[str, str]] = []
-    active_workers = {row["worker_id"] for row in tables["adp_workers"] if row["current_status"] == "active"}
+    workers_by_id = {row["worker_id"]: row for row in tables["adp_workers"]}
     line_hours: dict[str, float] = defaultdict(float)
     overtime_line_hours: dict[str, float] = defaultdict(float)
     for line in tables["adp_timecard_lines"]:
@@ -195,8 +204,13 @@ def validate_time_and_labor(tables: dict[str, list[dict[str, str]]]) -> list[dic
             overtime_line_hours[line["timecard_id"]] += _as_float(line["hours"])
     for timecard in tables["adp_timecards"]:
         timecard_id = timecard["timecard_id"]
-        if timecard["worker_id"] not in active_workers:
-            issues.append(_issue("error", "timecard_fk", "Timecard belongs to non-active worker", "adp_timecards", timecard_id))
+        worker = workers_by_id.get(timecard["worker_id"])
+        if not worker:
+            issues.append(_issue("error", "timecard_fk", "Timecard references missing worker", "adp_timecards", timecard_id))
+        elif worker["current_status"] != "active":
+            termination_date = worker.get("termination_date")
+            if not termination_date or timecard["period_end_date"] > termination_date:
+                issues.append(_issue("error", "timecard_fk", "Timecard falls after worker termination", "adp_timecards", timecard_id))
         total_hours = _as_float(timecard["total_hours"])
         if total_hours < 0 or total_hours > 120:
             issues.append(_issue("error", "timecard_plausibility", "Timecard hours outside plausible range", "adp_timecards", timecard_id))
@@ -260,6 +274,7 @@ def validate_plan_actual(tables: dict[str, list[dict[str, str]]]) -> list[dict[s
 
 def validate_all(root: Path | None = None) -> dict[str, Any]:
     root = root or data_root()
+    validated_at = now_utc_iso()
     issues: list[dict[str, str]] = []
     issues.extend(validate_required_files(root))
     tables = _load_tables(root)
@@ -275,7 +290,9 @@ def validate_all(root: Path | None = None) -> dict[str, Any]:
     warning_count = sum(1 for issue in issues if issue["severity"] == "warning")
     status = "passed" if error_count == 0 else "failed"
     result = {
+        "validation_run_id": "validation_" + validated_at.replace("-", "").replace(":", "").replace("T", "_").replace("Z", ""),
         "validation_status": status,
+        "validated_at": validated_at,
         "error_count": error_count,
         "warning_count": warning_count,
         "issue_count": len(issues),
@@ -283,6 +300,21 @@ def validate_all(root: Path | None = None) -> dict[str, Any]:
         "table_inventory": table_inventory(root),
     }
     write_validation_status(result, root)
+    append_run_history(
+        {
+            "run_id": result["validation_run_id"],
+            "run_type": "validation",
+            "mode": "validate",
+            "status": status,
+            "generated_at": validated_at,
+            "row_count": sum(row["row_count"] for row in result["table_inventory"]),
+            "table_count": len(result["table_inventory"]),
+            "errors": error_count,
+            "warnings": warning_count,
+            "extraction_batch_id": "",
+        },
+        root,
+    )
     return result
 
 

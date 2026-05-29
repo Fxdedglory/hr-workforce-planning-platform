@@ -120,10 +120,14 @@ The simulator should support:
 Current implementation status:
 
 - Full deterministic seed generation is implemented.
+- Row-level incremental mutation is implemented.
+- Continuous finite-cycle generation is implemented.
+- Explicit infinite mode opt-in is implemented.
+- Stop-file support is implemented.
 - Validation is implemented.
 - Export batch creation is implemented.
-- Incremental metadata marking is implemented.
-- Row-level daily mutation and continuous fake activity remain future milestones.
+- Run history is implemented under generated metadata.
+- Richer schema drift scenarios remain a future milestone.
 
 ## Confirmation Gates
 

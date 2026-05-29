@@ -184,7 +184,41 @@ scripts/export_source_batches.py
 scripts/preflight_check.py
 ```
 
-The incremental script currently writes an incremental metadata marker. Row-level daily mutation remains a later milestone.
+`scripts/generate_incremental_events.py` now applies real row-level changes across ADP-like and Adaptive-like source tables.
+
+Incremental behavior includes:
+
+- New hires.
+- Terminations.
+- Transfers.
+- Promotions.
+- Compensation changes.
+- Manager changes.
+- Timecard corrections.
+- PTO accrual and usage.
+- Payroll adjustments.
+- Training expirations and completions.
+- Adaptive forecast, headcount, labor budget, and variance explanation changes.
+
+Run one incremental cycle:
+
+```powershell
+python scripts/generate_incremental_events.py --output-root data\synthetic --seed 42 --scale 1 --cycle 1
+```
+
+Run continuous generation for one guarded cycle:
+
+```powershell
+python scripts/run_continuous_generation.py `
+  --output-root data\synthetic `
+  --export-root data\synthetic\exports `
+  --seed 42 `
+  --scale 1 `
+  --cycles 1 `
+  --interval-seconds 1
+```
+
+Continuous generation is finite by default. Infinite mode requires explicit `--infinite`, and runs with more than one cycle enforce a minimum interval guardrail.
 
 ## Export Batches
 
@@ -195,6 +229,25 @@ data/synthetic/exports
 ```
 
 Each batch includes `manifest.json`, row counts, SHA-256 checksums, `generated_at`, `source_system`, and `extraction_batch_id`.
+
+## Run History
+
+Run metadata is written under ignored local metadata paths:
+
+```text
+data/synthetic/metadata/generation_status.json
+data/synthetic/metadata/validation_latest.json
+data/synthetic/metadata/run_history.json
+data/synthetic/metadata/continuous_status.json
+```
+
+Continuous logs are written to:
+
+```text
+logs/continuous_generation.log
+```
+
+These files are generated runtime state and are not committed.
 
 ## Documentation Index
 

@@ -136,11 +136,27 @@ python scripts/generate_adp_workforce_data.py
 python scripts/generate_workday_adaptive_planning_data.py
 ```
 
-Write an incremental metadata marker:
+Apply one incremental source-system mutation cycle:
 
 ```powershell
 python scripts/generate_incremental_events.py
 ```
+
+The incremental script applies row-level source changes for hires, terminations, transfers, promotions, compensation, managers, timecards, PTO, payroll, training, and Adaptive planning records.
+
+Run continuous generation for one cycle:
+
+```powershell
+python scripts/run_continuous_generation.py `
+  --output-root data\synthetic `
+  --export-root data\synthetic\exports `
+  --seed 42 `
+  --scale 1 `
+  --cycles 1 `
+  --interval-seconds 1
+```
+
+For more than one cycle, `--interval-seconds` must be at least `5`. Infinite mode requires explicit `--infinite`; use the stop file under `data/synthetic/metadata/STOP_CONTINUOUS` or the API stop endpoint to request shutdown.
 
 Validate local data:
 
@@ -154,7 +170,7 @@ Create an export batch:
 python scripts/export_source_batches.py
 ```
 
-Row-level continuous mutation remains a future milestone.
+Continuous mutation is implemented for local CSV/JSON mode. Larger scenario tuning and richer schema drift remain future milestones.
 
 ## Generated Data Rules
 

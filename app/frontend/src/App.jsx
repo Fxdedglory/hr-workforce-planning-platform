@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { API_BASE_URL, loadSimulatorData, postGenerationAction } from './api.js';
+import { API_BASE_URL, loadSimulatorData, postGenerationAction, postSimulatorAction } from './api.js';
 import { fallbackData } from './mockData.js';
 
 const navItems = [
@@ -140,7 +140,60 @@ function PanelTitle({ title, meta }) {
   );
 }
 
-function Dashboard({ data, actionState, onAction }) {
+function OperationConsole({ data, actionState, onAction, onContinuousStart, onContinuousStop }) {
+  const [cycles, setCycles] = useState(1);
+  const [intervalSeconds, setIntervalSeconds] = useState(5);
+  const latestValidation = data.validationLatest || {};
+  const latestExport = data.exportLatest || {};
+  const continuous = data.continuous || {};
+  const logRows = (data.continuousLogs?.lines || []).slice(-10).map((line, index) => ({ line: index + 1, message: line }));
+  const runRows = (data.runs?.runs || []).slice(0, 8);
+
+  return (
+    <section className="section-stack">
+      <article className="panel wide">
+        <PanelTitle title="Generation Control" meta={actionState || data.generation?.status || 'idle'} />
+        <div className="control-row">
+          <button type="button" className="primary" onClick={() => onAction('seed')}>Generate seed</button>
+          <button type="button" onClick={() => onAction('incremental')}>Run incremental</button>
+          <button type="button" onClick={() => onAction('validate')}>Run validation</button>
+          <button type="button" onClick={() => onAction('export')}>Export batch</button>
+        </div>
+        <div className="control-form">
+          <label>
+            <span>Cycles</span>
+            <input type="number" min="1" max="100" value={cycles} onChange={(event) => setCycles(Number(event.target.value))} />
+          </label>
+          <label>
+            <span>Interval seconds</span>
+            <input type="number" min="5" value={intervalSeconds} onChange={(event) => setIntervalSeconds(Number(event.target.value))} />
+          </label>
+          <button type="button" onClick={() => onContinuousStart({ cycles, intervalSeconds })}>Start continuous</button>
+          <button type="button" onClick={onContinuousStop}>Stop continuous</button>
+        </div>
+        <div className="metric-strip">
+          <div><span>Continuous</span><strong>{continuous.status || 'stopped'}</strong></div>
+          <div><span>Cycles</span><strong>{formatNumber(continuous.cycles_completed || 0)}</strong></div>
+          <div><span>Validation</span><strong>{latestValidation.validation_status || 'not_run'}</strong></div>
+          <div><span>Latest export</span><strong>{latestExport.extraction_batch_id || 'none'}</strong></div>
+        </div>
+      </article>
+
+      <section className="section-grid">
+        <article className="panel">
+          <PanelTitle title="Run History" meta={`${formatNumber(runRows.length)} latest`} />
+          <DataTable rows={runRows} columns={['run_id', 'run_type', 'mode', 'status', 'generated_at', 'row_count']} />
+        </article>
+        <article className="panel">
+          <PanelTitle title="Generation Logs" meta={data.continuousLogs?.status || 'no_data'} />
+          <DataTable rows={logRows} columns={['line', 'message']} />
+        </article>
+      </section>
+    </section>
+  );
+}
+
+function Dashboard({ data, actionState, onAction, onContinuousStart, onContinuousStop }) {
   const dashboard = data.dashboard;
   const kpis = [
     ['Active workers', formatNumber(dashboard.active_workers), 'Current ADP-like status'],
@@ -163,24 +216,15 @@ function Dashboard({ data, actionState, onAction }) {
         ))}
       </section>
 
-      <section className="content-grid">
-        <article className="panel wide">
-          <PanelTitle title="Generation Control" meta={actionState || data.generation?.status || 'idle'} />
-          <div className="control-row">
-            <button type="button" className="primary" onClick={() => onAction('seed')}>Generate seed</button>
-            <button type="button" onClick={() => onAction('validate')}>Run validation</button>
-            <button type="button" onClick={() => onAction('incremental')}>Incremental marker</button>
-          </div>
-          <DataTable
-            rows={[
-              { run: 'Seed baseline', status: data.generation?.status || 'not_run', behavior: 'Deterministic ADP-like and Adaptive-like CSV generation' },
-              { run: 'Validation', status: dashboard.latest_validation_status || 'not_run', behavior: 'Foreign keys, reconciliation, hours, PTO, and plan/actual checks' },
-              { run: 'Export batches', status: data.exports?.status || 'not_run', behavior: 'Timestamped folders with checksums and manifest' },
-            ]}
-            columns={['run', 'status', 'behavior']}
-          />
-        </article>
+      <OperationConsole
+        data={data}
+        actionState={actionState}
+        onAction={onAction}
+        onContinuousStart={onContinuousStart}
+        onContinuousStop={onContinuousStop}
+      />
 
+      <section className="content-grid">
         <article className="panel">
           <PanelTitle title="Source Freshness" meta={data.freshness?.status || 'unknown'} />
           <div className="metric-list">
@@ -188,6 +232,15 @@ function Dashboard({ data, actionState, onAction }) {
             <div><span>Adaptive-like rows</span><strong>{formatNumber(data.freshness?.workday_adaptive_like?.row_count)}</strong></div>
             <div><span>Tables</span><strong>{formatNumber(data.freshness?.table_count)}</strong></div>
             <div><span>Run</span><strong>{data.freshness?.generation_run_id || 'none'}</strong></div>
+          </div>
+        </article>
+        <article className="panel">
+          <PanelTitle title="Latest Validation" meta={data.validationLatest?.validation_status || 'not_run'} />
+          <div className="metric-list">
+            <div><span>Errors</span><strong>{formatNumber(data.validationLatest?.error_count || 0)}</strong></div>
+            <div><span>Warnings</span><strong>{formatNumber(data.validationLatest?.warning_count || 0)}</strong></div>
+            <div><span>Issues</span><strong>{formatNumber(data.validationLatest?.issue_count || 0)}</strong></div>
+            <div><span>Run</span><strong>{data.validationLatest?.validation_run_id || 'none'}</strong></div>
           </div>
         </article>
       </section>
@@ -251,9 +304,15 @@ function ForecastScenarios({ data }) {
 
 function Exports({ data }) {
   const batches = data.exports?.batches ?? [];
+  const manifest = data.exportLatest || data.exports?.latest_manifest || {};
   return (
     <section className="section-stack">
       <PanelTitle title="Exports" meta={data.exports?.status || 'no_data'} />
+      <section className="kpi-grid compact">
+        <KpiCard label="Latest batch" value={manifest.extraction_batch_id || 'none'} note="Current export manifest" />
+        <KpiCard label="Files" value={formatNumber(manifest.file_count || 0)} note="CSV files in latest batch" />
+        <KpiCard label="Rows" value={formatNumber(manifest.row_count || 0)} note="Rows in latest batch" />
+      </section>
       <DataTable
         rows={batches}
         columns={['extraction_batch_id', 'generated_at', 'file_count', 'row_count', 'batch_path']}
@@ -271,6 +330,8 @@ function Health({ data }) {
     { name: 'Storage backend', value: data.config?.storage_backend || 'csv' },
     { name: 'Data root', value: data.config?.data_root || 'data/synthetic' },
     { name: 'Export root', value: data.config?.export_root || 'data/synthetic/exports' },
+    { name: 'Continuous status', value: data.continuous?.status || 'stopped' },
+    { name: 'Continuous cycles', value: data.continuous?.cycles_completed || 0 },
   ];
   return (
     <section className="section-stack">
@@ -280,8 +341,18 @@ function Health({ data }) {
   );
 }
 
-function renderSection(activeSection, data, actionState, onAction) {
-  if (activeSection === 'Dashboard') return <Dashboard data={data} actionState={actionState} onAction={onAction} />;
+function renderSection(activeSection, data, actionState, onAction, onContinuousStart, onContinuousStop) {
+  if (activeSection === 'Dashboard') {
+    return (
+      <Dashboard
+        data={data}
+        actionState={actionState}
+        onAction={onAction}
+        onContinuousStart={onContinuousStart}
+        onContinuousStop={onContinuousStop}
+      />
+    );
+  }
   if (activeSection === 'PTO / Absence') return <PtoAbsence data={data} />;
   if (activeSection === 'Hiring & Terminations') return <Lifecycle data={data} />;
   if (activeSection === 'Forecast Scenarios') return <ForecastScenarios data={data} />;
@@ -292,7 +363,7 @@ function renderSection(activeSection, data, actionState, onAction) {
   if (config) {
     return <DataSection config={config} payload={data[config.key]} />;
   }
-  return <Dashboard data={data} actionState={actionState} onAction={onAction} />;
+  return <Dashboard data={data} actionState={actionState} onAction={onAction} onContinuousStart={onContinuousStart} onContinuousStop={onContinuousStop} />;
 }
 
 function App() {
@@ -334,6 +405,34 @@ function App() {
     }
   }
 
+  async function handleContinuousStart({ cycles, intervalSeconds }) {
+    const confirmed = window.confirm(`Start continuous generation for ${cycles} cycle(s)?`);
+    if (!confirmed) return;
+    setActionState('continuous start running');
+    try {
+      await postSimulatorAction(`/api/continuous/start?cycles=${cycles}&interval_seconds=${intervalSeconds}&seed=20260529&scale=1`);
+      const refreshed = await loadSimulatorData();
+      setApiData(refreshed);
+      setActionState('continuous start accepted');
+    } catch (error) {
+      setActionState('continuous start failed');
+    }
+  }
+
+  async function handleContinuousStop() {
+    const confirmed = window.confirm('Request continuous generation stop?');
+    if (!confirmed) return;
+    setActionState('continuous stop running');
+    try {
+      await postSimulatorAction('/api/continuous/stop');
+      const refreshed = await loadSimulatorData();
+      setApiData(refreshed);
+      setActionState('continuous stop requested');
+    } catch (error) {
+      setActionState('continuous stop failed');
+    }
+  }
+
   return (
     <main className="app-shell">
       <aside className="sidebar">
@@ -371,7 +470,7 @@ function App() {
           </div>
         </header>
 
-        {renderSection(activeSection, data, actionState, handleAction)}
+        {renderSection(activeSection, data, actionState, handleAction, handleContinuousStart, handleContinuousStop)}
       </section>
     </main>
   );

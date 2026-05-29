@@ -29,6 +29,11 @@ export const fallbackData = {
     status: 'offline',
     next_steps: ['Start the FastAPI backend to load local simulator data.'],
   },
+  runs: { status: 'offline', runs: [] },
+  validationLatest: { validation_status: 'not_run', issues: [] },
+  exportLatest: { status: 'offline' },
+  continuous: { status: 'stopped', cycles_completed: 0 },
+  continuousLogs: { status: 'offline', lines: [] },
   workers: { rows: [], count: 0 },
   departments: { rows: [], count: 0 },
   positions: { rows: [], count: 0 },
@@ -57,4 +62,3 @@ export const fallbackData = {
     workday_adaptive_like: { row_count: 0 },
   },
 };
-
