@@ -1,0 +1,226 @@
+# HR Workforce Planning Platform
+
+Synthetic ADP-like and Workday Adaptive-like source-system simulator for a regenerative medicine and manufacturing CDMO workforce scenario.
+
+This repository is the source-system side only. It is designed to generate realistic HR, payroll, time/labor, workforce planning, and labor budget data that can later be ingested by a separate data platform project.
+
+## Simulator Status
+
+This repo now includes a first working local simulator pass. It generates deterministic ADP-like and Workday Adaptive-like CSV source data, validates generated relationships, creates export batches, exposes FastAPI read endpoints, and provides a React/Vite admin dashboard.
+
+Current scope:
+
+- ADP-like HR, payroll, time, labor, benefits, and worker lifecycle source domains.
+- Workday Adaptive-like workforce planning, headcount, labor budget, and scenario planning domains.
+- Local file-based simulator storage using CSV/JSON under `data/synthetic`.
+- FastAPI backend using local CSV/JSON storage.
+- React/Vite admin UI with simulator sections and dashboard metrics.
+- Azure hosting readiness notes for simple App Service deployment later.
+- Future handoff notes for the downstream data platform.
+
+Out of scope for this repo:
+
+- Snowflake loading.
+- dbt models.
+- Power BI reports.
+- SharePoint Reverse ETL.
+- ERP simulator work.
+- Clinical donor platform work.
+- Domain integration.
+- Any work in other `E:\` directories.
+
+## Hard Constraints
+
+- Do not use Docker or create container build/compose files.
+- Do not use `uv`; use `python -m venv .venv` and `pip install -r requirements.txt`.
+- Do not add cluster-orchestrated hosting or cluster deployment configuration.
+- Do not provision Azure resources in this first pass.
+- Do not commit secrets, generated synthetic data, logs, virtual environments, or frontend build output.
+
+## Domain Scenario
+
+The simulator models a multi-site regenerative medicine manufacturing company with locations in:
+
+- Alachua, Florida
+- West Lafayette, Indiana
+- Eden Prairie, Minnesota
+- Glencoe, Minnesota
+- Neunkirchen, Germany
+- Glasgow, United Kingdom
+- Marton, New Zealand
+
+Primary workforce areas:
+
+- Workers, positions, departments, managers, job families, and job levels.
+- Compensation, payroll, benefits, taxes, deductions, and pay statements.
+- Timecards, shifts, attendance, PTO, absence, and overtime.
+- Hiring, termination, transfer, promotion, performance, training, and compliance events.
+- Headcount planning, labor budget planning, forecast versions, and planning scenarios.
+
+## Repository Layout
+
+```text
+app/
+  backend/        FastAPI API and storage abstraction
+  frontend/       React/Vite admin UI
+data/
+  synthetic/      Generated ADP-like, Adaptive-like, and export data
+  reference/      Static reference inputs
+docs/
+  architecture/   Project overview and implementation backlog
+  contracts/      Data contract and simulator behavior
+  mappings/       Source domain and future warehouse handoff notes
+  runbooks/       Local development workflow
+  azure/          Hosting and app settings planning
+scripts/          Generator, export, validation, and preflight entrypoints
+sql/              Future source DDL and sample query sketches
+tests/            Smoke tests
+logs/             Local simulator logs, ignored except .gitkeep
+tree/             Optional tree snapshots
+```
+
+## Local Setup
+
+On this machine, `python` and `python3` may resolve to Windows Store app execution aliases instead of a real interpreter. If that happens, install Python from python.org or winget, reopen PowerShell, and confirm:
+
+```powershell
+where.exe python
+python --version
+```
+
+The `where.exe python` result should point to an installed Python directory, not only:
+
+```text
+C:\Users\gamer\AppData\Local\Microsoft\WindowsApps\python.exe
+```
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+python scripts/preflight_check.py
+```
+
+Generate, validate, and export local source data:
+
+```powershell
+python scripts/generate_seed_data.py
+python scripts/validate_hr_data.py
+python scripts/export_source_batches.py
+```
+
+Run the backend scaffold:
+
+```powershell
+uvicorn app.backend.main:app --reload
+```
+
+Run the frontend scaffold:
+
+```powershell
+cd app/frontend
+npm install
+npm run dev
+```
+
+The frontend expects the backend at `http://127.0.0.1:8000` unless `VITE_SIMULATOR_API_BASE_URL` is configured.
+
+## Backend API
+
+The FastAPI application reads local CSV/JSON files and uses confirmation gates for generation actions.
+
+Route groups:
+
+- `/api/health`
+- `/api/simulator/config`
+- `/api/dashboard/summary`
+- `/api/generation/status`
+- `/api/generation/runs`
+- `/api/generation/seed`
+- `/api/generation/incremental`
+- `/api/generation/validate`
+- `/api/adp/workers`
+- `/api/adp/payroll`
+- `/api/adp/timecards`
+- `/api/adp/departments`
+- `/api/adp/benefits`
+- `/api/adp/training`
+- `/api/adaptive/versions`
+- `/api/adaptive/headcount`
+- `/api/adaptive/labor-budget`
+- `/api/adaptive/scenarios`
+- `/api/exports`
+- `/api/monitoring/source-freshness`
+- `/api/monitoring/schema-drift`
+
+## Planned Storage Modes
+
+Default local mode:
+
+```text
+SIMULATOR_STORAGE_BACKEND=csv
+SIMULATOR_DATA_ROOT=data/synthetic
+SIMULATOR_EXPORT_ROOT=data/synthetic/exports
+```
+
+Future optional mode:
+
+```text
+SIMULATOR_DATABASE_URL=
+```
+
+PostgreSQL must not be required for local tests.
+
+## Implemented Local Scripts
+
+```text
+scripts/generate_seed_data.py
+scripts/generate_adp_workforce_data.py
+scripts/generate_workday_adaptive_planning_data.py
+scripts/generate_incremental_events.py
+scripts/validate_hr_data.py
+scripts/export_source_batches.py
+scripts/preflight_check.py
+```
+
+The incremental script currently writes an incremental metadata marker. Row-level daily mutation remains a later milestone.
+
+## Export Batches
+
+`scripts/export_source_batches.py` creates timestamped ignored folders under:
+
+```text
+data/synthetic/exports
+```
+
+Each batch includes `manifest.json`, row counts, SHA-256 checksums, `generated_at`, `source_system`, and `extraction_batch_id`.
+
+## Documentation Index
+
+- [Project overview](docs/architecture/project_overview.md)
+- [Implementation backlog](docs/architecture/implementation_backlog.md)
+- [Simulator contract](docs/contracts/hr_workforce_simulator_contract.md)
+- [ADP-like domain model](docs/mappings/adp_like_domain_model.md)
+- [Workday Adaptive-like domain model](docs/mappings/workday_adaptive_like_domain_model.md)
+- [Future source-to-Snowflake handoff](docs/mappings/future_source_to_snowflake_handoff.md)
+- [Local development runbook](docs/runbooks/local_development_runbook.md)
+- [Azure hosting plan](docs/azure/azure_hosting_plan.md)
+- [Azure app settings reference](docs/azure/app_settings_reference.md)
+- [No duplicate resource strategy](docs/azure/no_duplicate_resource_strategy.md)
+
+## First-Pass Acceptance Checklist
+
+- Repo structure exists.
+- README exists.
+- Hard constraints are documented.
+- ADP-like model is documented.
+- Workday Adaptive-like model is documented.
+- Synthetic data behavior is documented.
+- Frontend/admin UI architecture is documented.
+- Backend/API architecture is documented.
+- Future handoff to `E:\Data_Platform_Engineer_Cloud_Platform` is documented.
+- Azure hosting plan exists.
+- Implementation backlog exists.
+- Generated data is ignored except `.gitkeep`.
+- No forbidden container files, uv lockfiles, cluster deployment config, or secrets are committed.

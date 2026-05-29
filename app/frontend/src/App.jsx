@@ -1,0 +1,380 @@
+import { useEffect, useMemo, useState } from 'react';
+import { API_BASE_URL, loadSimulatorData, postGenerationAction } from './api.js';
+import { fallbackData } from './mockData.js';
+
+const navItems = [
+  'Dashboard',
+  'Workers',
+  'Departments',
+  'Positions',
+  'Payroll',
+  'Time & Attendance',
+  'Benefits',
+  'PTO / Absence',
+  'Hiring & Terminations',
+  'Training / Compliance',
+  'Headcount Planning',
+  'Labor Budget',
+  'Forecast Scenarios',
+  'Plan vs Actual',
+  'Exports',
+  'Simulator Health',
+];
+
+const tableColumns = {
+  workers: ['worker_id', 'worker_display_name', 'current_status', 'hire_date', 'home_country'],
+  departments: ['department_id', 'department_name', 'site_id', 'cost_center', 'primary_job_family_id'],
+  positions: ['position_id', 'position_title', 'position_status', 'site_id', 'department_id'],
+  payroll: ['pay_statement_id', 'worker_id', 'payroll_run_id', 'gross_pay', 'net_pay', 'overtime_hours'],
+  timecards: ['timecard_id', 'worker_id', 'period_end_date', 'total_hours', 'overtime_hours', 'approval_status'],
+  benefits: ['benefit_enrollment_id', 'worker_id', 'benefit_plan_name', 'coverage_tier', 'enrollment_status'],
+  pto: ['pto_balance_id', 'worker_id', 'ending_balance_hours', 'hours_accrued_ytd', 'hours_used_ytd'],
+  absence: ['absence_request_id', 'worker_id', 'absence_type', 'hours_requested', 'approval_status'],
+  training: ['training_record_id', 'worker_id', 'course_name', 'expiration_date', 'training_status'],
+  versions: ['version_id', 'version_name', 'version_type', 'version_status', 'opened_date'],
+  headcount: ['headcount_plan_id', 'version_id', 'scenario_id', 'planning_period_id', 'planned_headcount'],
+  laborBudget: ['labor_budget_id', 'version_id', 'scenario_id', 'planning_period_id', 'budget_amount'],
+  scenarios: ['scenario_id', 'scenario_name', 'scenario_status', 'scenario_description'],
+  planActual: ['plan_actual_bridge_id', 'planning_period_id', 'planned_headcount', 'actual_headcount', 'variance_pct'],
+};
+
+const sectionConfig = {
+  Workers: { key: 'workers', title: 'Workers', description: 'ADP-like worker source records.' },
+  Departments: { key: 'departments', title: 'Departments', description: 'Site and department source hierarchy.' },
+  Positions: { key: 'positions', title: 'Positions', description: 'Position inventory with open and filled seats.' },
+  Payroll: { key: 'payroll', title: 'Payroll', description: 'Pay statements and recent payroll runs.' },
+  'Time & Attendance': { key: 'timecards', title: 'Time & Attendance', description: 'Approved timecards, regular hours, and overtime.' },
+  Benefits: { key: 'benefits', title: 'Benefits', description: 'Benefit enrollments and coverage costs.' },
+  'Training / Compliance': { key: 'training', title: 'Training / Compliance', description: 'Training completions and controlled-role readiness.' },
+  'Headcount Planning': { key: 'headcount', title: 'Headcount Planning', description: 'Adaptive-like headcount plan lines.' },
+  'Labor Budget': { key: 'laborBudget', title: 'Labor Budget', description: 'Adaptive-like labor budget lines.' },
+  'Forecast Scenarios': { key: 'scenarios', title: 'Forecast Scenarios', description: 'Adaptive-like versions and scenarios.' },
+  'Plan vs Actual': { key: 'planActual', title: 'Plan vs Actual', description: 'Bridge from source actuals to planning data.' },
+};
+
+function mergeData(data) {
+  return Object.keys(fallbackData).reduce((acc, key) => {
+    acc[key] = data?.[key] ?? fallbackData[key];
+    return acc;
+  }, {});
+}
+
+function formatNumber(value) {
+  const number = Number(value);
+  if (Number.isNaN(number)) return value ?? '0';
+  return new Intl.NumberFormat('en-US').format(number);
+}
+
+function formatMoney(value) {
+  const number = Number(value);
+  if (Number.isNaN(number)) return '$0';
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(number);
+}
+
+function formatPercent(value) {
+  const number = Number(value);
+  if (Number.isNaN(number)) return '0.0%';
+  return `${(number * 100).toFixed(1)}%`;
+}
+
+function rowsOf(payload) {
+  return payload?.rows ?? [];
+}
+
+function KpiCard({ label, value, note }) {
+  return (
+    <article className="kpi-card">
+      <span>{label}</span>
+      <strong>{value}</strong>
+      <small>{note}</small>
+    </article>
+  );
+}
+
+function DataTable({ rows, columns }) {
+  if (!rows.length) {
+    return <div className="empty-state">No local rows found.</div>;
+  }
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            {columns.map((column) => (
+              <th key={column}>{column.replaceAll('_', ' ')}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, index) => (
+            <tr key={row[columns[0]] || index}>
+              {columns.map((column) => (
+                <td key={column}>{row[column] || ''}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function DataSection({ config, payload }) {
+  const rows = rowsOf(payload);
+  const columns = tableColumns[config.key] ?? Object.keys(rows[0] ?? {}).slice(0, 6);
+  return (
+    <section className="section-stack">
+      <PanelTitle title={config.title} meta={`${formatNumber(payload?.count ?? rows.length)} rows`} />
+      <p className="section-note">{config.description}</p>
+      <DataTable rows={rows} columns={columns} />
+    </section>
+  );
+}
+
+function PanelTitle({ title, meta }) {
+  return (
+    <div className="panel-heading">
+      <h2>{title}</h2>
+      <span>{meta}</span>
+    </div>
+  );
+}
+
+function Dashboard({ data, actionState, onAction }) {
+  const dashboard = data.dashboard;
+  const kpis = [
+    ['Active workers', formatNumber(dashboard.active_workers), 'Current ADP-like status'],
+    ['Open positions', formatNumber(dashboard.open_positions), 'Vacancy pressure'],
+    ['Plan variance', formatPercent(dashboard.headcount_plan_variance), 'Budget vs actual headcount'],
+    ['Payroll cost', formatMoney(dashboard.payroll_cost), 'Latest pay period'],
+    ['Overtime hours', formatNumber(dashboard.overtime_hours), 'Latest pay period'],
+    ['Turnover rate', formatPercent(dashboard.turnover_rate), 'Terminated workers / total'],
+    ['Vacancy rate', formatPercent(dashboard.vacancy_rate), 'Open positions / total'],
+    ['PTO liability', formatMoney(dashboard.pto_liability), 'Estimated hourly liability'],
+    ['Training compliance', formatPercent(dashboard.training_compliance_rate), 'Valid controlled-role certs'],
+    ['Validation', dashboard.latest_validation_status || 'not_run', `${dashboard.validation_error_count || 0} errors`],
+  ];
+
+  return (
+    <section className="section-stack">
+      <section className="kpi-grid" aria-label="Workforce summary">
+        {kpis.map(([label, value, note]) => (
+          <KpiCard key={label} label={label} value={value} note={note} />
+        ))}
+      </section>
+
+      <section className="content-grid">
+        <article className="panel wide">
+          <PanelTitle title="Generation Control" meta={actionState || data.generation?.status || 'idle'} />
+          <div className="control-row">
+            <button type="button" className="primary" onClick={() => onAction('seed')}>Generate seed</button>
+            <button type="button" onClick={() => onAction('validate')}>Run validation</button>
+            <button type="button" onClick={() => onAction('incremental')}>Incremental marker</button>
+          </div>
+          <DataTable
+            rows={[
+              { run: 'Seed baseline', status: data.generation?.status || 'not_run', behavior: 'Deterministic ADP-like and Adaptive-like CSV generation' },
+              { run: 'Validation', status: dashboard.latest_validation_status || 'not_run', behavior: 'Foreign keys, reconciliation, hours, PTO, and plan/actual checks' },
+              { run: 'Export batches', status: data.exports?.status || 'not_run', behavior: 'Timestamped folders with checksums and manifest' },
+            ]}
+            columns={['run', 'status', 'behavior']}
+          />
+        </article>
+
+        <article className="panel">
+          <PanelTitle title="Source Freshness" meta={data.freshness?.status || 'unknown'} />
+          <div className="metric-list">
+            <div><span>ADP-like rows</span><strong>{formatNumber(data.freshness?.adp_like?.row_count)}</strong></div>
+            <div><span>Adaptive-like rows</span><strong>{formatNumber(data.freshness?.workday_adaptive_like?.row_count)}</strong></div>
+            <div><span>Tables</span><strong>{formatNumber(data.freshness?.table_count)}</strong></div>
+            <div><span>Run</span><strong>{data.freshness?.generation_run_id || 'none'}</strong></div>
+          </div>
+        </article>
+      </section>
+    </section>
+  );
+}
+
+function PtoAbsence({ data }) {
+  return (
+    <section className="section-grid">
+      <article className="panel">
+        <PanelTitle title="PTO Balances" meta={`${formatNumber(data.pto?.count)} rows`} />
+        <DataTable rows={rowsOf(data.pto)} columns={tableColumns.pto} />
+      </article>
+      <article className="panel">
+        <PanelTitle title="Absence Requests" meta={`${formatNumber(data.absence?.count)} rows`} />
+        <DataTable rows={rowsOf(data.absence)} columns={tableColumns.absence} />
+      </article>
+    </section>
+  );
+}
+
+function Lifecycle({ data }) {
+  const lifecycle = data.lifecycle;
+  return (
+    <section className="section-grid">
+      <article className="panel">
+        <PanelTitle title="Hiring Events" meta={`${formatNumber(lifecycle.hiring_events?.count)} rows`} />
+        <DataTable rows={rowsOf(lifecycle.hiring_events)} columns={['hiring_event_id', 'worker_id', 'event_date', 'hire_type', 'site_id']} />
+      </article>
+      <article className="panel">
+        <PanelTitle title="Termination Events" meta={`${formatNumber(lifecycle.termination_events?.count)} rows`} />
+        <DataTable rows={rowsOf(lifecycle.termination_events)} columns={['termination_event_id', 'worker_id', 'event_date', 'termination_type', 'termination_reason']} />
+      </article>
+      <article className="panel">
+        <PanelTitle title="Transfers" meta={`${formatNumber(lifecycle.transfer_events?.count)} rows`} />
+        <DataTable rows={rowsOf(lifecycle.transfer_events)} columns={['transfer_event_id', 'worker_id', 'event_date', 'from_site_id', 'to_site_id']} />
+      </article>
+      <article className="panel">
+        <PanelTitle title="Promotions" meta={`${formatNumber(lifecycle.promotion_events?.count)} rows`} />
+        <DataTable rows={rowsOf(lifecycle.promotion_events)} columns={['promotion_event_id', 'worker_id', 'event_date', 'compensation_change_pct', 'reason']} />
+      </article>
+    </section>
+  );
+}
+
+function ForecastScenarios({ data }) {
+  return (
+    <section className="section-grid">
+      <article className="panel">
+        <PanelTitle title="Planning Versions" meta={`${formatNumber(data.versions?.count)} rows`} />
+        <DataTable rows={rowsOf(data.versions)} columns={tableColumns.versions} />
+      </article>
+      <article className="panel">
+        <PanelTitle title="Scenarios" meta={`${formatNumber(data.scenarios?.count)} rows`} />
+        <DataTable rows={rowsOf(data.scenarios)} columns={tableColumns.scenarios} />
+      </article>
+    </section>
+  );
+}
+
+function Exports({ data }) {
+  const batches = data.exports?.batches ?? [];
+  return (
+    <section className="section-stack">
+      <PanelTitle title="Exports" meta={data.exports?.status || 'no_data'} />
+      <DataTable
+        rows={batches}
+        columns={['extraction_batch_id', 'generated_at', 'file_count', 'row_count', 'batch_path']}
+      />
+    </section>
+  );
+}
+
+function Health({ data }) {
+  const healthRows = [
+    { name: 'API base URL', value: API_BASE_URL },
+    { name: 'Service', value: data.health?.service || 'hr-workforce-simulator' },
+    { name: 'Health', value: data.health?.status || 'offline' },
+    { name: 'Data status', value: data.health?.data_status || 'offline' },
+    { name: 'Storage backend', value: data.config?.storage_backend || 'csv' },
+    { name: 'Data root', value: data.config?.data_root || 'data/synthetic' },
+    { name: 'Export root', value: data.config?.export_root || 'data/synthetic/exports' },
+  ];
+  return (
+    <section className="section-stack">
+      <PanelTitle title="Simulator Health" meta={data.health?.status || 'offline'} />
+      <DataTable rows={healthRows} columns={['name', 'value']} />
+    </section>
+  );
+}
+
+function renderSection(activeSection, data, actionState, onAction) {
+  if (activeSection === 'Dashboard') return <Dashboard data={data} actionState={actionState} onAction={onAction} />;
+  if (activeSection === 'PTO / Absence') return <PtoAbsence data={data} />;
+  if (activeSection === 'Hiring & Terminations') return <Lifecycle data={data} />;
+  if (activeSection === 'Forecast Scenarios') return <ForecastScenarios data={data} />;
+  if (activeSection === 'Exports') return <Exports data={data} />;
+  if (activeSection === 'Simulator Health') return <Health data={data} />;
+
+  const config = sectionConfig[activeSection];
+  if (config) {
+    return <DataSection config={config} payload={data[config.key]} />;
+  }
+  return <Dashboard data={data} actionState={actionState} onAction={onAction} />;
+}
+
+function App() {
+  const [activeSection, setActiveSection] = useState('Dashboard');
+  const [apiData, setApiData] = useState(null);
+  const [loadState, setLoadState] = useState('loading');
+  const [actionState, setActionState] = useState('');
+
+  useEffect(() => {
+    let isMounted = true;
+    loadSimulatorData()
+      .then((result) => {
+        if (!isMounted) return;
+        setApiData(result);
+        setLoadState(Object.values(result).some(Boolean) ? 'connected' : 'offline');
+      })
+      .catch(() => {
+        if (!isMounted) return;
+        setLoadState('offline');
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const data = useMemo(() => mergeData(apiData), [apiData]);
+
+  async function handleAction(action) {
+    const confirmed = window.confirm(`Confirm ${action} action against local simulator data?`);
+    if (!confirmed) return;
+    setActionState(`${action} running`);
+    try {
+      await postGenerationAction(action);
+      const refreshed = await loadSimulatorData();
+      setApiData(refreshed);
+      setActionState(`${action} completed`);
+    } catch (error) {
+      setActionState(`${action} failed`);
+    }
+  }
+
+  return (
+    <main className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <span className="brand-mark">HR</span>
+          <div>
+            <strong>Workforce Simulator</strong>
+            <span>ADP + Adaptive source ops</span>
+          </div>
+        </div>
+        <nav aria-label="Simulator sections">
+          {navItems.map((item) => (
+            <button
+              type="button"
+              className={item === activeSection ? 'nav-item active' : 'nav-item'}
+              key={item}
+              onClick={() => setActiveSection(item)}
+            >
+              {item}
+            </button>
+          ))}
+        </nav>
+      </aside>
+
+      <section className="workspace">
+        <header className="topbar">
+          <div>
+            <h1>{activeSection}</h1>
+            <p>Regenerative medicine CDMO workforce source-system simulator.</p>
+          </div>
+          <div className="actions">
+            <span className={`connection ${loadState}`}>{loadState}</span>
+            <button type="button" onClick={() => handleAction('validate')}>Validate</button>
+            <button type="button" className="primary" onClick={() => handleAction('seed')}>Generate seed</button>
+          </div>
+        </header>
+
+        {renderSection(activeSection, data, actionState, handleAction)}
+      </section>
+    </main>
+  );
+}
+
+export default App;

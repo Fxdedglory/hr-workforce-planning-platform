@@ -1,0 +1,47 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local env and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+secrets.json
+
+# Frontend
+app/frontend/node_modules/
+app/frontend/dist/
+app/frontend/.vite/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Generated simulator data
+data/synthetic/adp/*
+!data/synthetic/adp/.gitkeep
+data/synthetic/workday_adaptive/*
+!data/synthetic/workday_adaptive/.gitkeep
+data/synthetic/exports/*
+!data/synthetic/exports/.gitkeep
+data/synthetic/metadata/*
+!data/synthetic/metadata/.gitkeep
+
+# Logs and local artifacts
+logs/*
+!logs/.gitkeep
+tree/*
+!tree/.gitkeep
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
