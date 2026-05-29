@@ -24,6 +24,8 @@ This repository currently contains:
 - API and frontend scaffolds.
 - Preflight guardrails.
 - App Service startup helper.
+- Final deployment execution checklist.
+- Quota unblock warning.
 
 This repository does not currently contain:
 
@@ -72,6 +74,8 @@ Before any Azure deployment pass:
 - Run backend tests if present.
 - Run frontend build if dependencies are installed.
 - Confirm no secrets are committed.
+- Review `docs/azure/final_azure_deployment_execution_plan.md`.
+- Review `docs/azure/quota_unblock_warning.md`.
 
 ## App Startup
 

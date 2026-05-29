@@ -34,6 +34,8 @@ REQUIRED_PATHS = [
     "docs/azure/azure_hosting_plan.md",
     "docs/azure/app_settings_reference.md",
     "docs/azure/no_duplicate_resource_strategy.md",
+    "docs/azure/final_azure_deployment_execution_plan.md",
+    "docs/azure/quota_unblock_warning.md",
     "sql/source_ddl/hr_source_postgresql.sql",
     "scripts/start_app_service.py",
 ]

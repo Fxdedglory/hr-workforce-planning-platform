@@ -182,6 +182,27 @@ Acceptance:
 - No cloud resources are provisioned by default.
 - Documentation explains how to avoid duplicate resources and quota surprises.
 
+## Milestone 10: GitHub and Pre-Deploy Hardening
+
+Status: implemented for repository readiness.
+
+Completed:
+
+- Add GitHub-ready README purpose, architecture, setup, run command, generated data, and Azure readiness sections.
+- Add recommended repository name and description.
+- Add final Azure deployment execution plan.
+- Add quota unblock warning.
+- Expose version and build metadata through `/api/health`.
+- Show version/build/storage status in the admin UI.
+- Improve frontend loading, offline, empty, and operations status presentation.
+- Expand preflight checks for staged generated data, staged secrets, required docs, and frontend build readiness.
+
+Acceptance:
+
+- Git branch, history, and remote state can be reported before publish.
+- Repo can be committed locally without generated data or secrets.
+- Azure deployment remains planning-only until explicitly approved.
+
 ## Suggested Commit Sequence
 
 1. `initial docs and scaffold`

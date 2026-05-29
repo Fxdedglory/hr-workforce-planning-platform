@@ -11,6 +11,10 @@ These settings are planned for future Azure App Service hosting. They are also v
 | `SIMULATOR_DATABASE_URL` | Required for PostgreSQL mode | empty | PostgreSQL connection string |
 | `SIMULATOR_SERVE_FRONTEND` | No | `false` locally, `true` in App Service helper | Serves built React files from FastAPI |
 | `SIMULATOR_FRONTEND_DIST` | No | `app/frontend/dist` | Built React asset directory |
+| `SIMULATOR_APP_VERSION` | No | `0.4.0` | Version exposed by `/api/health` |
+| `SIMULATOR_BUILD_SHA` | No | local Git SHA fallback | Build SHA exposed by `/api/health` |
+| `SIMULATOR_BUILD_BRANCH` | No | local Git branch fallback | Build branch exposed by `/api/health` |
+| `SIMULATOR_BUILD_TIME` | No | `local` | Build timestamp or release label |
 | `SIMULATOR_RANDOM_SEED` | Yes | `20260529` | Deterministic generation seed |
 | `SIMULATOR_DEFAULT_COMPANY_CODE` | Yes | `EGN-CDMO` | Synthetic company code |
 | `SIMULATOR_FISCAL_YEAR_START_MONTH` | Yes | `1` | Fiscal calendar start month |

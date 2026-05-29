@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import settings
 from .storage import SourceStorage
+from .version import build_metadata
 
 app = FastAPI(
     title="HR Workforce Planning Platform Simulator",
@@ -155,9 +156,12 @@ def health() -> dict[str, Any]:
     health_status = "ok"
     if storage.backend == "postgresql" and storage_health.get("database_status") != "ok":
         health_status = "degraded"
+    build = build_metadata()
     return {
         "status": health_status,
         "service": "hr-workforce-simulator",
+        "version": build["app_version"],
+        "build": build,
         "timestamp_utc": _now_iso(),
         "storage": storage_health,
         "active_storage_backend": storage.backend,
@@ -169,6 +173,7 @@ def health() -> dict[str, Any]:
 def simulator_config() -> dict[str, Any]:
     return {
         "environment": settings.simulator_env,
+        "version": build_metadata()["app_version"],
         "storage_backend": storage.backend,
         "data_root": str(settings.data_root),
         "export_root": str(settings.export_root),

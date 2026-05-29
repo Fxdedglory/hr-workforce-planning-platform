@@ -81,6 +81,18 @@ function rowsOf(payload) {
   return payload?.rows ?? [];
 }
 
+function displayApiBaseUrl() {
+  return API_BASE_URL || 'same-origin';
+}
+
+function statusText(loadState, data) {
+  if (loadState === 'loading') return 'Loading simulator state from FastAPI.';
+  if (loadState === 'offline') return 'Offline preview data is showing because the API is unavailable.';
+  const storageBackend = data.health?.active_storage_backend || data.config?.storage_backend || 'csv';
+  const tableCount = data.freshness?.table_count || 0;
+  return `Connected to ${storageBackend} storage with ${formatNumber(tableCount)} source tables.`;
+}
+
 function KpiCard({ label, value, note }) {
   return (
     <article className="kpi-card">
@@ -93,7 +105,7 @@ function KpiCard({ label, value, note }) {
 
 function DataTable({ rows, columns }) {
   if (!rows.length) {
-    return <div className="empty-state">No local rows found.</div>;
+    return <div className="empty-state">No rows available for this view.</div>;
   }
   return (
     <div className="table-wrap">
@@ -140,6 +152,22 @@ function PanelTitle({ title, meta }) {
   );
 }
 
+function StatusBanner({ loadState, data, actionState }) {
+  return (
+    <section className={`status-banner ${loadState}`}>
+      <div>
+        <strong>{statusText(loadState, data)}</strong>
+        <span>{actionState || `Latest validation: ${data.validationLatest?.validation_status || 'not_run'}`}</span>
+      </div>
+      <div className="status-pills">
+        <span>{data.health?.version || data.config?.version || '0.4.0'}</span>
+        <span>{data.health?.build?.build_sha || 'unknown'}</span>
+        <span>{data.health?.data_status || 'offline'}</span>
+      </div>
+    </section>
+  );
+}
+
 function OperationConsole({ data, actionState, onAction, onContinuousStart, onContinuousStop }) {
   const [cycles, setCycles] = useState(1);
   const [intervalSeconds, setIntervalSeconds] = useState(5);
@@ -152,7 +180,7 @@ function OperationConsole({ data, actionState, onAction, onContinuousStart, onCo
   return (
     <section className="section-stack">
       <article className="panel wide">
-        <PanelTitle title="Generation Control" meta={actionState || data.generation?.status || 'idle'} />
+        <PanelTitle title="Simulator Operations" meta={actionState || data.generation?.status || 'idle'} />
         <div className="control-row">
           <button type="button" className="primary" onClick={() => onAction('seed')}>Generate seed</button>
           <button type="button" onClick={() => onAction('incremental')}>Run incremental</button>
@@ -322,12 +350,18 @@ function Exports({ data }) {
 }
 
 function Health({ data }) {
+  const build = data.health?.build || {};
+  const storage = data.health?.storage || {};
   const healthRows = [
-    { name: 'API base URL', value: API_BASE_URL },
+    { name: 'API base URL', value: displayApiBaseUrl() },
     { name: 'Service', value: data.health?.service || 'hr-workforce-simulator' },
+    { name: 'Version', value: data.health?.version || data.config?.version || '0.4.0' },
+    { name: 'Build SHA', value: build.build_sha || 'unknown' },
+    { name: 'Build branch', value: build.build_branch || 'unknown' },
     { name: 'Health', value: data.health?.status || 'offline' },
     { name: 'Data status', value: data.health?.data_status || 'offline' },
-    { name: 'Storage backend', value: data.config?.storage_backend || 'csv' },
+    { name: 'Storage backend', value: data.health?.active_storage_backend || data.config?.storage_backend || 'csv' },
+    { name: 'Database status', value: storage.database_status || 'not_enabled' },
     { name: 'Data root', value: data.config?.data_root || 'data/synthetic' },
     { name: 'Export root', value: data.config?.export_root || 'data/synthetic/exports' },
     { name: 'Continuous status', value: data.continuous?.status || 'stopped' },
@@ -338,6 +372,17 @@ function Health({ data }) {
       <PanelTitle title="Simulator Health" meta={data.health?.status || 'offline'} />
       <DataTable rows={healthRows} columns={['name', 'value']} />
     </section>
+  );
+}
+
+function AppFooter({ data }) {
+  const build = data.health?.build || {};
+  return (
+    <footer className="app-footer">
+      <span>HR Workforce Simulator {data.health?.version || data.config?.version || '0.4.0'}</span>
+      <span>{build.build_branch || 'local'} / {build.build_sha || 'unknown'}</span>
+      <span>{displayApiBaseUrl()}</span>
+    </footer>
   );
 }
 
@@ -470,7 +515,9 @@ function App() {
           </div>
         </header>
 
+        <StatusBanner loadState={loadState} data={data} actionState={actionState} />
         {renderSection(activeSection, data, actionState, handleAction, handleContinuousStart, handleContinuousStop)}
+        <AppFooter data={data} />
       </section>
     </main>
   );

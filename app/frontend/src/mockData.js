@@ -23,7 +23,15 @@ export const fallbackData = {
   health: {
     status: 'offline',
     service: 'hr-workforce-simulator',
+    version: '0.4.0',
+    build: {
+      app_version: '0.4.0',
+      build_sha: 'offline',
+      build_branch: 'local',
+      build_time: 'offline',
+    },
     data_status: 'offline',
+    active_storage_backend: 'csv',
   },
   generation: {
     status: 'offline',

@@ -8,6 +8,24 @@ This repository is the source-system side only. It is designed to generate reali
 
 This repo now includes a working local simulator pass. It generates deterministic ADP-like and Workday Adaptive-like CSV source data, validates generated relationships, creates export batches, exposes FastAPI read endpoints, provides a React/Vite admin dashboard, and includes optional PostgreSQL persistence for source-system testing.
 
+## Project Purpose
+
+This project is a portfolio-grade source-system simulator for HR, payroll, time/labor, workforce planning, and labor budget data. It is meant to behave like an enterprise ADP + Workday Adaptive source pair for a regenerative medicine / manufacturing CDMO environment.
+
+The simulator is intentionally upstream-only. It creates realistic source data and source-system operational behavior that a later data platform can ingest, but it does not implement Snowflake, dbt, Power BI, SharePoint Reverse ETL, or downstream orchestration.
+
+Recommended GitHub repository name:
+
+```text
+hr-workforce-planning-platform
+```
+
+Recommended GitHub description:
+
+```text
+ADP + Workday Adaptive-style HR workforce source-system simulator with synthetic payroll, time/labor, planning, validation, exports, FastAPI, React, PostgreSQL option, and Azure App Service readiness.
+```
+
 Current scope:
 
 - ADP-like HR, payroll, time, labor, benefits, and worker lifecycle source domains.
@@ -34,9 +52,20 @@ Out of scope for this repo:
 
 - Do not use Docker or create container build/compose files.
 - Do not use `uv`; use `python -m venv .venv` and `pip install -r requirements.txt`.
-- Do not add cluster-orchestrated hosting or cluster deployment configuration.
+- Do not add cluster-orchestrated hosting, manifests, or related deployment configuration.
 - Do not provision Azure resources in this first pass.
 - Do not commit secrets, generated synthetic data, logs, virtual environments, or frontend build output.
+
+## Architecture
+
+The simulator has four local layers:
+
+- Data generation scripts create deterministic ADP-like and Workday Adaptive-like CSV source tables.
+- Validation and export scripts produce source freshness, run history, validation results, and batch manifests.
+- FastAPI exposes health, dashboard, source entity, generation, export, validation, source freshness, and storage metadata endpoints.
+- React/Vite provides an internal admin interface for portfolio review and simulator operation.
+
+Persistence is CSV/JSON by default. PostgreSQL is optional and uses JSONB source payload tables so schema drift can remain source-like without requiring frequent relational migrations.
 
 ## Domain Scenario
 
@@ -102,6 +131,8 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 python scripts/preflight_check.py
 ```
+
+## Run Commands
 
 Generate, validate, and export local source data:
 
@@ -246,6 +277,12 @@ Each batch includes `manifest.json`, row counts, SHA-256 checksums, `generated_a
 
 PostgreSQL-backed exports use `scripts/export_postgresql_batches.py` and write the same export folder/manifest shape.
 
+## Generated Data Policy
+
+Generated source rows, metadata, exports, logs, virtual environments, and frontend build output are local runtime artifacts. Git should only track `.gitkeep` placeholders in generated data directories.
+
+Tracked or staged generated data is blocked by `scripts/preflight_check.py`.
+
 ## App Service Packaging
 
 For simple Azure App Service hosting, build the frontend and start FastAPI with:
@@ -258,6 +295,18 @@ python scripts/start_app_service.py
 ```
 
 The startup helper reads `PORT`, binds to `0.0.0.0`, and can serve `app/frontend/dist` when `SIMULATOR_SERVE_FRONTEND=true`.
+
+## Azure Readiness
+
+Azure support is readiness-only. This repo includes App Service startup support, app settings documentation, optional PostgreSQL persistence scripts, and final deployment checklists. It does not provision Azure resources.
+
+Before any future deployment, review:
+
+- [Azure hosting plan](docs/azure/azure_hosting_plan.md)
+- [App settings reference](docs/azure/app_settings_reference.md)
+- [No duplicate resource strategy](docs/azure/no_duplicate_resource_strategy.md)
+- [Final Azure deployment execution plan](docs/azure/final_azure_deployment_execution_plan.md)
+- [Quota unblock warning](docs/azure/quota_unblock_warning.md)
 
 ## Run History
 
@@ -291,6 +340,8 @@ These files are generated runtime state and are not committed.
 - [Azure hosting plan](docs/azure/azure_hosting_plan.md)
 - [Azure app settings reference](docs/azure/app_settings_reference.md)
 - [No duplicate resource strategy](docs/azure/no_duplicate_resource_strategy.md)
+- [Final Azure deployment execution plan](docs/azure/final_azure_deployment_execution_plan.md)
+- [Quota unblock warning](docs/azure/quota_unblock_warning.md)
 
 ## First-Pass Acceptance Checklist
 
