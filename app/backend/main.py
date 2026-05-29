@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,10 @@ app.add_middleware(
 
 storage = SourceStorage(settings)
 storage.ensure_roots()
+
+APP_NAME = "hr-workforce-platform"
+STALE_THRESHOLD_MINUTES = 24 * 60
+APP_STARTED_MONOTONIC = time.monotonic()
 
 
 def _now_iso() -> str:
@@ -139,14 +144,117 @@ def _source_freshness_payload() -> dict[str, Any]:
     tables = generation.get("tables_written", freshness.get("tables_written", []))
     adp_rows = sum(row.get("row_count", 0) for row in tables if row.get("source_system") == "adp_like")
     adaptive_rows = sum(row.get("row_count", 0) for row in tables if row.get("source_system") == "workday_adaptive_like")
+    validation = storage.read_metadata("validation_latest.json")
+    export_manifest = storage.latest_export_manifest()
     return {
+        "app_name": APP_NAME,
         "status": "ok" if tables else "no_data",
+        "source_systems": generation.get("source_systems", freshness.get("source_systems", ["adp_like", "workday_adaptive_like"])),
+        "latest_generated_at": generation.get("generated_at"),
+        "latest_extraction_batch_id": export_manifest.get("extraction_batch_id"),
+        "latest_validation_at": validation.get("validated_at"),
+        "latest_export_at": export_manifest.get("generated_at"),
+        "freshness_status": "ok" if tables else "no_data",
+        "stale_threshold_minutes": STALE_THRESHOLD_MINUTES,
         "last_generated_at": generation.get("generated_at"),
         "generation_run_id": generation.get("generation_run_id"),
         "adp_like": {"row_count": adp_rows},
         "workday_adaptive_like": {"row_count": adaptive_rows},
         "table_count": len(tables),
+        "tables": tables,
         "watermark_fields": ["created_at", "updated_at", "extracted_at"],
+    }
+
+
+def _monitoring_run_summary(run: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "run_id": run.get("run_id") or run.get("generation_run_id") or run.get("extraction_batch_id"),
+        "run_type": run.get("run_type"),
+        "status": run.get("status"),
+        "started_at": run.get("started_at") or run.get("generated_at"),
+        "finished_at": run.get("finished_at") or run.get("generated_at"),
+        "duration_seconds": run.get("duration_seconds"),
+        "rows_affected": run.get("row_count", 0),
+        "error_message": run.get("error_message", "") if run.get("status") in {"failed", "error"} else "",
+    }
+
+
+def _monitoring_run_history_payload() -> dict[str, Any]:
+    runs = list(reversed(storage.read_run_history()))
+    return {
+        "app_name": APP_NAME,
+        "recent_generation_runs": [_monitoring_run_summary(run) for run in runs if run.get("run_type") == "generation"][:25],
+        "recent_validation_runs": [_monitoring_run_summary(run) for run in runs if run.get("run_type") == "validation"][:25],
+        "recent_export_runs": [_monitoring_run_summary(run) for run in runs if run.get("run_type") == "export"][:25],
+    }
+
+
+def _safe_export_summary(manifest: dict[str, Any]) -> dict[str, Any]:
+    files = manifest.get("files", [])
+    return {
+        "extraction_batch_id": manifest.get("extraction_batch_id"),
+        "generated_at": manifest.get("generated_at"),
+        "source_systems": manifest.get("source_systems", []),
+        "file_count": manifest.get("file_count", len(files)),
+        "row_count": manifest.get("row_count", 0),
+        "files": [
+            {
+                "domain": row.get("domain"),
+                "table_name": row.get("table_name"),
+                "source_system": row.get("source_system"),
+                "row_count": row.get("row_count", 0),
+                "checksum_sha256": row.get("checksum_sha256"),
+            }
+            for row in files
+        ],
+    }
+
+
+def _empty_security_events() -> dict[str, Any]:
+    return {
+        "app_name": APP_NAME,
+        "events": [],
+        "schema_fields": [
+            "event_id",
+            "timestamp_utc",
+            "app_name",
+            "event_type",
+            "severity",
+            "user_id",
+            "role",
+            "ip_address",
+            "hashed_ip",
+            "user_agent",
+            "route",
+            "status_code",
+            "message",
+        ],
+    }
+
+
+def _empty_user_access_events() -> dict[str, Any]:
+    return {
+        "app_name": APP_NAME,
+        "events": [],
+        "schema_fields": [
+            "event_id",
+            "timestamp_utc",
+            "app_name",
+            "auth_event_type",
+            "user_id",
+            "username",
+            "role",
+            "is_internal_user",
+            "is_external_user",
+            "partner_org_id",
+            "ip_address",
+            "hashed_ip",
+            "browser",
+            "device_type",
+            "cloudflare_ray_id",
+            "success",
+            "failure_reason",
+        ],
     }
 
 
@@ -166,6 +274,27 @@ def health() -> dict[str, Any]:
         "storage": storage_health,
         "active_storage_backend": storage.backend,
         "data_status": _source_freshness_payload()["status"],
+    }
+
+
+@app.get("/api/monitoring/health")
+def monitoring_health() -> dict[str, Any]:
+    storage_health = storage.health().__dict__
+    database_status = storage_health.get("database_status") if storage.backend == "postgresql" else "not_applicable"
+    build = build_metadata()
+    status_value = "ok"
+    if storage.backend == "postgresql" and database_status != "ok":
+        status_value = "degraded"
+    return {
+        "app_name": APP_NAME,
+        "environment": settings.simulator_env,
+        "status": status_value,
+        "version": build["app_version"],
+        "build_sha": build["build_sha"],
+        "timestamp_utc": _now_iso(),
+        "storage_backend": storage.backend,
+        "database_status": database_status,
+        "uptime_seconds": round(time.monotonic() - APP_STARTED_MONOTONIC, 3),
     }
 
 
@@ -459,6 +588,54 @@ def exports() -> dict[str, Any]:
 @app.get("/api/monitoring/source-freshness")
 def source_freshness() -> dict[str, Any]:
     return _source_freshness_payload()
+
+
+@app.get("/api/monitoring/validation")
+def monitoring_validation() -> dict[str, Any]:
+    validation = storage.read_metadata("validation_latest.json")
+    return {
+        "app_name": APP_NAME,
+        "latest_validation_status": validation.get("validation_status", "not_run"),
+        "latest_validation_at": validation.get("validated_at"),
+        "errors_count": validation.get("error_count", 0),
+        "warnings_count": validation.get("warning_count", 0),
+        "validation_summary": {
+            "validation_run_id": validation.get("validation_run_id"),
+            "issue_count": validation.get("issue_count", 0),
+            "issues": validation.get("issues", [])[:25],
+        },
+        "validation_artifact_path": "",
+    }
+
+
+@app.get("/api/monitoring/export-manifest")
+def monitoring_export_manifest() -> dict[str, Any]:
+    manifest = storage.latest_export_manifest()
+    summary = _safe_export_summary(manifest) if manifest else {}
+    return {
+        "app_name": APP_NAME,
+        "latest_export_batch_id": summary.get("extraction_batch_id"),
+        "latest_export_at": summary.get("generated_at"),
+        "export_file_count": summary.get("file_count", 0),
+        "export_row_count": summary.get("row_count", 0),
+        "export_manifest_summary": summary,
+        "export_status": "ok" if manifest else "no_data",
+    }
+
+
+@app.get("/api/monitoring/run-history")
+def monitoring_run_history() -> dict[str, Any]:
+    return _monitoring_run_history_payload()
+
+
+@app.get("/api/monitoring/security-events")
+def monitoring_security_events() -> dict[str, Any]:
+    return _empty_security_events()
+
+
+@app.get("/api/monitoring/user-access")
+def monitoring_user_access() -> dict[str, Any]:
+    return _empty_user_access_events()
 
 
 @app.get("/api/monitoring/schema-drift")
