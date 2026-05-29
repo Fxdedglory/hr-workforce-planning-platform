@@ -33,10 +33,12 @@ class Settings:
     )
     cors_origins: tuple[str, ...] = tuple(
         origin.strip()
-        for origin in os.getenv("SIMULATOR_CORS_ORIGINS", "http://localhost:5173").split(",")
+        for origin in os.getenv(
+            "SIMULATOR_CORS_ORIGINS",
+            "http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174,http://localhost:5175,http://127.0.0.1:5175",
+        ).split(",")
         if origin.strip()
     )
 
 
 settings = Settings()
-

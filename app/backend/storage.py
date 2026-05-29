@@ -98,7 +98,7 @@ class SourceStorage:
         if not self.config.export_root.exists():
             return []
         batches: list[dict[str, Any]] = []
-        for path in sorted(self.config.export_root.glob("export_*"), reverse=True):
+        for path in sorted((item for item in self.config.export_root.iterdir() if item.is_dir()), reverse=True):
             manifest_path = path / "manifest.json"
             if not manifest_path.exists():
                 continue

@@ -34,6 +34,8 @@ C:\Users\<user>\AppData\Local\Programs\Python\Python312\python.exe
 
 If Windows still opens the Store, disable app execution aliases in Windows Settings or place the real Python install earlier in `PATH`.
 
+See [Python environment diagnostics](python_environment_diagnostics.md) for the exact local discovery result from the verification pass.
+
 ## Python Setup
 
 From the repository root:

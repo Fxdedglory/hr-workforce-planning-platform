@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import shutil
 from pathlib import Path
 from typing import Any
@@ -32,11 +33,16 @@ except ImportError:  # pragma: no cover - supports direct script execution.
     )
 
 
-def create_export_batch(root: Path | None = None) -> dict[str, Any]:
+def create_export_batch(
+    root: Path | None = None,
+    export_root_override: Path | None = None,
+    batch_id: str | None = None,
+) -> dict[str, Any]:
     root = root or data_root()
     generated_at = now_utc_iso()
-    extraction_batch_id = "export_" + generated_at.replace("-", "").replace(":", "").replace("T", "_").replace("Z", "")
-    batch_root = export_root(root) / extraction_batch_id
+    extraction_batch_id = batch_id or "export_" + generated_at.replace("-", "").replace(":", "").replace("T", "_").replace("Z", "")
+    exports_root = export_root_override or export_root(root)
+    batch_root = exports_root / extraction_batch_id
     manifest_entries: list[dict[str, Any]] = []
 
     for domain, source_system, tables in [
@@ -74,12 +80,22 @@ def create_export_batch(root: Path | None = None) -> dict[str, Any]:
         "files": manifest_entries,
     }
     write_json(batch_root / "manifest.json", manifest)
-    write_json(export_root(root) / "latest_manifest.json", manifest)
+    write_json(exports_root / "latest_manifest.json", manifest)
     return manifest
 
 
 def main() -> None:
-    manifest = create_export_batch()
+    parser = argparse.ArgumentParser(description="Create a source export batch from generated simulator CSVs.")
+    parser.add_argument("--output-root", default=str(data_root()), help="Root folder containing generated synthetic data.")
+    parser.add_argument("--export-root", default=None, help="Folder where export batches should be written.")
+    parser.add_argument("--batch-id", default=None, help="Optional deterministic export batch identifier.")
+    args = parser.parse_args()
+
+    manifest = create_export_batch(
+        root=Path(args.output_root),
+        export_root_override=Path(args.export_root) if args.export_root else None,
+        batch_id=args.batch_id,
+    )
     print(
         f"Created export batch {manifest['extraction_batch_id']} with "
         f"{manifest['file_count']} files and {manifest['row_count']} rows."

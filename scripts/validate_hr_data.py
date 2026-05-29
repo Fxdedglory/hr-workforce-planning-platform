@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 from collections import defaultdict
 from math import isclose
 from pathlib import Path
@@ -286,7 +287,11 @@ def validate_all(root: Path | None = None) -> dict[str, Any]:
 
 
 def main() -> None:
-    result = validate_all()
+    parser = argparse.ArgumentParser(description="Validate generated HR workforce simulator data.")
+    parser.add_argument("--output-root", default=str(data_root()), help="Root folder for generated synthetic data.")
+    args = parser.parse_args()
+
+    result = validate_all(root=Path(args.output_root))
     print(
         f"Validation {result['validation_status']}: "
         f"{result['error_count']} errors, {result['warning_count']} warnings."

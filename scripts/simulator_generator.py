@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import random
 from collections import defaultdict
 from datetime import date, datetime, timedelta
@@ -1737,8 +1738,10 @@ def generate_adaptive(
     return tables
 
 
-def generate_all(seed: int = 20260529, root: Path | None = None) -> dict[str, Any]:
+def generate_all(seed: int = 20260529, root: Path | None = None, scale: int = 1) -> dict[str, Any]:
     root = root or data_root()
+    if scale != 1:
+        raise ValueError("Only --scale 1 is currently supported by the deterministic seed generator.")
     ensure_data_roots(root)
     adp_tables = generate_adp(seed=seed, root=root)
     adaptive_tables = generate_adaptive(seed=seed, root=root, adp_tables=adp_tables)
@@ -1764,10 +1767,16 @@ def generate_all(seed: int = 20260529, root: Path | None = None) -> dict[str, An
 
 
 def main() -> None:
-    result = generate_all()
+    parser = argparse.ArgumentParser(description="Generate deterministic HR workforce simulator seed data.")
+    parser.add_argument("--output-root", default=str(data_root()), help="Root folder for generated synthetic data.")
+    parser.add_argument("--seed", type=int, default=20260529, help="Deterministic random seed.")
+    parser.add_argument("--scale", type=int, default=1, help="Dataset scale. Only scale 1 is currently supported.")
+    args = parser.parse_args()
+
+    result = generate_all(seed=args.seed, root=Path(args.output_root), scale=args.scale)
     table_count = len(result["status"]["tables_written"])
     row_count = sum(row["row_count"] for row in result["status"]["tables_written"])
-    print(f"Generated {row_count} rows across {table_count} source tables in {data_root()}.")
+    print(f"Generated {row_count} rows across {table_count} source tables in {Path(args.output_root)}.")
 
 
 if __name__ == "__main__":
