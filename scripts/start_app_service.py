@@ -8,10 +8,15 @@ from __future__ import annotations
 
 import os
 import sys
+import argparse
 from pathlib import Path
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Azure App Service startup helper")
+    parser.add_argument("--check", action="store_true", help="Validate startup configuration without launching uvicorn")
+    args = parser.parse_args()
+
     project_root = Path(__file__).resolve().parents[1]
     if str(project_root) not in sys.path:
         sys.path.insert(0, str(project_root))
@@ -27,6 +32,17 @@ def main() -> int:
 
     host = os.getenv("SIMULATOR_API_HOST", "0.0.0.0")
     port = int(os.getenv("PORT") or os.getenv("SIMULATOR_API_PORT", "8000"))
+    if args.check:
+        print("HR Workforce App Service startup check")
+        print("startup target: app.backend.main:app")
+        print(f"storage_backend={os.environ['SIMULATOR_STORAGE_BACKEND']}")
+        print(f"serve_frontend={os.environ['SIMULATOR_SERVE_FRONTEND']}")
+        print(f"frontend_dist={os.environ['SIMULATOR_FRONTEND_DIST']}")
+        print(f"host={host}")
+        print(f"port={port}")
+        print("status=ok")
+        return 0
+
     uvicorn.run(
         "app.backend.main:app",
         host=host,
