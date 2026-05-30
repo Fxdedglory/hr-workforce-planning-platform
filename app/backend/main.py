@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import time
@@ -11,9 +12,11 @@ from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
+from .adls_smoke import CONFIRMATION_PHRASE, run_adls_smoke_upload
 from .config import settings
 from .storage import SourceStorage
 from .version import build_metadata
@@ -38,6 +41,10 @@ storage.ensure_roots()
 APP_NAME = "hr-workforce-platform"
 STALE_THRESHOLD_MINUTES = 24 * 60
 APP_STARTED_MONOTONIC = time.monotonic()
+
+
+class AdlsSmokeUploadRequest(BaseModel):
+    confirm: str = Field(default="")
 
 
 def _now_iso() -> str:
@@ -636,6 +643,36 @@ def monitoring_security_events() -> dict[str, Any]:
 @app.get("/api/monitoring/user-access")
 def monitoring_user_access() -> dict[str, Any]:
     return _empty_user_access_events()
+
+
+@app.post("/api/operations/adls-smoke-upload", response_model=None)
+def adls_smoke_upload(payload: AdlsSmokeUploadRequest) -> Any:
+    if payload.confirm != CONFIRMATION_PHRASE:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "status": "confirmation_required",
+                "message": f'Send {{"confirm":"{CONFIRMATION_PHRASE}"}} to upload the tiny ADLS smoke batch.',
+            },
+        )
+    try:
+        return run_adls_smoke_upload(source_system="hr")
+    except Exception as exc:
+        return JSONResponse(
+            status_code=500,
+            content={
+                "source_system": "hr",
+                "status": "failed",
+                "file_count": 0,
+                "row_count": 0,
+                "uploaded_paths": [],
+                "batch_id": None,
+                "auth_mode": os.getenv("DATA_LAKE_AUTH_MODE", "managed_identity"),
+                "account_name": os.getenv("DATA_LAKE_ACCOUNT_NAME", ""),
+                "container": os.getenv("DATA_LAKE_CONTAINER", "datalake"),
+                "error": str(exc),
+            },
+        )
 
 
 @app.get("/api/monitoring/schema-drift")

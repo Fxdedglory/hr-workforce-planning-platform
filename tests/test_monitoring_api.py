@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
 from fastapi.testclient import TestClient
 
+from app.backend import main as backend_main
+from app.backend.adls_smoke import CONFIRMATION_PHRASE, create_tiny_adls_smoke_batch, run_adls_smoke_upload
 from app.backend.main import app
 
 
@@ -64,3 +69,67 @@ def test_monitoring_endpoints_do_not_expose_secret_values() -> None:
         assert response.status_code == 200, path
         body = response.text.lower()
         assert not any(marker in body for marker in secret_markers), path
+
+
+def test_adls_smoke_upload_requires_confirmation() -> None:
+    response = TestClient(app).post("/api/operations/adls-smoke-upload", json={})
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["status"] == "confirmation_required"
+
+
+def test_adls_smoke_batch_uses_expected_layout(tmp_path: Path) -> None:
+    batch = create_tiny_adls_smoke_batch(tmp_path, source_system="hr", batch_id="hr_smoke_test")
+
+    assert batch["row_count"] == 1
+    assert set(batch["uploaded_paths"]) == {
+        "bronze/source_system=hr/source_table=adls_smoke/"
+        "extraction_date=" + batch["extraction_date"] + "/extraction_batch_id=hr_smoke_test/part-00000.parquet",
+        "manifests/source_system=hr/extraction_date=" + batch["extraction_date"] + "/hr_smoke_test.json",
+        "_schemas/source_system=hr/adls_smoke.json",
+    }
+
+
+def test_adls_smoke_endpoint_returns_schema(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_run(*, source_system: str) -> dict[str, object]:
+        return {
+            "source_system": source_system,
+            "status": "uploaded",
+            "file_count": 3,
+            "row_count": 1,
+            "uploaded_paths": ["bronze/source_system=hr/source_table=adls_smoke/x.parquet"],
+            "batch_id": "hr_smoke_test",
+            "auth_mode": "managed_identity",
+            "account_name": "stteemailslakewcus",
+            "container": "datalake",
+            "error": None,
+        }
+
+    monkeypatch.setattr(backend_main, "run_adls_smoke_upload", fake_run)
+    response = TestClient(app).post(
+        "/api/operations/adls-smoke-upload",
+        json={"confirm": CONFIRMATION_PHRASE},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["source_system"] == "hr"
+    assert payload["auth_mode"] == "managed_identity"
+    assert payload["file_count"] == 3
+    assert payload["row_count"] == 1
+
+
+def test_adls_smoke_runner_accepts_fake_uploader(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATA_LAKE_ACCOUNT_NAME", "stteemailslakewcus")
+
+    def fake_upload(plan, account_name, container, auth_mode):
+        assert account_name == "stteemailslakewcus"
+        assert container == "datalake"
+        assert auth_mode == "managed_identity"
+        return [{"path": item["blob_name"], "status": "uploaded"} for item in plan]
+
+    result = run_adls_smoke_upload(source_system="hr", uploader=fake_upload)
+
+    assert result["status"] == "uploaded"
+    assert result["file_count"] == 3
+    assert result["row_count"] == 1
