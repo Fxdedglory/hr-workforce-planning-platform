@@ -20,6 +20,9 @@ def main() -> int:
     project_root = Path(__file__).resolve().parents[1]
     if str(project_root) not in sys.path:
         sys.path.insert(0, str(project_root))
+    packaged_site_packages = project_root / "python_packages" / "lib" / "site-packages"
+    if packaged_site_packages.exists() and str(packaged_site_packages) not in sys.path:
+        sys.path.insert(0, str(packaged_site_packages))
     try:
         import uvicorn
     except ImportError as exc:  # pragma: no cover - only reached in a broken deployment.
