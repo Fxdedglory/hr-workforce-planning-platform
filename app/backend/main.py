@@ -653,6 +653,13 @@ if settings.serve_frontend and frontend_dist.exists():
     if assets_path.exists():
         app.mount("/assets", StaticFiles(directory=assets_path), name="frontend-assets")
 
+    @app.get("/", include_in_schema=False)
+    def serve_frontend_root() -> FileResponse:
+        index_path = frontend_dist / "index.html"
+        if not index_path.exists():
+            raise HTTPException(status_code=404, detail="Frontend build not found")
+        return FileResponse(index_path)
+
     @app.get("/{full_path:path}", include_in_schema=False)
     def serve_frontend(full_path: str) -> FileResponse:
         if full_path.startswith("api/"):

@@ -88,6 +88,38 @@ nav {
   margin-top: 1.25rem;
 }
 
+.portfolio-nav {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  display: grid;
+  gap: 0.25rem;
+  margin-top: 1rem;
+  padding-bottom: 1rem;
+}
+
+.portfolio-label {
+  color: #9fb0bd;
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 0 0.7rem 0.25rem;
+  text-transform: uppercase;
+}
+
+.portfolio-link {
+  border-radius: 6px;
+  color: #dbe4ea;
+  font-size: 0.86rem;
+  font-weight: 700;
+  padding: 0.5rem 0.7rem;
+  text-decoration: none;
+}
+
+.portfolio-link:hover,
+.portfolio-link:focus,
+.portfolio-link.active {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
 .nav-item {
   background: transparent;
   border: 0;

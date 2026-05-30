@@ -1,6 +1,13 @@
+function detectAppBasePath() {
+  if (typeof window === 'undefined') return '';
+  return window.location.pathname === '/HR' || window.location.pathname.startsWith('/HR/')
+    ? '/HR'
+    : '';
+}
+
 const configuredApiBaseUrl = import.meta.env.VITE_SIMULATOR_API_BASE_URL;
 const API_BASE_URL =
-  configuredApiBaseUrl === undefined ? '' : configuredApiBaseUrl.replace(/\/$/, '');
+  configuredApiBaseUrl === undefined ? detectAppBasePath() : configuredApiBaseUrl.replace(/\/$/, '');
 
 const endpoints = {
   health: '/api/health',

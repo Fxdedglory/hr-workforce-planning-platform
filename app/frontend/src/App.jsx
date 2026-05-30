@@ -21,6 +21,39 @@ const navItems = [
   'Simulator Health',
 ];
 
+const sectionRoutes = {
+  Dashboard: '/dashboard',
+  Workers: '/workers',
+  Departments: '/departments',
+  Positions: '/positions',
+  Payroll: '/payroll',
+  'Time & Attendance': '/time-attendance',
+  Benefits: '/benefits',
+  'PTO / Absence': '/pto-absence',
+  'Hiring & Terminations': '/hiring-terminations',
+  'Training / Compliance': '/training-compliance',
+  'Headcount Planning': '/headcount-planning',
+  'Labor Budget': '/labor-budget',
+  'Forecast Scenarios': '/forecast-scenarios',
+  'Plan vs Actual': '/plan-vs-actual',
+  Exports: '/exports',
+  'Simulator Health': '/health',
+};
+
+const routeToSection = Object.entries(sectionRoutes).reduce((acc, [section, route]) => {
+  acc[route] = section;
+  return acc;
+}, {});
+
+const portfolioLinks = [
+  { label: 'Home', href: 'https://teemails.com' },
+  { label: 'ERP', href: '/ERP' },
+  { label: 'HR', href: '/HR' },
+  { label: 'Clinical', href: '/Clinical' },
+  { label: 'Monitor', href: '/Monitor' },
+  { label: 'Analytics', href: '/analytics' },
+];
+
 const tableColumns = {
   workers: ['worker_id', 'worker_display_name', 'current_status', 'hire_date', 'home_country'],
   departments: ['department_id', 'department_name', 'site_id', 'cost_center', 'primary_job_family_id'],
@@ -83,6 +116,33 @@ function rowsOf(payload) {
 
 function displayApiBaseUrl() {
   return API_BASE_URL || 'same-origin';
+}
+
+function appBasePath() {
+  if (typeof window === 'undefined') return '';
+  return window.location.pathname === '/HR' || window.location.pathname.startsWith('/HR/')
+    ? '/HR'
+    : '';
+}
+
+function routePathFromLocation() {
+  if (typeof window === 'undefined') return '/dashboard';
+  const basePath = appBasePath();
+  const { pathname } = window.location;
+  if (basePath && (pathname === basePath || pathname.startsWith(`${basePath}/`))) {
+    return pathname.slice(basePath.length) || '/';
+  }
+  return pathname || '/';
+}
+
+function sectionFromLocation() {
+  const routePath = routePathFromLocation();
+  if (routePath === '/') return 'Dashboard';
+  return routeToSection[routePath] ?? 'Dashboard';
+}
+
+function urlForSection(section) {
+  return `${appBasePath()}${sectionRoutes[section] ?? sectionRoutes.Dashboard}`;
 }
 
 function statusText(loadState, data) {
@@ -412,10 +472,22 @@ function renderSection(activeSection, data, actionState, onAction, onContinuousS
 }
 
 function App() {
-  const [activeSection, setActiveSection] = useState('Dashboard');
+  const [activeSection, setActiveSection] = useState(() => sectionFromLocation());
   const [apiData, setApiData] = useState(null);
   const [loadState, setLoadState] = useState('loading');
   const [actionState, setActionState] = useState('');
+
+  useEffect(() => {
+    const syncRoute = () => setActiveSection(sectionFromLocation());
+    window.addEventListener('popstate', syncRoute);
+    return () => window.removeEventListener('popstate', syncRoute);
+  }, []);
+
+  useEffect(() => {
+    if (routePathFromLocation() === '/') {
+      window.history.replaceState({}, '', urlForSection('Dashboard'));
+    }
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -478,6 +550,14 @@ function App() {
     }
   }
 
+  function navigateToSection(section) {
+    const targetUrl = urlForSection(section);
+    if (window.location.pathname !== targetUrl) {
+      window.history.pushState({}, '', targetUrl);
+    }
+    setActiveSection(section);
+  }
+
   return (
     <main className="app-shell">
       <aside className="sidebar">
@@ -488,13 +568,25 @@ function App() {
             <span>ADP + Adaptive source ops</span>
           </div>
         </div>
+        <div className="portfolio-nav" aria-label="Portfolio navigation">
+          <span className="portfolio-label">Portfolio</span>
+          {portfolioLinks.map((link) => (
+            <a
+              className={link.label === 'HR' ? 'portfolio-link active' : 'portfolio-link'}
+              href={link.href}
+              key={link.label}
+            >
+              {link.label}
+            </a>
+          ))}
+        </div>
         <nav aria-label="Simulator sections">
           {navItems.map((item) => (
             <button
               type="button"
               className={item === activeSection ? 'nav-item active' : 'nav-item'}
               key={item}
-              onClick={() => setActiveSection(item)}
+              onClick={() => navigateToSection(item)}
             >
               {item}
             </button>
