@@ -39,6 +39,9 @@ data/generated/*
 !data/generated/.gitkeep
 data/backups/*
 !data/backups/.gitkeep
+datalake/
+data/datalake/
+data/lake/
 backups/*
 !backups/.gitkeep
 
