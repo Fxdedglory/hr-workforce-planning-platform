@@ -33,12 +33,23 @@ data/synthetic/exports/*
 !data/synthetic/exports/.gitkeep
 data/synthetic/metadata/*
 !data/synthetic/metadata/.gitkeep
+data/exports/*
+!data/exports/.gitkeep
+data/generated/*
+!data/generated/.gitkeep
+data/backups/*
+!data/backups/.gitkeep
+backups/*
+!backups/.gitkeep
 
 # Logs and local artifacts
 logs/*
 !logs/.gitkeep
 tree/*
 !tree/.gitkeep
+*.sqlite
+*.sqlite3
+*.db
 
 # OS/editor
 .DS_Store
