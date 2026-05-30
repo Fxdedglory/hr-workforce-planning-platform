@@ -73,8 +73,12 @@ COMMON_METADATA_FIELDS = {
     "source_record_id",
     "created_at",
     "updated_at",
+    "source_created_at",
+    "source_updated_at",
     "extracted_at",
     "ingestion_batch_id",
+    "extraction_batch_id",
+    "generated_at",
 }
 VALID_SOURCE_SYSTEMS = {"adp_like", "workday_adaptive_like"}
 
@@ -294,7 +298,12 @@ def validate_plan_actual(tables: dict[str, list[dict[str, str]]]) -> list[dict[s
     return issues
 
 
-def validate_enterprise_integration_contract(tables: dict[str, list[dict[str, str]]]) -> list[dict[str, str]]:
+def validate_enterprise_integration_contract(
+    tables: dict[str, list[dict[str, str]]],
+    *,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> list[dict[str, str]]:
     issues: list[dict[str, str]] = []
     adp_site_ids = {row["site_id"] for row in tables["adp_sites"]}
     adaptive_site_ids = {
@@ -345,6 +354,32 @@ def validate_enterprise_integration_contract(tables: dict[str, list[dict[str, st
                     table_name,
                 )
             )
+        seen_source_ids: set[str] = set()
+        duplicate_source_ids: set[str] = set()
+        for row in rows:
+            source_record_id = row.get("source_record_id", "")
+            if not source_record_id:
+                issues.append(_issue("error", "source_metadata", "Missing source_record_id.", table_name))
+            elif source_record_id in seen_source_ids:
+                duplicate_source_ids.add(source_record_id)
+            seen_source_ids.add(source_record_id)
+            for field in ["source_created_at", "source_updated_at"]:
+                value = row.get(field, "")
+                if not value:
+                    continue
+                if start_date and value[:10] < start_date:
+                    issues.append(_issue("error", "historical_range", f"{field} before configured range.", table_name, source_record_id))
+                if end_date and value[:10] > end_date:
+                    issues.append(_issue("error", "historical_range", f"{field} after configured range.", table_name, source_record_id))
+        if duplicate_source_ids:
+            issues.append(
+                _issue(
+                    "error",
+                    "duplicate_source_records",
+                    f"Duplicate source_record_id values: {sorted(duplicate_source_ids)[:5]}",
+                    table_name,
+                )
+            )
 
     period_pattern = re.compile(r"^20\d{2}-(0[1-9]|1[0-2])$")
     for period in tables["adaptive_planning_periods"]:
@@ -361,7 +396,7 @@ def validate_enterprise_integration_contract(tables: dict[str, list[dict[str, st
     return issues
 
 
-def validate_all(root: Path | None = None) -> dict[str, Any]:
+def validate_all(root: Path | None = None, *, start_date: str | None = None, end_date: str | None = None) -> dict[str, Any]:
     root = root or data_root()
     validated_at = now_utc_iso()
     issues: list[dict[str, str]] = []
@@ -375,7 +410,7 @@ def validate_all(root: Path | None = None) -> dict[str, Any]:
         issues.extend(validate_time_and_labor(tables))
         issues.extend(validate_pto(tables))
         issues.extend(validate_plan_actual(tables))
-        issues.extend(validate_enterprise_integration_contract(tables))
+        issues.extend(validate_enterprise_integration_contract(tables, start_date=start_date, end_date=end_date))
     error_count = sum(1 for issue in issues if issue["severity"] == "error")
     warning_count = sum(1 for issue in issues if issue["severity"] == "warning")
     status = "passed" if error_count == 0 else "failed"
@@ -411,9 +446,11 @@ def validate_all(root: Path | None = None) -> dict[str, Any]:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Validate generated HR workforce simulator data.")
     parser.add_argument("--output-root", default=str(data_root()), help="Root folder for generated synthetic data.")
+    parser.add_argument("--start-date", default=None)
+    parser.add_argument("--end-date", default=None)
     args = parser.parse_args()
 
-    result = validate_all(root=Path(args.output_root))
+    result = validate_all(root=Path(args.output_root), start_date=args.start_date, end_date=args.end_date)
     print(
         f"Validation {result['validation_status']}: "
         f"{result['error_count']} errors, {result['warning_count']} warnings."

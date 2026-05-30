@@ -82,6 +82,20 @@ def _as_date(value: str | None) -> date | None:
     return date.fromisoformat(value)
 
 
+def _latest_watermark_date(tables: dict[str, list[dict[str, Any]]]) -> date:
+    values: list[date] = []
+    for rows in tables.values():
+        for row in rows:
+            value = row.get("source_updated_at") or row.get("updated_at") or row.get("generated_at")
+            if not value:
+                continue
+            try:
+                values.append(date.fromisoformat(str(value)[:10]))
+            except ValueError:
+                continue
+    return max(values, default=date.today() - timedelta(days=1))
+
+
 def _meta(row: dict[str, Any], source: str, batch_id: str, timestamp: str, status: str = "active") -> dict[str, Any]:
     return add_source_metadata(
         row,
@@ -850,8 +864,7 @@ def _adaptive_changes(rng: random.Random, tables: dict[str, list[dict[str, Any]]
 
 def run_incremental(seed: int = 20260529, root: Path | None = None, scale: int = 1, cycle: int = 1) -> dict[str, Any]:
     root = root or data_root()
-    if scale != 1:
-        raise ValueError("Only --scale 1 is currently supported.")
+    scale = max(1, min(scale, 25))
     ensure_data_roots(root)
     if not csv_path("adp", "adp_workers", root).exists() or not csv_path("workday_adaptive", "adaptive_headcount_plan", root).exists():
         generate_all(seed=seed, root=root, scale=scale)
@@ -860,21 +873,23 @@ def run_incremental(seed: int = 20260529, root: Path | None = None, scale: int =
     timestamp = now_utc_iso()
     compact_timestamp = timestamp.replace("-", "").replace(":", "").replace("T", "_").replace("Z", "")
     batch_id = f"incr_{compact_timestamp}_c{cycle:03d}"
-    business_date = date.today()
+    business_date = max(date.today(), _latest_watermark_date(tables) + timedelta(days=1))
     rng = random.Random(seed + (cycle * 9973) + len(tables["adp_workers"]))
     actions: list[dict[str, Any]] = []
 
-    _append_new_hire(rng, tables, batch_id, timestamp, business_date, actions)
-    _terminate_worker(rng, tables, batch_id, timestamp, business_date, actions)
-    _transfer_worker(rng, tables, batch_id, timestamp, business_date, actions)
-    _promote_worker(rng, tables, batch_id, timestamp, business_date, actions)
-    _compensation_change(rng, tables, batch_id, timestamp, actions)
-    _manager_change(rng, tables, batch_id, timestamp, business_date, actions)
-    _timecard_correction(rng, tables, batch_id, timestamp, actions)
-    _pto_change(rng, tables, batch_id, timestamp, business_date, actions)
-    _payroll_adjustment(rng, tables, batch_id, timestamp, actions)
-    _training_change(rng, tables, batch_id, timestamp, business_date, actions)
-    _adaptive_changes(rng, tables, batch_id, timestamp, actions)
+    for step in range(scale):
+        step_date = business_date + timedelta(days=step)
+        _append_new_hire(rng, tables, batch_id, timestamp, step_date, actions)
+        _terminate_worker(rng, tables, batch_id, timestamp, step_date, actions)
+        _transfer_worker(rng, tables, batch_id, timestamp, step_date, actions)
+        _promote_worker(rng, tables, batch_id, timestamp, step_date, actions)
+        _compensation_change(rng, tables, batch_id, timestamp, actions)
+        _manager_change(rng, tables, batch_id, timestamp, step_date, actions)
+        _timecard_correction(rng, tables, batch_id, timestamp, actions)
+        _pto_change(rng, tables, batch_id, timestamp, step_date, actions)
+        _payroll_adjustment(rng, tables, batch_id, timestamp, actions)
+        _training_change(rng, tables, batch_id, timestamp, step_date, actions)
+        _adaptive_changes(rng, tables, batch_id, timestamp, actions)
 
     _write_tables(root, tables)
     inventory = table_inventory(root)
@@ -885,6 +900,9 @@ def run_incremental(seed: int = 20260529, root: Path | None = None, scale: int =
         "generated_at": timestamp,
         "status": "completed",
         "cycle": cycle,
+        "scale": scale,
+        "business_date": business_date.isoformat(),
+        "latest_existing_watermark": _latest_watermark_date(tables).isoformat(),
         "source_systems": ["adp_like", "workday_adaptive_like"],
         "tables_written": inventory,
         "row_counts": {row["table_name"]: row["row_count"] for row in inventory},
@@ -908,6 +926,7 @@ def run_incremental(seed: int = 20260529, root: Path | None = None, scale: int =
             "warnings": 0,
             "extraction_batch_id": "",
             "action_count": len(actions),
+            "scale": scale,
         },
         root,
     )
@@ -918,7 +937,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Apply row-level incremental HR simulator mutations.")
     parser.add_argument("--output-root", default=str(data_root()), help="Root folder for generated synthetic data.")
     parser.add_argument("--seed", type=int, default=20260529, help="Deterministic random seed.")
-    parser.add_argument("--scale", type=int, default=1, help="Dataset scale. Only scale 1 is currently supported.")
+    parser.add_argument("--scale", type=int, default=1, help="Incremental intensity, clamped between 1 and 25.")
     parser.add_argument("--cycle", type=int, default=1, help="Cycle number used to vary deterministic mutations.")
     args = parser.parse_args()
     result = run_incremental(seed=args.seed, root=Path(args.output_root), scale=args.scale, cycle=args.cycle)
@@ -930,4 +949,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

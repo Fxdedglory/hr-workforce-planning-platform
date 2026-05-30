@@ -35,7 +35,7 @@ def test_generate_validate_export_smoke(tmp_path):
 
 
 def test_enterprise_site_and_metadata_contract(tmp_path):
-    generate_all(root=tmp_path)
+    generate_all(root=tmp_path, profile="demo", start_date="2026-01-01", end_date="2026-05-29")
 
     validation = validate_all(root=tmp_path)
     assert validation["validation_status"] == "passed"
@@ -44,3 +44,17 @@ def test_enterprise_site_and_metadata_contract(tmp_path):
     assert "enterprise_site_alignment" not in checks
     assert "source_metadata" not in checks
     assert "fiscal_period_format" not in checks
+
+
+def test_profile_metadata_and_scaled_incremental(tmp_path):
+    result = generate_all(root=tmp_path, seed=42, profile="demo", start_date="2026-01-01", end_date="2026-05-29")
+
+    assert result["status"]["generation_mode"] == "historical_baseline"
+    assert result["status"]["profile"]["profile"] == "demo"
+
+    incremental = run_incremental(root=tmp_path, seed=43, scale=2)
+    assert incremental["scale"] == 2
+    assert incremental["action_count"] >= 20
+
+    validation = validate_all(root=tmp_path)
+    assert validation["validation_status"] == "passed"

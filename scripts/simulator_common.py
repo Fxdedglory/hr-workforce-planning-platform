@@ -140,8 +140,12 @@ def add_source_metadata(
     enriched.setdefault("source_record_id", str(source_record_id))
     enriched.setdefault("created_at", created_at)
     enriched.setdefault("updated_at", updated_at)
+    enriched.setdefault("source_created_at", enriched["created_at"])
+    enriched.setdefault("source_updated_at", enriched["updated_at"])
     enriched.setdefault("extracted_at", extracted_at)
     enriched.setdefault("ingestion_batch_id", batch_id)
+    enriched.setdefault("extraction_batch_id", batch_id)
+    enriched.setdefault("generated_at", extracted_at)
     enriched.setdefault("record_status", record_status)
     return enriched
 
