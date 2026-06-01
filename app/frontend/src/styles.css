@@ -219,6 +219,15 @@ input {
   color: #596874;
 }
 
+.public-dashboard-note {
+  align-self: center;
+  color: #5d6b78;
+  font-size: 0.82rem;
+  line-height: 1.35;
+  max-width: 300px;
+  text-align: right;
+}
+
 .status-banner {
   align-items: center;
   background: #ffffff;
@@ -348,6 +357,38 @@ input {
 
 .panel-heading span {
   font-size: 0.84rem;
+}
+
+.admin-controls-panel summary {
+  align-items: center;
+  border-bottom: 1px solid #d8e0e7;
+  color: #17202a;
+  cursor: pointer;
+  display: flex;
+  font-weight: 750;
+  gap: 1rem;
+  justify-content: space-between;
+  list-style-position: inside;
+  padding: 0.9rem 1rem;
+}
+
+.admin-controls-panel summary small {
+  color: #687682;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.admin-controls-panel:not([open]) summary {
+  border-bottom: 0;
+}
+
+.admin-controls-body {
+  display: grid;
+}
+
+.admin-controls-note {
+  margin: 0;
+  padding: 0.85rem 1rem 0;
 }
 
 .control-row {
@@ -539,6 +580,11 @@ td {
   .actions,
   .control-row {
     justify-content: stretch;
+  }
+
+  .public-dashboard-note {
+    max-width: none;
+    text-align: left;
   }
 
   .actions button,

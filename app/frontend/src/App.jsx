@@ -239,33 +239,41 @@ function OperationConsole({ data, actionState, onAction, onContinuousStart, onCo
 
   return (
     <section className="section-stack">
-      <article className="panel wide">
-        <PanelTitle title="Simulator Operations" meta={actionState || data.generation?.status || 'idle'} />
-        <div className="control-row">
-          <button type="button" className="primary" onClick={() => onAction('seed')}>Generate seed</button>
-          <button type="button" onClick={() => onAction('incremental')}>Run incremental</button>
-          <button type="button" onClick={() => onAction('validate')}>Run validation</button>
-          <button type="button" onClick={() => onAction('export')}>Export batch</button>
+      <details className="panel wide admin-controls-panel">
+        <summary>
+          <span>Admin / Simulator Controls</span>
+          <small>{actionState || data.generation?.status || 'idle'}</small>
+        </summary>
+        <div className="admin-controls-body">
+          <p className="section-note admin-controls-note">
+            Mutation controls remain available for demonstrations but are collapsed away from the public KPI dashboard.
+          </p>
+          <div className="control-row">
+            <button type="button" className="primary" onClick={() => onAction('seed')}>Generate seed</button>
+            <button type="button" onClick={() => onAction('incremental')}>Run incremental</button>
+            <button type="button" onClick={() => onAction('validate')}>Run validation</button>
+            <button type="button" onClick={() => onAction('export')}>Export batch</button>
+          </div>
+          <div className="control-form">
+            <label>
+              <span>Cycles</span>
+              <input type="number" min="1" max="100" value={cycles} onChange={(event) => setCycles(Number(event.target.value))} />
+            </label>
+            <label>
+              <span>Interval seconds</span>
+              <input type="number" min="5" value={intervalSeconds} onChange={(event) => setIntervalSeconds(Number(event.target.value))} />
+            </label>
+            <button type="button" onClick={() => onContinuousStart({ cycles, intervalSeconds })}>Start continuous</button>
+            <button type="button" onClick={onContinuousStop}>Stop continuous</button>
+          </div>
+          <div className="metric-strip">
+            <div><span>Continuous</span><strong>{continuous.status || 'stopped'}</strong></div>
+            <div><span>Cycles</span><strong>{formatNumber(continuous.cycles_completed || 0)}</strong></div>
+            <div><span>Validation</span><strong>{latestValidation.validation_status || 'not_run'}</strong></div>
+            <div><span>Latest export</span><strong>{latestExport.extraction_batch_id || 'none'}</strong></div>
+          </div>
         </div>
-        <div className="control-form">
-          <label>
-            <span>Cycles</span>
-            <input type="number" min="1" max="100" value={cycles} onChange={(event) => setCycles(Number(event.target.value))} />
-          </label>
-          <label>
-            <span>Interval seconds</span>
-            <input type="number" min="5" value={intervalSeconds} onChange={(event) => setIntervalSeconds(Number(event.target.value))} />
-          </label>
-          <button type="button" onClick={() => onContinuousStart({ cycles, intervalSeconds })}>Start continuous</button>
-          <button type="button" onClick={onContinuousStop}>Stop continuous</button>
-        </div>
-        <div className="metric-strip">
-          <div><span>Continuous</span><strong>{continuous.status || 'stopped'}</strong></div>
-          <div><span>Cycles</span><strong>{formatNumber(continuous.cycles_completed || 0)}</strong></div>
-          <div><span>Validation</span><strong>{latestValidation.validation_status || 'not_run'}</strong></div>
-          <div><span>Latest export</span><strong>{latestExport.extraction_batch_id || 'none'}</strong></div>
-        </div>
-      </article>
+      </details>
 
       <section className="section-grid">
         <article className="panel">
@@ -602,8 +610,7 @@ function App() {
           </div>
           <div className="actions">
             <span className={`connection ${loadState}`}>{loadState}</span>
-            <button type="button" onClick={() => handleAction('validate')}>Validate</button>
-            <button type="button" className="primary" onClick={() => handleAction('seed')}>Generate seed</button>
+            <span className="public-dashboard-note">Public dashboard first. Simulator write actions are collapsed under Admin controls.</span>
           </div>
         </header>
 
