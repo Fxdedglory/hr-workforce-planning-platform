@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import copy
 import logging
@@ -22,6 +23,7 @@ from pydantic import BaseModel, Field
 
 from .adls_smoke import CONFIRMATION_PHRASE, run_adls_smoke_upload
 from .config import settings
+from .monitor_publisher import MonitorPublisher
 from .storage import SourceStorage
 from .version import build_metadata
 
@@ -55,6 +57,56 @@ _dashboard_summary_cache: dict[str, Any] = {
     "cached_at_monotonic": 0.0,
     "compute_ms": None,
 }
+SCHEDULED_GENERATION_TASK: asyncio.Task | None = None
+
+
+@app.on_event("startup")
+async def startup() -> None:
+    global SCHEDULED_GENERATION_TASK
+    if settings.scheduled_generation_enabled and SCHEDULED_GENERATION_TASK is None:
+        SCHEDULED_GENERATION_TASK = asyncio.create_task(_scheduled_generation_loop())
+
+
+@app.on_event("shutdown")
+async def shutdown() -> None:
+    if SCHEDULED_GENERATION_TASK is not None:
+        SCHEDULED_GENERATION_TASK.cancel()
+        try:
+            await SCHEDULED_GENERATION_TASK
+        except asyncio.CancelledError:
+            pass
+
+
+async def _scheduled_generation_loop() -> None:
+    interval = max(settings.scheduled_generation_interval_seconds, 300)
+    if settings.scheduled_generation_run_on_startup:
+        await asyncio.to_thread(_run_scheduled_generation_cycle)
+    while True:
+        await asyncio.sleep(interval)
+        await asyncio.to_thread(_run_scheduled_generation_cycle)
+
+
+def _run_scheduled_generation_cycle() -> None:
+    from scripts.export_source_batches import create_export_batch
+    from scripts.incremental_mutations import run_incremental
+    from scripts.validate_hr_data import validate_all
+
+    publisher = MonitorPublisher()
+    run: dict[str, Any] = {"run_id": f"hr-scheduled-{uuid.uuid4().hex[:12]}", "started_at": _now_iso()}
+    manifest: dict[str, Any] | None = None
+    try:
+        run = run_incremental(seed=settings.random_seed, root=settings.data_root, scale=1)
+        validation = validate_all(root=settings.data_root)
+        manifest = create_export_batch(root=settings.data_root, export_root_override=settings.export_root)
+        run["validation_status"] = validation.get("validation_status")
+        run["row_count"] = sum(int(table.get("row_count") or 0) for table in run.get("tables_written", []))
+        run["finished_at"] = _now_iso()
+        _invalidate_dashboard_summary_cache()
+        publisher.publish_cycle(run=run, manifest=manifest, status="completed")
+    except Exception as exc:
+        _invalidate_dashboard_summary_cache()
+        publisher.publish_cycle(run=run, manifest=manifest, status="failed", error=str(exc))
+        PERFORMANCE_LOGGER.exception("scheduled_generation_failed source=hr")
 
 
 @app.middleware("http")
