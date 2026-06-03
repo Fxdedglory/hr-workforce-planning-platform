@@ -6,8 +6,14 @@ function detectAppBasePath() {
 }
 
 const configuredApiBaseUrl = import.meta.env.VITE_SIMULATOR_API_BASE_URL;
-const API_BASE_URL =
-  configuredApiBaseUrl === undefined ? detectAppBasePath() : configuredApiBaseUrl.replace(/\/$/, '');
+const API_BASE_URL = configuredApiBaseUrl ? configuredApiBaseUrl.replace(/\/$/, '') : detectAppBasePath();
+
+function routedApiPath(path) {
+  if (API_BASE_URL && path.startsWith(`${API_BASE_URL}/api/`)) {
+    return path.slice(API_BASE_URL.length);
+  }
+  return path;
+}
 
 const endpoints = {
   health: '/api/health',
@@ -39,7 +45,7 @@ const endpoints = {
 };
 
 async function getJson(path) {
-  const response = await fetch(`${API_BASE_URL}${path}`);
+  const response = await fetch(`${API_BASE_URL}${routedApiPath(path)}`);
   if (!response.ok) {
     throw new Error(`${response.status} ${response.statusText}`);
   }
@@ -109,7 +115,7 @@ export async function postGenerationAction(action) {
     export: '/api/generation/export',
   };
   const path = pathByAction[action] || `/api/generation/${action}`;
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await fetch(`${API_BASE_URL}${routedApiPath(path)}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -124,7 +130,7 @@ export async function postGenerationAction(action) {
 }
 
 export async function postSimulatorAction(path) {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await fetch(`${API_BASE_URL}${routedApiPath(path)}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
