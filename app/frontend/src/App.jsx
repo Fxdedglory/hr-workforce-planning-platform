@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { API_BASE_URL, loadSimulatorData, postGenerationAction, postSimulatorAction } from './api.js';
+import {
+  API_BASE_URL,
+  loadCriticalSimulatorData,
+  loadDashboardDetailData,
+  loadSectionData,
+  postGenerationAction,
+  postSimulatorAction,
+} from './api.js';
 import { fallbackData } from './mockData.js';
 
 const navItems = [
@@ -151,6 +158,14 @@ function statusText(loadState, data) {
   const storageBackend = data.health?.active_storage_backend || data.config?.storage_backend || 'csv';
   const tableCount = data.freshness?.table_count || 0;
   return `Connected to ${storageBackend} storage with ${formatNumber(tableCount)} source tables.`;
+}
+
+function deferHydration(callback) {
+  if (typeof window === 'undefined') {
+    callback();
+    return;
+  }
+  window.setTimeout(callback, 0);
 }
 
 function KpiCard({ label, value, note }) {
@@ -499,11 +514,18 @@ function App() {
 
   useEffect(() => {
     let isMounted = true;
-    loadSimulatorData()
+    loadCriticalSimulatorData()
       .then((result) => {
         if (!isMounted) return;
-        setApiData(result);
+        setApiData((current) => ({ ...(current || {}), ...result }));
         setLoadState(Object.values(result).some(Boolean) ? 'connected' : 'offline');
+        deferHydration(() => {
+          loadDashboardDetailData().then((detailResult) => {
+            if (isMounted) {
+              setApiData((current) => ({ ...(current || {}), ...detailResult }));
+            }
+          });
+        });
       })
       .catch(() => {
         if (!isMounted) return;
@@ -514,7 +536,30 @@ function App() {
     };
   }, []);
 
+  useEffect(() => {
+    let isMounted = true;
+    loadSectionData(activeSection).then((sectionResult) => {
+      if (isMounted) {
+        setApiData((current) => ({ ...(current || {}), ...sectionResult }));
+      }
+    });
+    return () => {
+      isMounted = false;
+    };
+  }, [activeSection]);
+
   const data = useMemo(() => mergeData(apiData), [apiData]);
+
+  async function refreshCurrentView() {
+    const [critical, dashboardDetails, sectionDetails] = await Promise.all([
+      loadCriticalSimulatorData(),
+      loadDashboardDetailData(),
+      loadSectionData(activeSection),
+    ]);
+    const refreshed = { ...critical, ...dashboardDetails, ...sectionDetails };
+    setApiData((current) => ({ ...(current || {}), ...refreshed }));
+    setLoadState(Object.values(refreshed).some(Boolean) ? 'connected' : 'offline');
+  }
 
   async function handleAction(action) {
     const confirmed = window.confirm(`Confirm ${action} action against local simulator data?`);
@@ -522,8 +567,7 @@ function App() {
     setActionState(`${action} running`);
     try {
       await postGenerationAction(action);
-      const refreshed = await loadSimulatorData();
-      setApiData(refreshed);
+      await refreshCurrentView();
       setActionState(`${action} completed`);
     } catch (error) {
       setActionState(`${action} failed`);
@@ -536,8 +580,7 @@ function App() {
     setActionState('continuous start running');
     try {
       await postSimulatorAction(`/api/continuous/start?cycles=${cycles}&interval_seconds=${intervalSeconds}&seed=20260529&scale=1`);
-      const refreshed = await loadSimulatorData();
-      setApiData(refreshed);
+      await refreshCurrentView();
       setActionState('continuous start accepted');
     } catch (error) {
       setActionState('continuous start failed');
@@ -550,8 +593,7 @@ function App() {
     setActionState('continuous stop running');
     try {
       await postSimulatorAction('/api/continuous/stop');
-      const refreshed = await loadSimulatorData();
-      setApiData(refreshed);
+      await refreshCurrentView();
       setActionState('continuous stop requested');
     } catch (error) {
       setActionState('continuous stop failed');

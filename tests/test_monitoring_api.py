@@ -10,6 +10,36 @@ from app.backend.adls_smoke import CONFIRMATION_PHRASE, create_tiny_adls_smoke_b
 from app.backend.main import app
 
 
+def test_app_service_startup_uses_packaged_dependencies_without_runtime_install() -> None:
+    startup_script = Path("scripts/start_app_service.py").read_text(encoding="utf-8")
+
+    assert "python_packages" in startup_script
+    assert "pip install" not in startup_script
+    assert "--check" in startup_script
+
+
+def test_health_endpoint_includes_timing_headers() -> None:
+    response = TestClient(app).get("/api/health")
+
+    assert response.status_code == 200
+    assert response.headers["x-request-id"]
+    assert float(response.headers["x-response-time-ms"]) >= 0
+    assert response.headers["server-timing"].startswith("app;dur=")
+
+
+def test_dashboard_summary_uses_short_lived_cache() -> None:
+    backend_main._invalidate_dashboard_summary_cache()
+    client = TestClient(app)
+
+    first_response = client.get("/api/dashboard/summary")
+    second_response = client.get("/api/dashboard/summary")
+
+    assert first_response.status_code == 200
+    assert second_response.status_code == 200
+    assert first_response.json()["performance"]["cache_status"] == "miss"
+    assert second_response.json()["performance"]["cache_status"] == "hit"
+
+
 def test_standard_monitoring_endpoints_return_required_fields() -> None:
     client = TestClient(app)
     required_fields = {

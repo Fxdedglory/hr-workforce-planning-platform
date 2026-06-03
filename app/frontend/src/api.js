@@ -46,14 +46,59 @@ async function getJson(path) {
   return response.json();
 }
 
-export async function loadSimulatorData() {
-  const entries = Object.entries(endpoints);
+async function loadEndpointKeys(keys) {
+  const entries = keys.map((key) => [key, endpoints[key]]);
   const results = await Promise.allSettled(entries.map(([, path]) => getJson(path)));
   return entries.reduce((acc, [key], index) => {
     const result = results[index];
     acc[key] = result.status === 'fulfilled' ? result.value : null;
     return acc;
   }, {});
+}
+
+const criticalEndpointKeys = ['health', 'dashboard', 'freshness', 'generation'];
+
+const dashboardDetailEndpointKeys = [
+  'runs',
+  'validationLatest',
+  'exportLatest',
+  'continuous',
+  'continuousLogs',
+];
+
+const sectionEndpointKeys = {
+  Dashboard: dashboardDetailEndpointKeys,
+  Workers: ['workers'],
+  Departments: ['departments'],
+  Positions: ['positions'],
+  Payroll: ['payroll'],
+  'Time & Attendance': ['timecards'],
+  Benefits: ['benefits'],
+  'PTO / Absence': ['pto', 'absence'],
+  'Hiring & Terminations': ['lifecycle'],
+  'Training / Compliance': ['training'],
+  'Headcount Planning': ['headcount'],
+  'Labor Budget': ['laborBudget'],
+  'Forecast Scenarios': ['versions', 'scenarios'],
+  'Plan vs Actual': ['planActual'],
+  Exports: ['exports', 'exportLatest'],
+  'Simulator Health': ['health', 'config', 'continuous'],
+};
+
+export async function loadCriticalSimulatorData() {
+  return loadEndpointKeys(criticalEndpointKeys);
+}
+
+export async function loadDashboardDetailData() {
+  return loadEndpointKeys(dashboardDetailEndpointKeys);
+}
+
+export async function loadSectionData(section) {
+  return loadEndpointKeys(sectionEndpointKeys[section] || []);
+}
+
+export async function loadSimulatorData() {
+  return loadEndpointKeys(Object.keys(endpoints));
 }
 
 export async function postGenerationAction(action) {

@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import os
+import copy
+import logging
 import subprocess
 import sys
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import RLock
 from typing import Any
 
-from fastapi import FastAPI, Header, HTTPException, Query, status
+from fastapi import FastAPI, Header, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -41,6 +45,47 @@ storage.ensure_roots()
 APP_NAME = "hr-workforce-platform"
 STALE_THRESHOLD_MINUTES = 24 * 60
 APP_STARTED_MONOTONIC = time.monotonic()
+DASHBOARD_SUMMARY_CACHE_TTL_SECONDS = int(os.getenv("HR_DASHBOARD_SUMMARY_CACHE_TTL_SECONDS", "60"))
+PERFORMANCE_LOGGER = logging.getLogger("hr.performance")
+
+_dashboard_summary_cache_lock = RLock()
+_dashboard_summary_cache: dict[str, Any] = {
+    "payload": None,
+    "cached_at": None,
+    "cached_at_monotonic": 0.0,
+    "compute_ms": None,
+}
+
+
+@app.middleware("http")
+async def add_timing_headers(request: Request, call_next):
+    request_id = request.headers.get("x-request-id") or uuid.uuid4().hex
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:
+        duration_ms = round((time.perf_counter() - started) * 1000, 2)
+        PERFORMANCE_LOGGER.exception(
+            "request_timing_failed method=%s path=%s duration_ms=%.2f request_id=%s",
+            request.method,
+            request.url.path,
+            duration_ms,
+            request_id,
+        )
+        raise
+    duration_ms = round((time.perf_counter() - started) * 1000, 2)
+    response.headers["X-Request-ID"] = request_id
+    response.headers["X-Response-Time-Ms"] = f"{duration_ms:.2f}"
+    response.headers["Server-Timing"] = f"app;dur={duration_ms:.2f}"
+    PERFORMANCE_LOGGER.info(
+        "request_timing method=%s path=%s status=%s duration_ms=%.2f request_id=%s",
+        request.method,
+        request.url.path,
+        response.status_code,
+        duration_ms,
+        request_id,
+    )
+    return response
 
 
 class AdlsSmokeUploadRequest(BaseModel):
@@ -58,6 +103,18 @@ def _require_confirmation(x_confirm_generation: str | None) -> None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Generation actions require header X-Confirm-Generation: true.",
+        )
+
+
+def _invalidate_dashboard_summary_cache() -> None:
+    with _dashboard_summary_cache_lock:
+        _dashboard_summary_cache.update(
+            {
+                "payload": None,
+                "cached_at": None,
+                "cached_at_monotonic": 0.0,
+                "compute_ms": None,
+            }
         )
 
 
@@ -328,7 +385,42 @@ def simulator_config() -> dict[str, Any]:
 
 @app.get("/api/dashboard/summary")
 def dashboard_summary() -> dict[str, Any]:
-    return _dashboard_metrics()
+    cache_ttl = max(DASHBOARD_SUMMARY_CACHE_TTL_SECONDS, 0)
+    now = time.monotonic()
+    with _dashboard_summary_cache_lock:
+        cached_payload = _dashboard_summary_cache["payload"]
+        cached_at_monotonic = float(_dashboard_summary_cache["cached_at_monotonic"] or 0.0)
+        if cached_payload is not None and cache_ttl > 0 and now - cached_at_monotonic <= cache_ttl:
+            payload = copy.deepcopy(cached_payload)
+            payload["performance"] = {
+                "cache_status": "hit",
+                "cache_ttl_seconds": cache_ttl,
+                "cache_age_seconds": round(now - cached_at_monotonic, 3),
+                "summary_compute_ms": _dashboard_summary_cache["compute_ms"],
+            }
+            return payload
+
+    started = time.perf_counter()
+    payload = _dashboard_metrics()
+    compute_ms = round((time.perf_counter() - started) * 1000, 2)
+    cached_at = _now_iso()
+    with _dashboard_summary_cache_lock:
+        _dashboard_summary_cache.update(
+            {
+                "payload": copy.deepcopy(payload),
+                "cached_at": cached_at,
+                "cached_at_monotonic": now,
+                "compute_ms": compute_ms,
+            }
+        )
+    payload["performance"] = {
+        "cache_status": "miss",
+        "cache_ttl_seconds": cache_ttl,
+        "cache_age_seconds": 0,
+        "summary_compute_ms": compute_ms,
+    }
+    PERFORMANCE_LOGGER.info("dashboard_summary_timing cache_status=miss duration_ms=%.2f", compute_ms)
+    return payload
 
 
 @app.get("/api/generation/status")
@@ -358,6 +450,7 @@ def generation_seed(x_confirm_generation: str | None = Header(default=None)) -> 
 
     result = generate_all(seed=settings.random_seed, root=settings.data_root)
     _sync_postgres_from_csv()
+    _invalidate_dashboard_summary_cache()
     return {
         "status": "completed",
         "action": "seed_generation",
@@ -375,6 +468,7 @@ def generation_incremental(
 
     result = run_incremental(seed=settings.random_seed, root=settings.data_root, scale=1)
     _sync_postgres_from_csv()
+    _invalidate_dashboard_summary_cache()
     return {
         "status": "completed",
         "action": "incremental_generation",
@@ -389,7 +483,9 @@ def generation_validate(x_confirm_generation: str | None = Header(default=None))
     _require_confirmation(x_confirm_generation)
     from scripts.validate_hr_data import validate_all
 
-    return validate_all(root=settings.data_root)
+    result = validate_all(root=settings.data_root)
+    _invalidate_dashboard_summary_cache()
+    return result
 
 
 @app.get("/api/validation/latest")
@@ -409,12 +505,15 @@ def generation_export(
     if _postgres_enabled():
         from scripts.export_postgresql_batches import create_postgresql_export_batch
 
-        return create_postgresql_export_batch(
+        result = create_postgresql_export_batch(
             database_url=settings.database_url,
             export_root_override=settings.export_root,
             batch_id=batch_id,
         )
-    return create_export_batch(root=settings.data_root, export_root_override=settings.export_root, batch_id=batch_id)
+    else:
+        result = create_export_batch(root=settings.data_root, export_root_override=settings.export_root, batch_id=batch_id)
+    _invalidate_dashboard_summary_cache()
+    return result
 
 
 @app.get("/api/exports/latest")
