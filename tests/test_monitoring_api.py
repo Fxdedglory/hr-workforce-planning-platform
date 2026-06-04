@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+from dataclasses import replace
+import inspect
+import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app.backend.accepted_output import load_accepted_output_state, validate_manifest
 from app.backend import main as backend_main
 from app.backend.adls_smoke import CONFIRMATION_PHRASE, create_tiny_adls_smoke_batch, run_adls_smoke_upload
 from app.backend.main import app
@@ -38,6 +43,143 @@ def test_dashboard_summary_uses_short_lived_cache() -> None:
     assert second_response.status_code == 200
     assert first_response.json()["performance"]["cache_status"] == "miss"
     assert second_response.json()["performance"]["cache_status"] == "hit"
+
+
+def _accepted_manifest(**overrides: Any) -> dict[str, Any]:
+    payload = {
+        "source_system": "hr",
+        "output_contract_version": "1.0",
+        "extraction_batch_id": "hr_test_batch",
+        "generation_started_at": "2026-06-04T12:00:00Z",
+        "generation_completed_at": "2026-06-04T12:05:00Z",
+        "accepted_at": "2026-06-04T12:06:00Z",
+        "accepted_by": "local_test",
+        "quality_status": "passed",
+        "row_count_total": 123,
+        "file_count_total": 2,
+        "source_tables": [
+            {"source_table": "adp_workers", "row_count": 3, "file_count": 1},
+            {"source_table": "adaptive_headcount_plan", "row_count": 120, "file_count": 1},
+        ],
+        "data_root": "bronze/source_system=hr",
+        "schema_root": "_schemas/source_system=hr",
+        "validation_artifact_path": "validation/hr_test_batch.json",
+        "notes": "Synthetic accepted-output test manifest.",
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_valid_accepted_output_manifest(tmp_path: Path) -> None:
+    manifest_path = tmp_path / "manifest.json"
+    pointer_path = tmp_path / "accepted-current.json"
+    manifest_path.write_text(json.dumps(_accepted_manifest()), encoding="utf-8")
+    pointer_path.write_text(json.dumps({"manifest_path": "manifest.json"}), encoding="utf-8")
+
+    state = load_accepted_output_state(pointer_path)
+
+    assert state.enabled is True
+    assert state.status == "available"
+    assert state.data_source == "accepted_output_contract"
+    assert state.summary_fields()["extraction_batch_id"] == "hr_test_batch"
+
+
+def test_missing_accepted_output_pointer_is_unavailable(tmp_path: Path) -> None:
+    state = load_accepted_output_state(tmp_path / "missing-pointer.json")
+
+    assert state.enabled is True
+    assert state.status == "unavailable"
+    assert state.data_source == "accepted_output_contract"
+    assert "does not exist" in (state.error or "")
+
+
+def test_invalid_accepted_output_manifest_rejected() -> None:
+    with pytest.raises(ValueError):
+        validate_manifest(_accepted_manifest(row_count_total=0))
+
+
+class _SummaryStorage:
+    backend = "csv"
+
+    def read_all(self, domain: str, table_name: str) -> list[dict[str, str]]:
+        rows = {
+            "adp_workers": [
+                {"worker_id": "W1", "current_status": "active"},
+                {"worker_id": "W2", "current_status": "terminated"},
+            ],
+            "adp_positions": [{"position_status": "open"}, {"position_status": "filled"}],
+            "adp_payroll_runs": [{"payroll_run_id": "P1", "period_end_date": "2026-06-01"}],
+            "adp_pay_statements": [{"payroll_run_id": "P1", "gross_pay": "1000.00"}],
+            "adp_timecards": [{"period_end_date": "2026-06-01", "overtime_hours": "2"}],
+            "adp_pto_balances": [{"worker_id": "W1", "ending_balance_hours": "10"}],
+            "adp_compensation": [{"worker_id": "W1", "hourly_rate": "50", "is_current": "true"}],
+            "adp_compliance_certifications": [{"certification_status": "valid"}],
+            "adaptive_plan_actual_bridge": [{"planned_headcount": "10", "actual_headcount": "11"}],
+        }
+        return rows.get(table_name, [])
+
+    def read_metadata(self, file_name: str) -> dict[str, Any]:
+        if file_name == "generation_status.json":
+            return {
+                "generation_run_id": "legacy_run",
+                "generated_at": "2026-06-04T11:00:00Z",
+                "tables_written": [
+                    {"source_system": "adp_like", "row_count": 2},
+                    {"source_system": "workday_adaptive_like", "row_count": 1},
+                ],
+            }
+        if file_name == "validation_latest.json":
+            return {"validation_status": "passed", "error_count": 0}
+        return {}
+
+    def latest_export_manifest(self) -> dict[str, Any]:
+        return {"extraction_batch_id": "legacy_export", "generated_at": "2026-06-04T11:02:00Z"}
+
+
+def test_dashboard_summary_uses_accepted_output_contract(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    manifest_path = tmp_path / "manifest.json"
+    pointer_path = tmp_path / "accepted-current.json"
+    manifest_path.write_text(json.dumps(_accepted_manifest()), encoding="utf-8")
+    pointer_path.write_text(json.dumps({"manifest_path": str(manifest_path)}), encoding="utf-8")
+    monkeypatch.setattr(backend_main, "settings", replace(backend_main.settings, accepted_output_pointer_path=pointer_path))
+    monkeypatch.setattr(backend_main, "storage", _SummaryStorage())
+    backend_main._invalidate_dashboard_summary_cache()
+
+    response = TestClient(app).get("/api/dashboard/summary")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["data_source"] == "accepted_output_contract"
+    assert payload["accepted_output_status"] == "available"
+    assert payload["extraction_batch_id"] == "hr_test_batch"
+    assert payload["quality_status"] == "passed"
+    assert payload["row_count_total"] == 123
+    assert payload["last_generation_completed_at"] == "2026-06-04T12:05:00Z"
+
+
+def test_dashboard_summary_legacy_fallback_when_pointer_not_configured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(backend_main, "settings", replace(backend_main.settings, accepted_output_pointer_path=None))
+    monkeypatch.setattr(backend_main, "storage", _SummaryStorage())
+    backend_main._invalidate_dashboard_summary_cache()
+
+    response = TestClient(app).get("/api/dashboard/summary")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["data_source"] == "legacy_live_storage"
+    assert payload["accepted_output_status"] == "not_configured"
+
+
+def test_dashboard_summary_does_not_generate_on_request() -> None:
+    source = inspect.getsource(backend_main._dashboard_metrics)
+
+    assert "generate_all" not in source
+    assert "run_continuous_generation" not in source
 
 
 def test_standard_monitoring_endpoints_return_required_fields() -> None:

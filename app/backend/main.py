@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from .accepted_output import load_accepted_output_state
 from .adls_smoke import CONFIRMATION_PHRASE, run_adls_smoke_upload
 from .config import settings
 from .storage import SourceStorage
@@ -164,6 +165,7 @@ def _dashboard_metrics() -> dict[str, Any]:
     certifications = storage.read_all("adp", "adp_compliance_certifications")
     bridge = storage.read_all("workday_adaptive", "adaptive_plan_actual_bridge")
     validation = storage.read_metadata("validation_latest.json")
+    accepted_output = load_accepted_output_state(settings.accepted_output_pointer_path)
 
     active_workers = [row for row in workers if row.get("current_status") == "active"]
     terminated_workers = [row for row in workers if row.get("current_status") == "terminated"]
@@ -182,7 +184,7 @@ def _dashboard_metrics() -> dict[str, Any]:
     bridge_planned = sum(_as_float(row.get("planned_headcount")) for row in bridge)
     bridge_actual = sum(_as_float(row.get("actual_headcount")) for row in bridge)
 
-    return {
+    payload = {
         "status": "ok" if workers else "no_data",
         "active_workers": len(active_workers),
         "open_positions": len(open_positions),
@@ -198,6 +200,10 @@ def _dashboard_metrics() -> dict[str, Any]:
         "validation_error_count": validation.get("error_count", 0),
         "source_freshness": _source_freshness_payload(),
     }
+    payload.update(accepted_output.summary_fields())
+    if accepted_output.enabled:
+        payload["status"] = "ok" if accepted_output.status == "available" and workers else "accepted_output_unavailable"
+    return payload
 
 
 def _source_freshness_payload() -> dict[str, Any]:
@@ -323,6 +329,7 @@ def _empty_user_access_events() -> dict[str, Any]:
 @app.get("/api/health")
 def health() -> dict[str, Any]:
     storage_health = storage.health().__dict__
+    accepted_output = load_accepted_output_state(settings.accepted_output_pointer_path)
     health_status = "ok"
     if storage.backend == "postgresql" and storage_health.get("database_status") != "ok":
         health_status = "degraded"
@@ -336,6 +343,11 @@ def health() -> dict[str, Any]:
         "storage": storage_health,
         "active_storage_backend": storage.backend,
         "data_status": _source_freshness_payload()["status"],
+        "accepted_output": {
+            "enabled": accepted_output.enabled,
+            "status": accepted_output.status,
+            "data_source": accepted_output.data_source,
+        },
     }
 
 
@@ -368,6 +380,7 @@ def simulator_config() -> dict[str, Any]:
         "storage_backend": storage.backend,
         "data_root": str(settings.data_root),
         "export_root": str(settings.export_root),
+        "accepted_output_pointer_configured": settings.accepted_output_pointer_path is not None,
         "database_url_configured": bool(settings.database_url),
         "serve_frontend": settings.serve_frontend,
         "frontend_dist": str(settings.frontend_dist),

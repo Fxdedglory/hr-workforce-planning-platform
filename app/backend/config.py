@@ -13,12 +13,21 @@ def _as_bool(value: str | None, default: bool) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "y", "on"}
 
 
+def _optional_path(value: str | None) -> Path | None:
+    if not value or not value.strip():
+        return None
+    return Path(value.strip())
+
+
 @dataclass(frozen=True)
 class Settings:
     simulator_env: str = os.getenv("SIMULATOR_ENV", "local")
     storage_backend: str = os.getenv("SIMULATOR_STORAGE_BACKEND", "csv")
     data_root: Path = Path(os.getenv("SIMULATOR_DATA_ROOT", "data/synthetic"))
     export_root: Path = Path(os.getenv("SIMULATOR_EXPORT_ROOT", "data/synthetic/exports"))
+    accepted_output_pointer_path: Path | None = _optional_path(
+        os.getenv("HR_ACCEPTED_OUTPUT_POINTER_PATH")
+    )
     database_url: str = os.getenv("SIMULATOR_DATABASE_URL", "")
     serve_frontend: bool = _as_bool(os.getenv("SIMULATOR_SERVE_FRONTEND"), False)
     frontend_dist: Path = Path(os.getenv("SIMULATOR_FRONTEND_DIST", "app/frontend/dist"))
