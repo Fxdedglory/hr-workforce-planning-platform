@@ -59,7 +59,8 @@ class MonitorPublisher:
                 "generation_run_id": run.get("generation_run_id") or run.get("run_id"),
                 "validation_status": run.get("validation_status"),
                 "export_batch_id": (manifest or {}).get("extraction_batch_id"),
-                "scheduler": "hr_app_service_background",
+                "scheduler": "azure_container_apps_job",
+                "accepted_output_pointer": ((manifest or {}).get("accepted_output") or {}).get("pointer_uri"),
             }
         )
         self.post(
@@ -89,7 +90,7 @@ class MonitorPublisher:
                 "status": "healthy" if not error else "failed",
                 "severity": "info" if not error else "error",
                 "message": "HR scheduled generation/export completed." if not error else "HR scheduled generation/export failed.",
-                "related_resource_id": "azure://app-service/app-teemails-hr-dev",
+                "related_resource_id": "azure://subscription/27369a6a-a680-44e3-b04f-244b3e920d6c/resourceGroups/rg-teemails-portfolio-dev-wcus/providers/Microsoft.App/jobs/job-teemails-hr-gen-dev",
                 "related_job_run_id": job_run_id,
                 "event_time": ended_at,
                 "metadata_json": metadata,
@@ -99,9 +100,9 @@ class MonitorPublisher:
             "/api/infrastructure/active-edges",
             {
                 "active_edge_id": f"{job_run_id}-edge",
-                "edge_id": "hr.exports.publishes_to.monitor",
-                "source_node_id": "hr",
-                "target_node_id": "monitor",
+                "edge_id": "job-teemails-hr-gen-dev|publishes_to|app-teemails-monitor-dev",
+                "source_node_id": "azure://subscription/27369a6a-a680-44e3-b04f-244b3e920d6c/resourceGroups/rg-teemails-portfolio-dev-wcus/providers/Microsoft.App/jobs/job-teemails-hr-gen-dev",
+                "target_node_id": "azure://subscription/27369a6a-a680-44e3-b04f-244b3e920d6c/resourceGroups/rg-teemails-portfolio-dev-wcus/providers/Microsoft.Web/sites/app-teemails-monitor-dev",
                 "job_run_id": job_run_id,
                 "state": "completed" if not error else "failed",
                 "started_at": started_at,

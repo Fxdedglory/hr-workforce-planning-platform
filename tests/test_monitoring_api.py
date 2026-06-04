@@ -84,6 +84,26 @@ def test_valid_accepted_output_manifest(tmp_path: Path) -> None:
     assert state.summary_fields()["extraction_batch_id"] == "hr_test_batch"
 
 
+def test_accepted_output_pointer_supports_azblob_uri(monkeypatch: pytest.MonkeyPatch) -> None:
+    pointer_uri = "azblob://stteemailslakewcus/datalake/accepted-output/source_system=hr/current.json"
+    manifest_uri = "azblob://stteemailslakewcus/datalake/accepted-output/source_system=hr/manifests/hr_test_batch.json"
+
+    def fake_read(location: str) -> str:
+        if location == pointer_uri:
+            return json.dumps({"manifest_path": "manifests/hr_test_batch.json"})
+        if location == manifest_uri:
+            return json.dumps(_accepted_manifest())
+        raise AssertionError(location)
+
+    monkeypatch.setattr("app.backend.accepted_output._read_azblob_text", fake_read)
+
+    state = load_accepted_output_state(pointer_uri)
+
+    assert state.status == "available"
+    assert state.manifest_path == manifest_uri
+    assert state.summary_fields()["data_source"] == "accepted_output_contract"
+
+
 def test_missing_accepted_output_pointer_is_unavailable(tmp_path: Path) -> None:
     state = load_accepted_output_state(tmp_path / "missing-pointer.json")
 

@@ -1,0 +1,16 @@
+.git
+.github
+.pytest_cache
+.ruff_cache
+.venv
+build
+data/synthetic
+logs
+tree
+app/frontend/node_modules
+app/frontend/dist
+test-results
+*.pyc
+__pycache__
+*.log
+*.zip

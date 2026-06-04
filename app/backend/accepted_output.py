@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from posixpath import dirname, join
 from typing import Any
+from urllib.parse import urlparse
 
 
 CONTRACT_VERSION = "1.0"
@@ -62,7 +64,7 @@ class AcceptedOutputState:
         }
 
 
-def load_accepted_output_state(pointer_path: Path | None) -> AcceptedOutputState:
+def load_accepted_output_state(pointer_path: str | Path | None) -> AcceptedOutputState:
     if pointer_path is None:
         return AcceptedOutputState(
             enabled=False,
@@ -71,8 +73,9 @@ def load_accepted_output_state(pointer_path: Path | None) -> AcceptedOutputState
             manifest={},
         )
     try:
-        manifest_path = _resolve_manifest_path(pointer_path)
-        manifest = _read_json(manifest_path)
+        pointer_location = _normalize_location(pointer_path)
+        manifest_path = _resolve_manifest_path(pointer_location)
+        manifest = _read_json_location(manifest_path)
         validate_manifest(manifest)
     except Exception as exc:
         return AcceptedOutputState(
@@ -90,14 +93,16 @@ def load_accepted_output_state(pointer_path: Path | None) -> AcceptedOutputState
         data_source="accepted_output_contract",
         manifest=manifest,
         pointer_path=str(pointer_path),
-        manifest_path=str(manifest_path),
+        manifest_path=manifest_path,
     )
 
 
-def _resolve_manifest_path(pointer_path: Path) -> Path:
-    if not pointer_path.exists():
-        raise AcceptedOutputError(f"Accepted-output pointer does not exist: {pointer_path}")
-    pointer = _read_json(pointer_path)
+def _normalize_location(value: str | Path) -> str:
+    return str(value)
+
+
+def _resolve_manifest_path(pointer_path: str) -> str:
+    pointer = _read_json_location(pointer_path)
     raw_manifest_path = (
         pointer.get("manifest_path")
         or pointer.get("accepted_manifest_path")
@@ -105,15 +110,39 @@ def _resolve_manifest_path(pointer_path: Path) -> Path:
     )
     if not raw_manifest_path:
         raise AcceptedOutputError("Accepted-output pointer must include manifest_path.")
-    manifest_path = Path(str(raw_manifest_path))
-    if not manifest_path.is_absolute():
-        manifest_path = pointer_path.parent / manifest_path
-    if not manifest_path.exists():
-        raise AcceptedOutputError(f"Accepted-output manifest does not exist: {manifest_path}")
-    return manifest_path
+    return _resolve_related_location(pointer_path, str(raw_manifest_path))
 
 
-def _read_json(path: Path) -> dict[str, Any]:
+def _resolve_related_location(base_location: str, related_location: str) -> str:
+    if _is_azblob_location(related_location):
+        return related_location
+    if _is_azblob_location(base_location):
+        parsed = urlparse(base_location)
+        parent = dirname(parsed.path.lstrip("/"))
+        path = join(parent, related_location).lstrip("/")
+        return f"azblob://{parsed.netloc}/{path}"
+    manifest_path = Path(related_location)
+    if manifest_path.is_absolute():
+        return str(manifest_path)
+    return str(Path(base_location).parent / manifest_path)
+
+
+def _read_json_location(location: str) -> dict[str, Any]:
+    if _is_azblob_location(location):
+        text = _read_azblob_text(location)
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise AcceptedOutputError(f"Invalid JSON in {location}: {exc.msg}") from exc
+        if not isinstance(payload, dict):
+            raise AcceptedOutputError(f"Expected JSON object in {location}.")
+        return payload
+    return _read_json_file(Path(location))
+
+
+def _read_json_file(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        raise AcceptedOutputError(f"Accepted-output file does not exist: {path}")
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
@@ -121,6 +150,33 @@ def _read_json(path: Path) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise AcceptedOutputError(f"Expected JSON object in {path}.")
     return payload
+
+
+def _is_azblob_location(location: str) -> bool:
+    return location.lower().startswith("azblob://")
+
+
+def _read_azblob_text(location: str) -> str:
+    parsed = urlparse(location)
+    if parsed.scheme.lower() != "azblob" or not parsed.netloc:
+        raise AcceptedOutputError(f"Invalid azblob location: {location}")
+    path_parts = parsed.path.lstrip("/").split("/", 1)
+    if len(path_parts) != 2 or not path_parts[0] or not path_parts[1]:
+        raise AcceptedOutputError(f"azblob location must include container and blob path: {location}")
+    container, blob_name = path_parts
+    try:
+        from azure.identity import DefaultAzureCredential
+        from azure.storage.blob import BlobServiceClient
+    except ImportError as exc:  # pragma: no cover - dependency guard.
+        raise AcceptedOutputError("Azure Blob pointer support requires azure-identity and azure-storage-blob.") from exc
+    service = BlobServiceClient(
+        account_url=f"https://{parsed.netloc}.blob.core.windows.net",
+        credential=DefaultAzureCredential(),
+    )
+    try:
+        return service.get_blob_client(container=container, blob=blob_name).download_blob().readall().decode("utf-8")
+    except Exception as exc:  # pragma: no cover - depends on Azure runtime.
+        raise AcceptedOutputError(f"Unable to read accepted-output blob {location}: {exc}") from exc
 
 
 def validate_manifest(manifest: dict[str, Any]) -> None:
@@ -145,4 +201,3 @@ def validate_manifest(manifest: dict[str, Any]) -> None:
     for field in ["data_root", "schema_root", "validation_artifact_path"]:
         if not str(manifest.get(field) or "").strip():
             raise AcceptedOutputError(f"Accepted-output manifest {field} is required.")
-

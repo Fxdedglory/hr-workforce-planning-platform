@@ -13,10 +13,10 @@ def _as_bool(value: str | None, default: bool) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "y", "on"}
 
 
-def _optional_path(value: str | None) -> Path | None:
+def _optional_location(value: str | None) -> str | None:
     if not value or not value.strip():
         return None
-    return Path(value.strip())
+    return value.strip()
 
 
 @dataclass(frozen=True)
@@ -25,7 +25,7 @@ class Settings:
     storage_backend: str = os.getenv("SIMULATOR_STORAGE_BACKEND", "csv")
     data_root: Path = Path(os.getenv("SIMULATOR_DATA_ROOT", "data/synthetic"))
     export_root: Path = Path(os.getenv("SIMULATOR_EXPORT_ROOT", "data/synthetic/exports"))
-    accepted_output_pointer_path: Path | None = _optional_path(
+    accepted_output_pointer_path: str | None = _optional_location(
         os.getenv("HR_ACCEPTED_OUTPUT_POINTER_PATH")
     )
     database_url: str = os.getenv("SIMULATOR_DATABASE_URL", "")
