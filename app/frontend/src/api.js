@@ -211,6 +211,53 @@ export async function postPositionStaffingCommit(payload) {
   return response.json();
 }
 
+async function postWorkflowPreview(path, payload) {
+  const response = await fetch(`${API_BASE_URL}${routedApiPath(path)}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(detail || `${response.status} ${response.statusText}`);
+  }
+  return response.json();
+}
+
+async function postWorkflowCommit(path, payload) {
+  const response = await fetch(`${API_BASE_URL}${routedApiPath(path)}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Confirm-Generation': 'true',
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(detail || `${response.status} ${response.statusText}`);
+  }
+  return response.json();
+}
+
+export async function postWorkerTransferPreview(payload) {
+  return postWorkflowPreview('/api/workforce/worker-transfer/preview', payload);
+}
+
+export async function postWorkerTransferCommit(payload) {
+  return postWorkflowCommit('/api/workforce/worker-transfer/commit', payload);
+}
+
+export async function postWorkerTerminationPreview(payload) {
+  return postWorkflowPreview('/api/workforce/worker-termination/preview', payload);
+}
+
+export async function postWorkerTerminationCommit(payload) {
+  return postWorkflowCommit('/api/workforce/worker-termination/commit', payload);
+}
+
 export async function getWorkerAssignmentContext(workerId) {
   return getJson(`/api/workforce/workers/${encodeURIComponent(workerId)}/assignment-context`);
 }

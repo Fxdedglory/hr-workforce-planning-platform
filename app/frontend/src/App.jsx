@@ -9,6 +9,10 @@ import {
   postGenerationAction,
   postPositionStaffingCommit,
   postPositionStaffingPreview,
+  postWorkerTerminationCommit,
+  postWorkerTerminationPreview,
+  postWorkerTransferCommit,
+  postWorkerTransferPreview,
   postSimulatorAction,
 } from './api.js';
 import { fallbackData } from './mockData.js';
@@ -475,6 +479,41 @@ function createDefaultStaffingState() {
   };
 }
 
+function createDefaultLifecycleForm(mode = 'transfer') {
+  if (mode === 'termination') {
+    return {
+      effective_date: todayIsoDate(),
+      last_day_worked: todayIsoDate(),
+      termination_type: 'voluntary',
+      termination_reason: 'career_growth',
+      eligible_for_rehire: true,
+    };
+  }
+  return {
+    target_department_id: '',
+    target_position_id: '',
+    create_position: true,
+    effective_date: todayIsoDate(),
+    transfer_reason: 'Business need / site staffing balance',
+  };
+}
+
+function createDefaultLifecycleState(mode = 'transfer') {
+  return {
+    mode,
+    selectedWorker: null,
+    context: null,
+    form: createDefaultLifecycleForm(mode),
+    preview: null,
+    result: null,
+    message: '',
+    error: '',
+    isLoadingContext: false,
+    isPreviewing: false,
+    isCommitting: false,
+  };
+}
+
 function isOpenPosition(position) {
   return String(position?.position_status || '').toLowerCase() === 'open';
 }
@@ -555,7 +594,7 @@ function useWorkerAssignmentContextMap(workers, readiness, disabled) {
     return () => {
       isMounted = false;
     };
-  }, [workerIds, disabled, readiness.isOffline, readiness.isLoading]);
+  }, [workerIds, disabled, readiness.isOffline, readiness.isLoading, readiness.generationAt]);
 
   return { contexts, isLoading, errorCount };
 }
@@ -599,7 +638,7 @@ function usePositionContextMap(positions, readiness, disabled) {
     return () => {
       isMounted = false;
     };
-  }, [positionIds, disabled, readiness.isOffline, readiness.isLoading]);
+  }, [positionIds, disabled, readiness.isOffline, readiness.isLoading, readiness.generationAt]);
 
   return { contexts, isLoading, errorCount };
 }
@@ -616,6 +655,42 @@ function makePositionStaffingPayload(state) {
     source: 'frontend',
     actor_label: 'local reviewer',
   };
+}
+
+function makeWorkerTransferPayload(state) {
+  return {
+    worker_id: state.selectedWorker?.worker_id || '',
+    target_department_id: state.form.target_department_id,
+    target_position_id: state.form.target_position_id || null,
+    create_position: Boolean(state.form.create_position && !state.form.target_position_id),
+    effective_date: state.form.effective_date,
+    transfer_reason: state.form.transfer_reason,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeWorkerTerminationPayload(state) {
+  return {
+    worker_id: state.selectedWorker?.worker_id || '',
+    effective_date: state.form.effective_date,
+    last_day_worked: state.form.last_day_worked,
+    termination_type: state.form.termination_type,
+    termination_reason: state.form.termination_reason,
+    eligible_for_rehire: Boolean(state.form.eligible_for_rehire),
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function defaultTargetDepartmentId(data, context) {
+  const currentDepartmentId = context?.current_assignment?.department_id || context?.department?.department_id || '';
+  const lookupDepartments = data.workforceLookups?.departments || [];
+  const sourceDepartments = lookupDepartments.length ? lookupDepartments : rowsOf(data.departments);
+  const match = sourceDepartments.find((department) => department.department_id && department.department_id !== currentDepartmentId);
+  return match?.department_id || '';
 }
 
 function formatLongDate(value = new Date()) {
@@ -772,10 +847,10 @@ function EmployeeIdentity({ worker }) {
   );
 }
 
-function VisualRowAction({ label = 'Visual-only row actions' }) {
+function VisualRowAction({ label = 'Read-only row action' }) {
   return (
     <button type="button" className="visual-row-action" disabled title={label} aria-label={label}>
-      ...
+      Read-only
     </button>
   );
 }
@@ -792,13 +867,14 @@ function WorkforceToolbar({ searchValue, onSearchChange, searchPlaceholder, chil
   );
 }
 
-function Workers({ data, readiness }) {
+function Workers({ data, readiness, lifecycleWorkflow }) {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [typeFilter, setTypeFilter] = useState('All');
   const workers = rowsOf(data.workers);
   const workersFallback = fallbackFor(data, 'workers');
   const contextState = useWorkerAssignmentContextMap(workers, readiness, workersFallback);
+  const workflowDisabled = readiness.isOffline || readiness.isLoading || workersFallback;
   const statusOptions = uniqueOptions(workers.map((worker) => worker.current_status));
   const typeOptions = uniqueOptions(workers.map((worker) => worker.employee_type || worker.worker_type));
   const filteredWorkers = workers.filter((worker) => {
@@ -886,7 +962,13 @@ function Workers({ data, readiness }) {
                     <td>{displayFromCode(worker.employee_type || worker.worker_type)}</td>
                     <td>{valueOrDash(worker.hire_date)}</td>
                     <td><StatusBadge status={worker.current_status} /></td>
-                    <td><VisualRowAction /></td>
+                    <td>
+                      <WorkerLifecycleActions
+                        worker={worker}
+                        disabled={workflowDisabled}
+                        onOpen={lifecycleWorkflow.onOpen}
+                      />
+                    </td>
                   </tr>
                 );
               })}
@@ -895,6 +977,16 @@ function Workers({ data, readiness }) {
           {!filteredWorkers.length && <div className="empty-state">No workers match the current filters.</div>}
         </div>
       )}
+      <WorkerLifecyclePanel
+        data={data}
+        readiness={readiness}
+        state={lifecycleWorkflow.state}
+        workflowDisabled={workflowDisabled}
+        onClose={lifecycleWorkflow.onClose}
+        onFieldChange={lifecycleWorkflow.onFieldChange}
+        onPreview={lifecycleWorkflow.onPreview}
+        onCommit={lifecycleWorkflow.onCommit}
+      />
     </section>
   );
 }
@@ -976,9 +1068,7 @@ function Departments({ data, readiness }) {
                     <h2>{row.department.department_name || row.department.department_id}</h2>
                     <span>Head: {row.leader}</span>
                   </div>
-                  <button type="button" className="department-edit" disabled title="Visual-only edit control" aria-label="Visual-only edit department">
-                    <UtilityIcon name="edit" />
-                  </button>
+                  <span className="read-only-pill">Read-only</span>
                 </div>
                 <div className="department-metrics">
                   <div><span>Headcount</span><strong>{formatNumber(row.headcount)}</strong></div>
@@ -1100,7 +1190,6 @@ function AppSidebar({ activeSection, onNavigate }) {
           <strong>Evergen HRIS</strong>
           <span>Enterprise Workforce</span>
         </div>
-        <button type="button" className="sidebar-collapse" aria-label="Collapse navigation">x</button>
       </div>
       <nav className="grouped-nav" aria-label="Enterprise HRIS sections">
         {navGroups.map((group) => (
@@ -1121,10 +1210,6 @@ function AppSidebar({ activeSection, onNavigate }) {
           </div>
         ))}
       </nav>
-      <button type="button" className="sign-out-shell">
-        <UtilityIcon name="signout" />
-        <span>Sign Out</span>
-      </button>
     </aside>
   );
 }
@@ -1134,6 +1219,7 @@ function SearchShell() {
     <label className="search-shell" title="Visual shell only; search is not wired to backend filtering yet.">
       <UtilityIcon name="search" />
       <input readOnly aria-label="Search visual shell" placeholder="Search... visual only" />
+      <span className="search-shell-note">read-only</span>
     </label>
   );
 }
@@ -1166,10 +1252,9 @@ function ProfileMenu() {
         <strong>Jordan Ellis</strong>
         <span>admin@evergen.local</span>
       </div>
-      <button type="button"><UtilityIcon name="user" /> My Profile</button>
-      <button type="button"><UtilityIcon name="settings" /> Account Settings</button>
-      <button type="button" className="danger-action"><UtilityIcon name="signout" /> Sign Out</button>
-      <small>Profile actions are visual shell only.</small>
+      <button type="button" disabled title="Profile actions are read-only in this no-auth demo."><UtilityIcon name="user" /> My Profile (read-only)</button>
+      <button type="button" disabled title="Account settings require a future auth/RBAC plan."><UtilityIcon name="settings" /> Account Settings (read-only)</button>
+      <small>Profile actions are read-only because HRIS auth/RBAC is out of scope.</small>
     </div>
   );
 }
@@ -1229,25 +1314,58 @@ function AppTopbar({
   );
 }
 
-function PageHeading({ activeSection }) {
+function PageHeading({ activeSection, onNavigate }) {
   const isDashboard = activeSection === 'Dashboard';
   const pageActions = {
-    Workers: ['Add Employee'],
-    Departments: ['Add Department'],
-    Positions: ['Add Position'],
-    Payroll: ['Export', 'Run Payroll'],
-    'Time & Attendance': ['View Calendar', 'Approve Timesheets'],
-    Benefits: ['Open Enrollment', 'Add Plan'],
+    Workers: [
+      { label: 'Staff open position', section: 'Positions', primary: true },
+    ],
+    Departments: [
+      { label: 'Add Department', disabled: true },
+    ],
+    Positions: [
+      { label: 'Add Position', disabled: true },
+    ],
+    Payroll: [
+      { label: 'Export', section: 'Reports / Exports' },
+      { label: 'Run Payroll', disabled: true, primary: true },
+    ],
+    'Time & Attendance': [
+      { label: 'View Calendar', disabled: true },
+      { label: 'Approve Timesheets', disabled: true, primary: true },
+    ],
+    Benefits: [
+      { label: 'Open Enrollment', disabled: true },
+      { label: 'Add Plan', disabled: true, primary: true },
+    ],
     'PTO / Absence': ['New Request'],
-    'Hiring & Terminations': ['Terminate', 'Open Requisition'],
-    'Training / Compliance': ['Add Course'],
-    'Headcount Planning': ['Export Plan', 'Submit for Approval'],
-    'Labor Budget': ['Download Report', 'Update Budget'],
-    'Forecast Scenarios': ['New Scenario'],
-    'Plan vs Actual': ['Export'],
-    'Reports / Exports': ['Custom Export'],
+    'Hiring & Terminations': [
+      { label: 'Open Requisition', disabled: true, primary: true },
+    ],
+    'Training / Compliance': [
+      { label: 'Add Course', disabled: true, primary: true },
+    ],
+    'Headcount Planning': [
+      { label: 'Export Plan', section: 'Reports / Exports' },
+      { label: 'Submit for Approval', disabled: true, primary: true },
+    ],
+    'Labor Budget': [
+      { label: 'Download Report', section: 'Reports / Exports' },
+      { label: 'Update Budget', disabled: true, primary: true },
+    ],
+    'Forecast Scenarios': [
+      { label: 'New Scenario', disabled: true, primary: true },
+    ],
+    'Plan vs Actual': [
+      { label: 'Export', section: 'Reports / Exports', primary: true },
+    ],
+    'Reports / Exports': [
+      { label: 'Custom Export', disabled: true, primary: true },
+    ],
   };
-  const actionLabels = pageActions[activeSection] || [];
+  const actionConfigs = (pageActions[activeSection] || []).map((action) => (
+    typeof action === 'string' ? { label: action, disabled: true } : action
+  ));
   return (
     <div className={isDashboard ? 'page-heading dashboard-page-heading' : 'page-heading'}>
       <div>
@@ -1256,21 +1374,22 @@ function PageHeading({ activeSection }) {
       </div>
       {isDashboard && (
         <div className="page-actions" aria-label="Dashboard actions">
-          <button type="button" disabled title="Visual-only dashboard shell action">Export Report</button>
-          <button type="button" className="primary" disabled title="Visual-only dashboard shell action">Add Employee</button>
+          <button type="button" onClick={() => onNavigate?.('Reports / Exports')}>Go to exports</button>
+          <button type="button" className="primary" onClick={() => onNavigate?.('Positions')}>Staff open position</button>
         </div>
       )}
-      {!isDashboard && actionLabels.length > 0 && (
+      {!isDashboard && actionConfigs.length > 0 && (
         <div className="page-actions" aria-label={`${activeSection} actions`}>
-          {actionLabels.map((label, index) => (
+          {actionConfigs.map((action, index) => (
             <button
               type="button"
-              className={index === actionLabels.length - 1 ? 'primary' : ''}
-              disabled
-              title="Visual-only HRIS control; no backend mutation workflow is implemented"
-              key={label}
+              className={action.primary || index === actionConfigs.length - 1 ? 'primary' : ''}
+              disabled={Boolean(action.disabled)}
+              onClick={action.section ? () => onNavigate?.(action.section) : undefined}
+              title={action.disabled ? 'Read-only HRIS control; workflow is not implemented in this release' : `Open ${action.section}`}
+              key={action.label}
             >
-              {label}
+              {action.disabled ? `${action.label} (read-only)` : action.label}
             </button>
           ))}
         </div>
@@ -1460,6 +1579,278 @@ function StaffingWorkflowPanel({
   );
 }
 
+function WorkerLifecycleActions({ worker, disabled, onOpen }) {
+  const active = String(worker.current_status || '').toLowerCase() === 'active';
+  const locked = disabled || !active;
+  const lockedTitle = disabled
+    ? 'Connect to FastAPI real data before running lifecycle workflows.'
+    : 'Only active workers can be transferred or terminated.';
+  return (
+    <div className="lifecycle-row-actions">
+      <button
+        type="button"
+        disabled={locked}
+        title={locked ? lockedTitle : 'Preview and commit a worker transfer'}
+        onClick={() => onOpen('transfer', worker)}
+      >
+        Transfer
+      </button>
+      <button
+        type="button"
+        className="danger-action"
+        disabled={locked}
+        title={locked ? lockedTitle : 'Preview and commit a worker termination'}
+        onClick={() => onOpen('termination', worker)}
+      >
+        Terminate
+      </button>
+    </div>
+  );
+}
+
+function LifecyclePreviewDetails({ state }) {
+  const preview = state.preview;
+  if (!preview) {
+    return <div className="empty-state">Run preview to see validation, affected entities, and proposed source-table changes.</div>;
+  }
+  const transfer = state.mode === 'transfer';
+  const proposedAssignment = preview.proposed_assignment || {};
+  const proposedPosition = preview.proposed_position || {};
+  const proposedEvent = transfer ? preview.proposed_transfer_event || {} : preview.proposed_termination_event || {};
+  const proposedWorker = preview.proposed_worker || {};
+  const eventLabel = transfer ? 'Transfer event' : 'Termination event';
+  const eventId = transfer ? proposedEvent.transfer_event_id : proposedEvent.termination_event_id;
+
+  return (
+    <div className="workflow-preview">
+      <div className="workflow-status-row">
+        <StatusBadge status={preview.can_commit ? 'ready' : preview.status} />
+        <span>{preview.can_commit ? 'Preview can be committed.' : 'Preview is blocked.'}</span>
+      </div>
+      <WorkflowMessages title="Blocking errors" items={preview.blocking_errors || []} level="danger" />
+      <WorkflowMessages title="Warnings" items={preview.warnings || []} />
+      <div className="preview-grid">
+        <div>
+          <span>Worker</span>
+          <strong>{valueOrDash(state.selectedWorker?.worker_id)}</strong>
+          <small>{valueOrDash(proposedWorker.worker_display_name || workerName(state.selectedWorker))}</small>
+        </div>
+        <div>
+          <span>Assignment</span>
+          <strong>{valueOrDash(proposedAssignment.assignment_id)}</strong>
+          <small>{valueOrDash(proposedAssignment.effective_start_date || proposedAssignment.effective_end_date)}</small>
+        </div>
+        <div>
+          <span>Position</span>
+          <strong>{valueOrDash(proposedPosition.position_id)}</strong>
+          <small>{valueOrDash(proposedPosition.position_status || proposedPosition.position_title)}</small>
+        </div>
+        <div>
+          <span>{eventLabel}</span>
+          <strong>{valueOrDash(eventId)}</strong>
+          <small>{valueOrDash(proposedEvent.reason || proposedEvent.termination_reason)}</small>
+        </div>
+        {transfer ? (
+          <>
+            <div>
+              <span>Target department</span>
+              <strong>{valueOrDash(proposedEvent.to_department_id)}</strong>
+              <small>from {valueOrDash(proposedEvent.from_department_id)}</small>
+            </div>
+            <div>
+              <span>Target site</span>
+              <strong>{valueOrDash(proposedEvent.to_site_id)}</strong>
+              <small>from {valueOrDash(proposedEvent.from_site_id)}</small>
+            </div>
+          </>
+        ) : (
+          <>
+            <div>
+              <span>Last day worked</span>
+              <strong>{valueOrDash(proposedEvent.last_day_worked)}</strong>
+              <small>{displayFromCode(proposedEvent.termination_type)}</small>
+            </div>
+            <div>
+              <span>Rehire eligible</span>
+              <strong>{displayFromCode(proposedEvent.eligible_for_rehire)}</strong>
+              <small>worker status becomes terminated</small>
+            </div>
+          </>
+        )}
+      </div>
+      {(preview.affected_entities || []).length > 0 && (
+        <div className="affected-entities" aria-label="Affected entities">
+          {preview.affected_entities.map((entity) => (
+            <span key={`${entity.entity_type}-${entity.entity_id}`}>
+              {entity.entity_type}: {entity.entity_id}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function WorkerLifecyclePanel({
+  data,
+  readiness,
+  state,
+  workflowDisabled,
+  onClose,
+  onFieldChange,
+  onPreview,
+  onCommit,
+}) {
+  if (!state.selectedWorker) return null;
+  const transfer = state.mode === 'transfer';
+  const departments = data.workforceLookups?.departments?.length ? data.workforceLookups.departments : rowsOf(data.departments);
+  const openPositions = data.workforceLookups?.open_positions || rowsOf(data.workforceOpenPositions).map((row) => row.position || row);
+  const targetPositions = openPositions.filter((position) => (
+    !state.form.target_department_id || position.department_id === state.form.target_department_id
+  ));
+  const context = state.context || {};
+  const worker = context.worker || state.selectedWorker;
+  const assignment = context.current_assignment || {};
+  const position = context.position || {};
+  const department = context.department || {};
+  const site = context.site || {};
+  const canCommit = Boolean(state.preview?.can_commit) && !workflowDisabled && !state.isCommitting;
+  const result = state.result;
+  const auditRef = result?.audit_metadata_ref?.entity_id || result?.audit_metadata_path || 'not available';
+  const title = transfer ? `Transfer ${workerName(worker)}` : `Terminate ${workerName(worker)}`;
+
+  return (
+    <article className="panel staffing-workflow-panel lifecycle-workflow-panel">
+      <PanelTitle title={title} meta={state.selectedWorker.worker_id || 'selected worker'} />
+      <div className="workflow-body">
+        {workflowDisabled && (
+          <div className="empty-state warning-state">Connect to FastAPI real data before previewing or committing lifecycle changes.</div>
+        )}
+        {state.isLoadingContext && <div className="empty-state">Loading current assignment context.</div>}
+        {state.error && <div className="empty-state error-state">{state.error}</div>}
+        {state.message && <div className="empty-state success-state">{state.message}</div>}
+        <div className="preview-grid compact lifecycle-context-grid">
+          <div><span>Worker</span><strong>{valueOrDash(worker.worker_id)}</strong><small>{workerName(worker)}</small></div>
+          <div><span>Current department</span><strong>{valueOrDash(department.department_name || assignment.department_id)}</strong><small>{valueOrDash(department.department_id)}</small></div>
+          <div><span>Current position</span><strong>{valueOrDash(position.position_id || assignment.position_id)}</strong><small>{valueOrDash(position.position_title)}</small></div>
+          <div><span>Site</span><strong>{valueOrDash(site.site_name || assignment.site_id)}</strong><small>{valueOrDash(site.site_id)}</small></div>
+        </div>
+
+        {transfer ? (
+          <div className="workflow-form">
+            <label>
+              <span>Target department</span>
+              <select
+                value={state.form.target_department_id}
+                onChange={(event) => onFieldChange('target_department_id', event.target.value)}
+              >
+                <option value="">Select a department</option>
+                {departments.map((row) => (
+                  <option value={row.department_id} key={row.department_id}>
+                    {row.department_name || row.department_id}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>Target open position</span>
+              <select
+                value={state.form.target_position_id}
+                disabled={state.form.create_position}
+                onChange={(event) => onFieldChange('target_position_id', event.target.value)}
+              >
+                <option value="">Create a new transfer position</option>
+                {targetPositions.map((row) => (
+                  <option value={row.position_id} key={row.position_id}>
+                    {row.position_title || row.position_id}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="checkbox-field">
+              <input
+                type="checkbox"
+                checked={state.form.create_position}
+                onChange={(event) => onFieldChange('create_position', event.target.checked)}
+              />
+              <span>Create transfer position if no open target is selected</span>
+            </label>
+            <label>
+              <span>Effective date</span>
+              <input type="date" value={state.form.effective_date} onChange={(event) => onFieldChange('effective_date', event.target.value)} />
+            </label>
+            <label className="wide">
+              <span>Transfer reason</span>
+              <input type="text" value={state.form.transfer_reason} onChange={(event) => onFieldChange('transfer_reason', event.target.value)} />
+            </label>
+          </div>
+        ) : (
+          <div className="workflow-form">
+            <label>
+              <span>Effective date</span>
+              <input type="date" value={state.form.effective_date} onChange={(event) => onFieldChange('effective_date', event.target.value)} />
+            </label>
+            <label>
+              <span>Last day worked</span>
+              <input type="date" value={state.form.last_day_worked} onChange={(event) => onFieldChange('last_day_worked', event.target.value)} />
+            </label>
+            <label>
+              <span>Termination type</span>
+              <select value={state.form.termination_type} onChange={(event) => onFieldChange('termination_type', event.target.value)}>
+                <option value="voluntary">voluntary</option>
+                <option value="involuntary">involuntary</option>
+              </select>
+            </label>
+            <label>
+              <span>Termination reason</span>
+              <select value={state.form.termination_reason} onChange={(event) => onFieldChange('termination_reason', event.target.value)}>
+                <option value="career_growth">career_growth</option>
+                <option value="attendance">attendance</option>
+                <option value="relocation">relocation</option>
+                <option value="performance">performance</option>
+                <option value="retirement">retirement</option>
+              </select>
+            </label>
+            <label className="checkbox-field">
+              <input
+                type="checkbox"
+                checked={state.form.eligible_for_rehire}
+                onChange={(event) => onFieldChange('eligible_for_rehire', event.target.checked)}
+              />
+              <span>Eligible for rehire</span>
+            </label>
+          </div>
+        )}
+
+        <div className="workflow-actions">
+          <button type="button" onClick={onClose}>Close</button>
+          <button type="button" className="primary" disabled={workflowDisabled || state.isLoadingContext || state.isPreviewing} onClick={onPreview}>
+            {state.isPreviewing ? 'Previewing' : 'Preview'}
+          </button>
+          <button type="button" disabled={!canCommit} onClick={onCommit}>
+            {state.isCommitting ? 'Committing' : `Commit ${transfer ? 'transfer' : 'termination'}`}
+          </button>
+        </div>
+
+        <LifecyclePreviewDetails state={state} />
+        {result && (
+          <div className={`workflow-result ${result.status === 'completed' ? 'success' : 'warning'}`}>
+            <strong>{result.status === 'completed' ? 'Lifecycle workflow committed' : 'Commit blocked'}</strong>
+            <div className="preview-grid compact">
+              <div><span>Operation</span><strong>{valueOrDash(result.operation_id)}</strong><small>{result.status}</small></div>
+              <div><span>Type</span><strong>{valueOrDash(result.operation_type)}</strong><small>shared workflow</small></div>
+              <div><span>Audit</span><strong>{valueOrDash(auditRef)}</strong><small>workforce operation metadata</small></div>
+              <div><span>Validation</span><strong>{result.validation_status || 'not_run'}</strong><small>{freshnessLabel(readiness.validationFreshness)}</small></div>
+            </div>
+            <WorkflowMessages title="Commit blocking errors" items={result.blocking_errors || []} level="danger" />
+            <WorkflowMessages title="Commit warnings" items={result.warnings || []} />
+          </div>
+        )}
+      </div>
+    </article>
+  );
+}
+
 function Positions({ data, readiness, workflow }) {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
@@ -1590,7 +1981,7 @@ function Positions({ data, readiness, workflow }) {
                           Staff position
                         </button>
                       ) : (
-                        <VisualRowAction label="Visual-only position row actions" />
+                        <VisualRowAction label="Read-only position row actions" />
                       )}
                       {context?.warnings?.length ? <small className="table-note">{context.warnings.join(' ')}</small> : null}
                     </td>
@@ -2373,7 +2764,7 @@ function Payroll({ data, readiness }) {
                       <td>{formatMoney(run.netPay)}</td>
                       <td><StatusBadge status={run.run_status || 'derived'} /></td>
                       <td>{fullDate(run.check_date)}</td>
-                      <td><VisualRowAction label="Visual-only payroll row actions" /></td>
+                      <td><VisualRowAction label="Read-only payroll row actions" /></td>
                     </tr>
                   ))}
                 </tbody>
@@ -2578,6 +2969,7 @@ function buildBenefitPlans(benefitRows, eligibleCount) {
 }
 
 function Benefits({ data, readiness }) {
+  const [activeTab, setActiveTab] = useState('plans');
   const benefitRows = rowsOf(data.benefits);
   const workers = rowsOf(data.workers);
   const workerLookup = workersById(workers);
@@ -2613,29 +3005,30 @@ function Benefits({ data, readiness }) {
       ) : (
         <>
           <div className="module-tabs" aria-label="Benefits views">
-            <button type="button" className="active">Benefit Plans</button>
-            <button type="button" disabled title="Visual-only enrollment tab">Employee Enrollment</button>
+            <button type="button" className={activeTab === 'plans' ? 'active' : ''} onClick={() => setActiveTab('plans')}>Benefit Plans</button>
+            <button type="button" className={activeTab === 'enrollment' ? 'active' : ''} onClick={() => setActiveTab('enrollment')}>Employee Enrollment</button>
           </div>
-          <section className="benefit-plan-grid" aria-label="Benefit plan cards">
-            {plans.map((plan) => (
-              <article className="benefit-plan-card" key={plan.key}>
-                <div className="benefit-plan-heading">
-                  <span className={`benefit-category ${statusToken(plan.category)}`}>{plan.category}</span>
-                  <StatusBadge status="active" />
-                </div>
-                <h2>{plan.planName}</h2>
-                <dl>
-                  <div><dt>Enrolled / Eligible</dt><dd>{formatNumber(plan.enrolledCount)} / {formatNumber(plan.eligibleCount)}</dd></div>
-                  <div><dt>Employer / Mo</dt><dd>{formatMoney(plan.employerMonthlyAvg)}</dd></div>
-                  <div><dt>Employee / Mo</dt><dd>{formatMoney(plan.employeeMonthlyAvg)}</dd></div>
-                  <div><dt>Enrollment Rate</dt><dd>{Math.round(plan.enrollmentRate)}%</dd></div>
-                </dl>
-                <ProgressBar value={plan.enrolledCount} max={plan.eligibleCount || 1} label={`${plan.planName} enrollment`} />
-              </article>
-            ))}
-          </section>
-
-          <article className="panel">
+          {activeTab === 'plans' ? (
+            <section className="benefit-plan-grid" aria-label="Benefit plan cards">
+              {plans.map((plan) => (
+                <article className="benefit-plan-card" key={plan.key}>
+                  <div className="benefit-plan-heading">
+                    <span className={`benefit-category ${statusToken(plan.category)}`}>{plan.category}</span>
+                    <StatusBadge status="active" />
+                  </div>
+                  <h2>{plan.planName}</h2>
+                  <dl>
+                    <div><dt>Enrolled / Eligible</dt><dd>{formatNumber(plan.enrolledCount)} / {formatNumber(plan.eligibleCount)}</dd></div>
+                    <div><dt>Employer / Mo</dt><dd>{formatMoney(plan.employerMonthlyAvg)}</dd></div>
+                    <div><dt>Employee / Mo</dt><dd>{formatMoney(plan.employeeMonthlyAvg)}</dd></div>
+                    <div><dt>Enrollment Rate</dt><dd>{Math.round(plan.enrollmentRate)}%</dd></div>
+                  </dl>
+                  <ProgressBar value={plan.enrolledCount} max={plan.eligibleCount || 1} label={`${plan.planName} enrollment`} />
+                </article>
+              ))}
+            </section>
+          ) : (
+            <article className="panel">
             <PanelTitle title="Employee Enrollment Matrix" meta={`${formatNumber(benefitRows.length)} rows`} />
             <div className="table-wrap">
               <table className="hris-data-table">
@@ -2664,6 +3057,7 @@ function Benefits({ data, readiness }) {
               </table>
             </div>
           </article>
+          )}
         </>
       )}
     </section>
@@ -2747,8 +3141,8 @@ function PtoAbsence({ data, readiness }) {
                       <td>
                         {pending ? (
                           <div className="inline-action-pair">
-                            <button type="button" disabled title="Visual-only approve action">Approve</button>
-                            <button type="button" disabled title="Visual-only deny action">Deny</button>
+                            <button type="button" disabled title="Read-only approve action">Approve (read-only)</button>
+                            <button type="button" disabled title="Read-only deny action">Deny (read-only)</button>
                           </div>
                         ) : (
                           <span className="table-muted">-</span>
@@ -2855,17 +3249,23 @@ function buildOpenRequisitionCards(openPositions, positions, departments) {
   });
 }
 
-function HiringTerminations({ data, readiness }) {
+function HiringTerminations({ data, readiness, lifecycleWorkflow }) {
   const [activeTab, setActiveTab] = useState('open');
   const [query, setQuery] = useState('');
+  const [selectedTerminationWorkerId, setSelectedTerminationWorkerId] = useState('');
   const lifecycle = data.lifecycle || {};
   const hiringRows = rowsOf(lifecycle.hiring_events);
   const terminationRows = rowsOf(lifecycle.termination_events);
+  const workers = rowsOf(data.workers);
   const positions = rowsOf(data.positions);
   const departments = rowsOf(data.departments);
+  const workersFallback = fallbackFor(data, 'workers');
+  const activeWorkers = workers.filter((worker) => String(worker.current_status || '').toLowerCase() === 'active');
+  const selectedTerminationWorker = activeWorkers.find((worker) => worker.worker_id === selectedTerminationWorkerId) || activeWorkers[0] || null;
   const openCards = buildOpenRequisitionCards(data.workforceOpenPositions, positions, departments)
     .filter((card) => textMatchesQuery([card.position.position_title, card.departmentName, card.priority, card.stage], query));
   const lifecycleFallback = fallbackFor(data, 'lifecycle');
+  const workflowDisabled = readiness.isOffline || readiness.isLoading || workersFallback;
   const ytdTerminations = terminationRows.filter((row) => {
     const parsed = timestampMs(row.event_date);
     return parsed && new Date(parsed).getFullYear() === 2026;
@@ -2884,7 +3284,7 @@ function HiringTerminations({ data, readiness }) {
 
       <div className="module-tabs" aria-label="Hiring and termination views">
         <button type="button" className={activeTab === 'open' ? 'active' : ''} onClick={() => setActiveTab('open')}>Open Reqs</button>
-        <button type="button" disabled title="Visual-only candidates tab">Candidates</button>
+        <button type="button" disabled title="Read-only candidates tab">Candidates (read-only)</button>
         <button type="button" className={activeTab === 'terminations' ? 'active' : ''} onClick={() => setActiveTab('terminations')}>Terminations</button>
       </div>
       <WorkforceToolbar searchValue={query} onSearchChange={setQuery} searchPlaceholder="Search talent pipeline...">
@@ -2913,7 +3313,7 @@ function HiringTerminations({ data, readiness }) {
                   <span className={`benefit-category ${statusToken(card.priority)}`}>{card.priority}</span>
                   <StatusBadge status={card.stage} />
                   <strong>{formatNumber(card.candidateCount)} candidates</strong>
-                  <button type="button" disabled title="Visual-only requisition detail">View</button>
+                  <button type="button" disabled title="Read-only requisition detail">View (read-only)</button>
                 </div>
               </div>
               <div className="pipeline-steps">
@@ -2929,33 +3329,73 @@ function HiringTerminations({ data, readiness }) {
           {!openCards.length && <div className="empty-state">No open requisitions match the current search.</div>}
         </section>
       ) : (
-        <div className="table-wrap hris-table-wrap">
-          <table className="hris-data-table">
-            <thead>
-              <tr>
-                <th>Worker</th>
-                <th>Event Date</th>
-                <th>Last Day</th>
-                <th>Type</th>
-                <th>Reason</th>
-                <th>Rehire Eligible</th>
-              </tr>
-            </thead>
-            <tbody>
-              {terminationRows.map((row) => (
-                <tr key={row.termination_event_id}>
-                  <td>{row.worker_id}</td>
-                  <td>{fullDate(row.event_date)}</td>
-                  <td>{fullDate(row.last_day_worked)}</td>
-                  <td>{displayFromCode(row.termination_type)}</td>
-                  <td>{displayFromCode(row.termination_reason)}</td>
-                  <td><StatusBadge status={row.eligible_for_rehire === 'true' ? 'eligible' : 'not eligible'} /></td>
+        <>
+          <article className="panel lifecycle-entry-panel">
+            <PanelTitle title="Terminate Worker Workflow" meta="guarded preview and commit" />
+            <div className="workflow-inline-form">
+              <label>
+                <span>Active worker</span>
+                <select
+                  value={selectedTerminationWorker?.worker_id || ''}
+                  disabled={workflowDisabled || !activeWorkers.length}
+                  onChange={(event) => setSelectedTerminationWorkerId(event.target.value)}
+                >
+                  {activeWorkers.map((worker) => (
+                    <option value={worker.worker_id} key={worker.worker_id}>
+                      {workerName(worker)} / {worker.worker_id}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                className="primary"
+                disabled={workflowDisabled || !selectedTerminationWorker}
+                onClick={() => lifecycleWorkflow.onOpen('termination', selectedTerminationWorker)}
+              >
+                Start termination workflow
+              </button>
+              <span>{workflowDisabled ? 'Connect to FastAPI real data before committing lifecycle changes.' : 'Uses the shared worker termination workflow.'}</span>
+            </div>
+          </article>
+          <div className="table-wrap hris-table-wrap">
+            <table className="hris-data-table">
+              <thead>
+                <tr>
+                  <th>Worker</th>
+                  <th>Event Date</th>
+                  <th>Last Day</th>
+                  <th>Type</th>
+                  <th>Reason</th>
+                  <th>Rehire Eligible</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {terminationRows.map((row) => (
+                  <tr key={row.termination_event_id}>
+                    <td>{row.worker_id}</td>
+                    <td>{fullDate(row.event_date)}</td>
+                    <td>{fullDate(row.last_day_worked)}</td>
+                    <td>{displayFromCode(row.termination_type)}</td>
+                    <td>{displayFromCode(row.termination_reason)}</td>
+                    <td><StatusBadge status={row.eligible_for_rehire === 'true' ? 'eligible' : 'not eligible'} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
+      <WorkerLifecyclePanel
+        data={data}
+        readiness={readiness}
+        state={lifecycleWorkflow.state}
+        workflowDisabled={workflowDisabled}
+        onClose={lifecycleWorkflow.onClose}
+        onFieldChange={lifecycleWorkflow.onFieldChange}
+        onPreview={lifecycleWorkflow.onPreview}
+        onCommit={lifecycleWorkflow.onCommit}
+      />
     </section>
   );
 }
@@ -3021,7 +3461,7 @@ function TrainingCompliance({ data, readiness }) {
         <>
           <div className="module-tabs" aria-label="Training views">
             <button type="button" className="active">Course Catalog</button>
-            <button type="button" disabled title="Visual-only completion matrix tab">Completion Matrix</button>
+            <button type="button" disabled title="Read-only completion matrix tab">Completion Matrix (read-only)</button>
           </div>
           <section className="course-card-grid">
             {courses.map((course) => (
@@ -3039,7 +3479,7 @@ function TrainingCompliance({ data, readiness }) {
                 <ProgressBar value={course.completedCount} max={course.eligibleCount || 1} label={`${course.courseName} completion`} />
                 <div className="course-footer">
                   <span>{formatNumber(course.completedCount)}/{formatNumber(course.eligibleCount)} completed</span>
-                  <button type="button" disabled title="Visual-only reminder action">Send Reminder</button>
+                  <button type="button" disabled title="Read-only reminder action">Send Reminder (read-only)</button>
                 </div>
               </article>
             ))}
@@ -3149,7 +3589,7 @@ function HeadcountPlanning({ data, readiness }) {
         <>
           <div className="module-tabs" aria-label="Headcount planning views">
             <button type="button" className="active">Plan Table</button>
-            <button type="button" disabled title="Visual-only chart view">Chart View</button>
+            <button type="button" disabled title="Read-only chart view">Chart View (read-only)</button>
           </div>
           <div className="table-wrap hris-table-wrap">
             <table className="hris-data-table">
@@ -3740,9 +4180,9 @@ function ExportTemplateCard({ template }) {
         type="button"
         className="primary"
         disabled
-        title="Visual-only template action; use Create fresh export for the supported guarded export workflow"
+        title="Read-only template action; use Create fresh export for the supported guarded export workflow"
       >
-        Download
+        Download (read-only)
       </button>
     </article>
   );
@@ -3816,8 +4256,8 @@ function Exports({ data, readiness, actionState, onExport }) {
           <h2>Reports / Exports</h2>
           <p>Report templates and source export batches from the connected Evergen HRIS simulator data.</p>
         </div>
-        <button type="button" className="primary" disabled title="Visual-only custom export shell; no generic export builder is implemented">
-          Custom Export
+        <button type="button" className="primary" disabled title="Read-only custom export shell; no generic export builder is implemented">
+          Custom Export (read-only)
         </button>
       </div>
       <ExportActionPanel readiness={readiness} actionState={actionState} onExport={onExport} />
@@ -3945,9 +4385,9 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
                   <strong>Jordan Ellis</strong>
                   <small>HR Administrator / visual profile shell</small>
                 </div>
-                <StatusBadge status="visual-only" />
+                <StatusBadge status="read-only" />
               </div>
-              <button type="button" disabled title="Visual-only user management shell">Add User</button>
+              <button type="button" disabled title="Read-only user management shell">Add User (read-only)</button>
             </div>
           </article>
         </section>
@@ -3964,9 +4404,9 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
         <section className="admin-card-grid">
           {roles.map(([role, description]) => (
             <article className="panel admin-role-card" key={role}>
-              <PanelTitle title={role} meta="visual-only" />
+              <PanelTitle title={role} meta="read-only" />
               <p>{description}</p>
-              <button type="button" disabled title="Visual-only roles shell">Edit Role</button>
+              <button type="button" disabled title="Read-only roles shell">Edit Role (read-only)</button>
             </article>
           ))}
         </section>
@@ -4006,7 +4446,7 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
     if (activeAdminSection === 'Notifications') {
       return (
         <article className="panel admin-settings-panel">
-          <PanelTitle title="Notification Settings" meta="visual-only" />
+          <PanelTitle title="Notification Settings" meta="read-only" />
           <p className="section-note panel-note">
             Notification preferences mirror the Meridian visual pattern only; no notification delivery backend is implemented.
           </p>
@@ -4024,7 +4464,7 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
               </label>
             ))}
           </div>
-          <button type="button" className="primary" disabled title="Visual-only notification settings shell">Save Settings</button>
+          <button type="button" className="primary" disabled title="Read-only notification settings shell">Save Settings (read-only)</button>
         </article>
       );
     }
@@ -4104,7 +4544,7 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
           </div>
           <div className="settings-footer">
             <span>Settings are sourced from readiness, health, config, and metadata endpoints. Editing requires a future approved settings plan.</span>
-            <button type="button" className="primary" disabled title="Read-only settings surface">Save Settings</button>
+            <button type="button" className="primary" disabled title="Read-only settings surface">Save Settings (read-only)</button>
           </div>
         </article>
         <ReadinessOverview readiness={readiness} />
@@ -4186,7 +4626,7 @@ function AppFooter({ data }) {
   );
 }
 
-function renderSection(activeSection, data, readiness, actionState, onAction, onContinuousStart, onContinuousStop, staffingWorkflow) {
+function renderSection(activeSection, data, readiness, actionState, onAction, onContinuousStart, onContinuousStop, staffingWorkflow, lifecycleWorkflow) {
   if (activeSection === 'Dashboard') {
     return (
       <Dashboard
@@ -4199,13 +4639,13 @@ function renderSection(activeSection, data, readiness, actionState, onAction, on
       />
     );
   }
-  if (activeSection === 'Workers') return <Workers data={data} readiness={readiness} />;
+  if (activeSection === 'Workers') return <Workers data={data} readiness={readiness} lifecycleWorkflow={lifecycleWorkflow} />;
   if (activeSection === 'Departments') return <Departments data={data} readiness={readiness} />;
   if (activeSection === 'Payroll') return <Payroll data={data} readiness={readiness} />;
   if (activeSection === 'Time & Attendance') return <TimeAttendance data={data} readiness={readiness} />;
   if (activeSection === 'Benefits') return <Benefits data={data} readiness={readiness} />;
   if (activeSection === 'PTO / Absence') return <PtoAbsence data={data} readiness={readiness} />;
-  if (activeSection === 'Hiring & Terminations') return <HiringTerminations data={data} readiness={readiness} />;
+  if (activeSection === 'Hiring & Terminations') return <HiringTerminations data={data} readiness={readiness} lifecycleWorkflow={lifecycleWorkflow} />;
   if (activeSection === 'Training / Compliance') return <TrainingCompliance data={data} readiness={readiness} />;
   if (activeSection === 'Headcount Planning') return <HeadcountPlanning data={data} readiness={readiness} />;
   if (activeSection === 'Labor Budget') return <LaborBudget data={data} readiness={readiness} />;
@@ -4247,6 +4687,7 @@ function App() {
   const [loadState, setLoadState] = useState('loading');
   const [actionState, setActionState] = useState('');
   const [staffingState, setStaffingState] = useState(() => createDefaultStaffingState());
+  const [lifecycleState, setLifecycleState] = useState(() => createDefaultLifecycleState());
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
 
@@ -4462,6 +4903,163 @@ function App() {
     }
   }
 
+  function handleOpenLifecycle(mode, worker) {
+    if (!worker?.worker_id) return;
+    setLifecycleState({
+      ...createDefaultLifecycleState(mode),
+      selectedWorker: worker,
+      isLoadingContext: true,
+      message: 'Loading current assignment context',
+    });
+    getWorkerAssignmentContext(worker.worker_id)
+      .then((context) => {
+        setLifecycleState((current) => {
+          if (current.selectedWorker?.worker_id !== worker.worker_id || current.mode !== mode) return current;
+          const form = createDefaultLifecycleForm(mode);
+          if (mode === 'transfer') {
+            form.target_department_id = defaultTargetDepartmentId(data, context);
+          }
+          return {
+            ...current,
+            context,
+            form,
+            isLoadingContext: false,
+            message: '',
+            error: '',
+          };
+        });
+      })
+      .catch((error) => {
+        setLifecycleState((current) => {
+          if (current.selectedWorker?.worker_id !== worker.worker_id || current.mode !== mode) return current;
+          return {
+            ...current,
+            isLoadingContext: false,
+            message: '',
+            error: `Context load failed: ${error?.message || 'request failed'}`,
+          };
+        });
+      });
+  }
+
+  function handleCloseLifecycle() {
+    setLifecycleState(createDefaultLifecycleState());
+  }
+
+  function handleLifecycleFieldChange(field, value) {
+    setLifecycleState((current) => {
+      const form = { ...current.form, [field]: value };
+      if (field === 'create_position' && value) {
+        form.target_position_id = '';
+      }
+      if (field === 'target_position_id' && value) {
+        form.create_position = false;
+      }
+      return {
+        ...current,
+        form,
+        preview: null,
+        result: null,
+        message: '',
+        error: '',
+      };
+    });
+  }
+
+  async function handleLifecyclePreview() {
+    if (readiness.isOffline || readiness.isLoading || fallbackFor(data, 'workers')) {
+      setLifecycleState((current) => ({
+        ...current,
+        error: 'Connect to FastAPI real data before running a lifecycle preview.',
+      }));
+      return;
+    }
+    if (!lifecycleState.selectedWorker) return;
+
+    setLifecycleState((current) => ({
+      ...current,
+      isPreviewing: true,
+      preview: null,
+      result: null,
+      error: '',
+      message: 'Preview running',
+    }));
+    try {
+      const preview = lifecycleState.mode === 'transfer'
+        ? await postWorkerTransferPreview(makeWorkerTransferPayload(lifecycleState))
+        : await postWorkerTerminationPreview(makeWorkerTerminationPayload(lifecycleState));
+      setLifecycleState((current) => ({
+        ...current,
+        preview,
+        result: null,
+        isPreviewing: false,
+        message: preview.can_commit ? 'Preview ready to commit.' : 'Preview blocked by validation.',
+        error: '',
+      }));
+    } catch (error) {
+      setLifecycleState((current) => ({
+        ...current,
+        isPreviewing: false,
+        message: '',
+        error: `Preview failed: ${error?.message || 'request failed'}`,
+      }));
+    }
+  }
+
+  async function handleLifecycleCommit() {
+    if (readiness.isOffline || readiness.isLoading || fallbackFor(data, 'workers')) {
+      setLifecycleState((current) => ({
+        ...current,
+        error: 'Offline preview cannot commit lifecycle changes.',
+      }));
+      return;
+    }
+    if (!lifecycleState.preview?.can_commit || !lifecycleState.selectedWorker) return;
+
+    const actionName = lifecycleState.mode === 'transfer' ? 'transfer' : 'termination';
+    const confirmed = window.confirm(`Commit worker ${actionName} for ${workerName(lifecycleState.selectedWorker)}? This writes local CSV rows and operation audit metadata.`);
+    if (!confirmed) return;
+
+    setLifecycleState((current) => ({
+      ...current,
+      isCommitting: true,
+      error: '',
+      message: 'Commit running',
+    }));
+
+    try {
+      const result = lifecycleState.mode === 'transfer'
+        ? await postWorkerTransferCommit(makeWorkerTransferPayload(lifecycleState))
+        : await postWorkerTerminationCommit(makeWorkerTerminationPayload(lifecycleState));
+      let refreshMessage = '';
+      try {
+        await refreshCurrentView();
+      } catch (refreshError) {
+        refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
+      }
+      const completed = result.status === 'completed';
+      const message = completed
+        ? `${displayFromCode(actionName)} committed: ${result.operation_id}.${refreshMessage}`
+        : `Commit blocked by backend validation.${refreshMessage}`;
+      setLifecycleState((current) => ({
+        ...current,
+        preview: completed ? current.preview : { ...(current.preview || {}), can_commit: false, blocking_errors: result.blocking_errors || [] },
+        result,
+        isCommitting: false,
+        message,
+        error: completed ? '' : message,
+      }));
+      setActionState(`${message} Validation ${result.validation_status || 'not_run'}; readiness refreshed for export freshness.`);
+    } catch (error) {
+      setLifecycleState((current) => ({
+        ...current,
+        isCommitting: false,
+        message: '',
+        error: `Commit failed: ${error?.message || 'request failed'}`,
+      }));
+    }
+  }
+
   function navigateToSection(section) {
     const targetUrl = urlForSection(section);
     if (window.location.pathname !== targetUrl) {
@@ -4479,6 +5077,15 @@ function App() {
     onFieldChange: handleStaffingFieldChange,
     onPreview: handleStaffingPreview,
     onCommit: handleStaffingCommit,
+  };
+
+  const lifecycleWorkflow = {
+    state: lifecycleState,
+    onOpen: handleOpenLifecycle,
+    onClose: handleCloseLifecycle,
+    onFieldChange: handleLifecycleFieldChange,
+    onPreview: handleLifecyclePreview,
+    onCommit: handleLifecycleCommit,
   };
 
   return (
@@ -4503,9 +5110,9 @@ function App() {
           }}
         />
 
-        <PageHeading activeSection={activeSection} />
+        <PageHeading activeSection={activeSection} onNavigate={navigateToSection} />
         <StatusBanner readiness={readiness} actionState={actionState} />
-        {renderSection(activeSection, data, readiness, actionState, handleAction, handleContinuousStart, handleContinuousStop, staffingWorkflow)}
+        {renderSection(activeSection, data, readiness, actionState, handleAction, handleContinuousStart, handleContinuousStop, staffingWorkflow, lifecycleWorkflow)}
         <AppFooter data={data} />
       </section>
     </main>
