@@ -53,6 +53,15 @@ import {
   postTimecardOverride,
   postTimecardReject,
   postTimecardSubmit,
+  postTrainingAssignmentCommit,
+  postTrainingAssignmentComplete,
+  postTrainingAssignmentPreview,
+  postTrainingCertificationCommit,
+  postTrainingCertificationPreview,
+  postTrainingCertificationRenew,
+  postTrainingCourseCommit,
+  postTrainingCoursePreview,
+  postTrainingReminder,
   postWorkerTerminationCommit,
   postWorkerTerminationPreview,
   postWorkerTransferCommit,
@@ -1496,6 +1505,106 @@ function createDefaultPayrollState(mode = 'run', data = {}, context = {}) {
   };
 }
 
+function activeTrainingCourses(data = {}) {
+  return rowsOf(data.trainingCourses).filter((course) => (
+    ['active', 'draft'].includes(normalizeText(course.status))
+    && !['generated', 'derived'].includes(normalizeText(course.source_kind))
+  ));
+}
+
+function createDefaultTrainingForm(mode = 'course', data = {}, context = {}) {
+  const courses = activeTrainingCourses(data);
+  const assignments = rowsOf(data.trainingAssignments);
+  const workers = activeWorkersFromData(data);
+  const certifications = rowsOf(data.trainingCertifications);
+  const row = context.row || context.course || context.assignment || context.certification || {};
+  if (mode === 'course') {
+    return {
+      course_title: row.course_title || row.course_name || '',
+      course_code: row.course_code || '',
+      course_type: row.course_type || 'Compliance',
+      delivery_method: row.delivery_method || 'Online Self-Paced',
+      provider: row.provider || '',
+      duration_minutes: row.duration_minutes || '60',
+      passing_score: row.passing_score || '80',
+      required: row.required === 'true' || Boolean(row.required),
+      frequency: row.frequency || 'Annual',
+      due_within_days: row.due_within_days || '30',
+      assign_to_scope: row.assign_to_scope || '',
+      course_content_url: row.course_content_url || '',
+      certificate_issued: row.certificate_issued === 'true' || Boolean(row.certificate_issued),
+      certificate_validity_months: row.certificate_validity_months || '12',
+      expiration_reminder_lead_days: row.expiration_reminder_lead_days || '30',
+      status: row.status || 'Active',
+    };
+  }
+  if (mode === 'assignment') {
+    return {
+      course_id: row.course_id || context.course_id || courses[0]?.course_id || '',
+      worker_ids: context.worker_id ? [context.worker_id] : workers.slice(0, 1).map((worker) => worker.worker_id),
+      due_date: row.due_date || addDaysIsoDate(todayIsoDate(), 30),
+      assignment_notes: row.assignment_notes || '',
+      assignment_status: row.assignment_status || 'Assigned',
+    };
+  }
+  if (mode === 'completion') {
+    return {
+      assignment_id: row.assignment_id || context.assignment_id || '',
+      completion_date: todayIsoDate(),
+      score: row.score || '',
+      certificate_ref: row.certificate_ref || '',
+      notes: '',
+    };
+  }
+  if (mode === 'reminder') {
+    return {
+      assignment_id: row.assignment_id || context.assignment_id || assignments[0]?.assignment_id || '',
+      reminder_message: 'Please complete the assigned training before the due date.',
+      cc_manager: true,
+      reminder_channel: 'In-App',
+    };
+  }
+  if (mode === 'certification') {
+    return {
+      worker_id: row.worker_id || context.worker_id || workers[0]?.worker_id || '',
+      certification_name: row.certification_name || '',
+      issuing_body: row.issuing_body || '',
+      issue_date: row.issue_date || todayIsoDate(),
+      expiration_date: row.expiration_date || addDaysIsoDate(todayIsoDate(), 365),
+      certificate_number: row.certificate_number || '',
+      document_ref: row.document_ref || '',
+      status: row.status || 'Active',
+    };
+  }
+  if (mode === 'renewal') {
+    return {
+      certification_id: row.certification_id || context.certification_id || certifications[0]?.certification_id || '',
+      issue_date: todayIsoDate(),
+      expiration_date: addDaysIsoDate(todayIsoDate(), 365),
+      certificate_number: '',
+      document_ref: '',
+      status: 'Active',
+      notes: '',
+    };
+  }
+  return {};
+}
+
+function createDefaultTrainingState(mode = 'course', data = {}, context = {}) {
+  return {
+    isOpen: false,
+    mode,
+    row: context.row || context.course || context.assignment || context.certification || null,
+    form: createDefaultTrainingForm(mode, data, context),
+    preview: null,
+    result: null,
+    message: '',
+    error: '',
+    isPreviewing: false,
+    isCommitting: false,
+  };
+}
+
 function makePtoAbsenceRequestPayload(form) {
   return {
     worker_id: form.worker_id,
@@ -1574,6 +1683,108 @@ function payrollOperationMatchesMode(mode, operationType) {
     approve: 'payroll_run_approved',
     reject: 'payroll_run_rejected',
     process: 'payroll_run_processed',
+  };
+  return expectedByMode[mode] === operationType;
+}
+
+function makeTrainingCoursePayload(form) {
+  return {
+    course_title: form.course_title,
+    course_code: form.course_code,
+    course_type: form.course_type,
+    delivery_method: form.delivery_method,
+    provider: form.provider,
+    duration_minutes: form.duration_minutes,
+    passing_score: form.passing_score,
+    required: Boolean(form.required),
+    frequency: form.frequency,
+    due_within_days: form.due_within_days,
+    assign_to_scope: form.assign_to_scope,
+    course_content_url: form.course_content_url,
+    certificate_issued: Boolean(form.certificate_issued),
+    certificate_validity_months: form.certificate_validity_months,
+    expiration_reminder_lead_days: form.expiration_reminder_lead_days,
+    status: form.status,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeTrainingAssignmentPayload(form) {
+  return {
+    course_id: form.course_id,
+    worker_ids: Array.isArray(form.worker_ids) ? form.worker_ids : String(form.worker_ids || '').split(',').map((item) => item.trim()).filter(Boolean),
+    due_date: form.due_date,
+    assignment_notes: form.assignment_notes,
+    assignment_status: form.assignment_status,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeTrainingCompletionPayload(form) {
+  return {
+    completion_date: form.completion_date,
+    score: form.score,
+    certificate_ref: form.certificate_ref,
+    notes: form.notes,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeTrainingReminderPayload(form) {
+  return {
+    reminder_message: form.reminder_message,
+    cc_manager: Boolean(form.cc_manager),
+    reminder_channel: form.reminder_channel,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeTrainingCertificationPayload(form) {
+  return {
+    worker_id: form.worker_id,
+    certification_name: form.certification_name,
+    issuing_body: form.issuing_body,
+    issue_date: form.issue_date,
+    expiration_date: form.expiration_date,
+    certificate_number: form.certificate_number,
+    document_ref: form.document_ref,
+    status: form.status,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeTrainingRenewalPayload(form) {
+  return {
+    issue_date: form.issue_date,
+    expiration_date: form.expiration_date,
+    certificate_number: form.certificate_number,
+    document_ref: form.document_ref,
+    status: form.status,
+    notes: form.notes,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function trainingOperationMatchesMode(mode, operationType) {
+  const expectedByMode = {
+    course: 'training_course_created',
+    assignment: 'training_course_assigned',
+    completion: 'training_course_completed',
+    reminder: 'training_reminder_sent',
+    certification: 'employee_certification_recorded',
+    renewal: 'employee_certification_renewed',
   };
   return expectedByMode[mode] === operationType;
 }
@@ -4091,6 +4302,276 @@ function PayrollWorkflowModal({ state, data, readiness, onClose, onFieldChange, 
   );
 }
 
+function TrainingWorkflowModal({ state, data, readiness, onClose, onFieldChange, onPreview, onCommit }) {
+  if (!state.isOpen) return null;
+  const mode = state.mode;
+  const form = state.form || {};
+  const row = state.row || {};
+  const activePreview = trainingOperationMatchesMode(mode, state.preview?.operation_type) ? state.preview : null;
+  const activeResult = trainingOperationMatchesMode(mode, state.result?.operation_type) ? state.result : null;
+  const isCompleted = ['completed', 'reminder_recorded'].includes(activeResult?.status);
+  const activeMessage = state.result && !activeResult ? '' : state.message;
+  const usesPreview = ['course', 'assignment', 'certification'].includes(mode);
+  const hasDirectTarget = !['completion', 'reminder'].includes(mode)
+    || Boolean(form.assignment_id || row.assignment_id);
+  const hasRenewalTarget = mode !== 'renewal' || Boolean(form.certification_id || row.certification_id);
+  const canPreview = usesPreview && !state.isPreviewing && !state.isCommitting && !isCompleted && !readiness?.isOffline && !readiness?.isLoading;
+  const canCommit = !state.isCommitting
+    && !isCompleted
+    && !readiness?.isOffline
+    && !readiness?.isLoading
+    && hasDirectTarget
+    && hasRenewalTarget
+    && (usesPreview ? activePreview?.can_commit : true);
+  const workers = activeWorkersFromData(data);
+  const courses = activeTrainingCourses(data);
+  const assignments = rowsOf(data.trainingAssignments);
+  const certifications = rowsOf(data.trainingCertifications);
+  const actionableAssignments = assignments.filter((assignment) => !['completed', 'cancelled'].includes(normalizeText(assignment.assignment_status)));
+  const titleByMode = {
+    course: 'Add Training Course',
+    assignment: 'Assign Course',
+    completion: 'Mark Assignment Complete',
+    reminder: 'Send Training Reminder',
+    certification: 'Add Certification',
+    renewal: 'Renew Certification',
+  };
+  const metaByMode = {
+    course: 'writes training_courses and optional assignments',
+    assignment: 'writes training_course_assignments',
+    completion: 'updates assignment and appends training record',
+    reminder: 'records reminder event; notification delivery is not implemented',
+    certification: 'writes employee_certifications',
+    renewal: 'records a renewed employee certification',
+  };
+  const previewRow = activePreview?.proposed_course
+    || activePreview?.proposed_certification
+    || activePreview?.proposed_assignments?.[0];
+  const resultRow = activeResult?.created_course
+    || activeResult?.created_certification
+    || activeResult?.updated_certification
+    || activeResult?.created_assignments?.[0]
+    || activeResult?.updated_assignment
+    || activeResult?.created_reminder;
+  const blockingErrors = activePreview?.blocking_errors || activeResult?.blocking_errors || [];
+  const warnings = activePreview?.warnings || activeResult?.warnings || [];
+  const resultId = activeResult?.course_id
+    || activeResult?.certification_id
+    || activeResult?.new_certification_id
+    || activeResult?.assignment_id
+    || activeResult?.reminder_event_id
+    || activePreview?.course_id
+    || activePreview?.certification_id
+    || activeResult?.operation_id;
+
+  function renderInput(field, label, options = {}) {
+    const className = options.wide ? 'wide' : '';
+    if (options.checkbox) {
+      return (
+        <label className="checkbox-field" key={field}>
+          <input type="checkbox" checked={Boolean(form[field])} onChange={(event) => onFieldChange(field, event.target.checked)} />
+          <span>{label}</span>
+        </label>
+      );
+    }
+    if (options.type === 'textarea') {
+      return (
+        <label className={className} key={field}>
+          <span>{label}</span>
+          <textarea value={form[field] || ''} onChange={(event) => onFieldChange(field, event.target.value)} rows={options.rows || 3} />
+          {options.note && <small>{options.note}</small>}
+        </label>
+      );
+    }
+    if (options.type === 'multiselect') {
+      const selected = Array.isArray(form[field]) ? form[field] : String(form[field] || '').split(',').filter(Boolean);
+      return (
+        <label className={className} key={field}>
+          <span>{label}</span>
+          <select
+            multiple
+            value={selected}
+            onChange={(event) => onFieldChange(field, Array.from(event.target.selectedOptions).map((option) => option.value))}
+          >
+            {(options.values || []).map((option) => (
+              <option value={option.value ?? option} key={option.value ?? option}>{option.label ?? displayFromCode(option)}</option>
+            ))}
+          </select>
+          {options.note && <small>{options.note}</small>}
+        </label>
+      );
+    }
+    if (options.type === 'select') {
+      return (
+        <label className={className} key={field}>
+          <span>{label}</span>
+          <select value={form[field] || ''} onChange={(event) => onFieldChange(field, event.target.value)}>
+            {options.placeholder !== false && <option value="">{options.placeholder || 'Select...'}</option>}
+            {(options.values || []).map((option) => (
+              <option value={option.value ?? option} key={option.value ?? option}>{option.label ?? displayFromCode(option)}</option>
+            ))}
+          </select>
+          {options.note && <small>{options.note}</small>}
+        </label>
+      );
+    }
+    return (
+      <label className={className} key={field}>
+        <span>{label}</span>
+        <input
+          type={options.type || 'text'}
+          min={options.min}
+          max={options.max}
+          step={options.step}
+          value={form[field] || ''}
+          onChange={(event) => onFieldChange(field, event.target.value)}
+        />
+        {options.note && <small>{options.note}</small>}
+      </label>
+    );
+  }
+
+  function renderFields() {
+    if (mode === 'course') {
+      return (
+        <>
+          {renderInput('course_title', 'Course title *')}
+          {renderInput('course_code', 'Course code *')}
+          {renderInput('course_type', 'Course type *', { type: 'select', values: ['Compliance', 'Professional Development', 'Technical', 'Onboarding', 'Safety', 'Leadership'], placeholder: false })}
+          {renderInput('delivery_method', 'Delivery method *', { type: 'select', values: ['Online Self-Paced', 'Instructor-Led', 'Blended', 'External Provider'], placeholder: false })}
+          {renderInput('provider', 'Provider')}
+          {renderInput('duration_minutes', 'Duration minutes *', { type: 'number', min: '1' })}
+          {renderInput('passing_score', 'Passing score', { type: 'number', min: '0', max: '100', step: '0.1' })}
+          {renderInput('frequency', 'Frequency *', { type: 'select', values: ['Once', 'Annual', 'Bi-Annual', 'Every 3 Years', 'As Assigned'], placeholder: false })}
+          {renderInput('due_within_days', 'Due within days', { type: 'number', min: '0' })}
+          {renderInput('assign_to_scope', 'Assignment scope', { type: 'select', values: ['Manual Only', 'All Active Workers', 'Controlled Role Workers'], placeholder: false, note: 'Automatic assignment is generated only for safe scopes.' })}
+          {renderInput('certificate_validity_months', 'Certificate validity months', { type: 'number', min: '0' })}
+          {renderInput('expiration_reminder_lead_days', 'Reminder lead days', { type: 'number', min: '0' })}
+          {renderInput('course_content_url', 'Content URL', { wide: true })}
+          {renderInput('required', 'Required course', { checkbox: true })}
+          {renderInput('certificate_issued', 'Issues certificate', { checkbox: true })}
+          {renderInput('status', 'Status *', { type: 'select', values: ['Active', 'Inactive', 'Draft'], placeholder: false })}
+        </>
+      );
+    }
+    if (mode === 'assignment') {
+      return (
+        <>
+          {renderInput('course_id', 'Course *', { type: 'select', values: courses.map((course) => ({ value: course.course_id, label: `${course.course_title || course.course_name || course.course_code} / ${course.course_id}` })) })}
+          {renderInput('worker_ids', 'Workers *', {
+            type: 'multiselect',
+            wide: true,
+            values: workers.map((worker) => ({ value: worker.worker_id, label: `${workerName(worker)} / ${worker.worker_id}` })),
+            note: 'Use Ctrl or Shift to select multiple workers.',
+          })}
+          {renderInput('due_date', 'Due date *', { type: 'date' })}
+          {renderInput('assignment_status', 'Status *', { type: 'select', values: ['Assigned', 'In Progress', 'Completed', 'Overdue', 'Cancelled'], placeholder: false })}
+          {renderInput('assignment_notes', 'Assignment notes', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    if (mode === 'completion') {
+      return (
+        <>
+          {renderInput('assignment_id', 'Assignment *', { type: 'select', values: assignments.map((assignment) => ({ value: assignment.assignment_id, label: `${assignment.assignment_id} / ${assignment.worker_id} / ${assignment.assignment_status}` })) })}
+          {renderInput('completion_date', 'Completion date *', { type: 'date' })}
+          {renderInput('score', 'Score', { type: 'number', min: '0', max: '100', step: '0.1' })}
+          {renderInput('certificate_ref', 'Certificate reference')}
+          {renderInput('notes', 'Completion notes', { type: 'textarea', wide: true })}
+          <div className="wide empty-state">Completion writes a source training record and updates the assignment status.</div>
+        </>
+      );
+    }
+    if (mode === 'reminder') {
+      return (
+        <>
+          {renderInput('assignment_id', 'Assignment *', { type: 'select', values: actionableAssignments.map((assignment) => ({ value: assignment.assignment_id, label: `${assignment.assignment_id} / ${assignment.worker_id} / due ${fullDate(assignment.due_date)}` })) })}
+          {renderInput('reminder_channel', 'Reminder channel *', { type: 'select', values: ['In-App', 'Email', 'Manager'], placeholder: false })}
+          {renderInput('cc_manager', 'CC manager', { checkbox: true })}
+          {renderInput('reminder_message', 'Reminder message *', { type: 'textarea', wide: true })}
+          <div className="wide empty-state warning-state">Notification delivery is not implemented; Save records a reminder event and audit metadata only.</div>
+        </>
+      );
+    }
+    if (mode === 'certification') {
+      return (
+        <>
+          {renderInput('worker_id', 'Worker *', { type: 'select', values: workers.map((worker) => ({ value: worker.worker_id, label: `${workerName(worker)} / ${worker.worker_id}` })) })}
+          {renderInput('certification_name', 'Certification name *')}
+          {renderInput('issuing_body', 'Issuing body *')}
+          {renderInput('issue_date', 'Issue date *', { type: 'date' })}
+          {renderInput('expiration_date', 'Expiration date *', { type: 'date' })}
+          {renderInput('certificate_number', 'Certificate number')}
+          {renderInput('document_ref', 'Document reference')}
+          {renderInput('status', 'Status *', { type: 'select', values: ['Active', 'Expiring', 'Expired', 'Renewed', 'Revoked'], placeholder: false })}
+        </>
+      );
+    }
+    if (mode === 'renewal') {
+      return (
+        <>
+          {renderInput('certification_id', 'Certification *', { type: 'select', values: certifications.map((certification) => ({ value: certification.certification_id, label: `${certification.certification_name} / ${certification.worker_id} / ${certification.certification_id}` })) })}
+          {renderInput('issue_date', 'Renewal issue date *', { type: 'date' })}
+          {renderInput('expiration_date', 'New expiration date *', { type: 'date' })}
+          {renderInput('certificate_number', 'New certificate number')}
+          {renderInput('document_ref', 'Document reference')}
+          {renderInput('status', 'Status *', { type: 'select', values: ['Active', 'Expiring', 'Expired', 'Renewed', 'Revoked'], placeholder: false })}
+          {renderInput('notes', 'Renewal notes', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    return null;
+  }
+
+  return (
+    <div className="workflow-modal-backdrop" role="presentation">
+      <article className="panel workflow-modal enrollment-period-modal" role="dialog" aria-modal="true">
+        <PanelTitle title={titleByMode[mode] || 'Training Workflow'} meta={metaByMode[mode] || 'training workflow'} />
+        <div className="workflow-body">
+          {state.error && <div className="empty-state error-state">{state.error}</div>}
+          {activeMessage && <div className={`empty-state ${isCompleted ? 'success-state' : ''}`}>{activeMessage}</div>}
+          {readiness?.isOffline && <div className="empty-state warning-state">Offline preview mode cannot save Training workflow rows.</div>}
+          <div className="workflow-form enrollment-period-form">{renderFields()}</div>
+          {(activePreview || activeResult) && (
+            <div className={`workflow-result ${isCompleted ? 'success' : blockingErrors.length ? 'warning' : 'success'}`}>
+              <strong>{isCompleted ? 'Workflow saved' : blockingErrors.length ? 'Workflow blocked' : 'Preview ready'}</strong>
+              {blockingErrors.length ? (
+                <ul>{blockingErrors.map((error) => <li key={error}>{error}</li>)}</ul>
+              ) : (
+                <span>
+                  {resultId ? `ID ${resultId}` : activeResult?.status || 'Ready'}
+                  {activeResult?.audit_metadata_ref ? ` / Audit ${activeResult.audit_metadata_ref.entity_id}` : ''}
+                </span>
+              )}
+              {warnings.length ? <WorkflowMessages title="Warnings" items={warnings} /> : null}
+              {activePreview?.assignment_count != null && <span>{formatNumber(activePreview.assignment_count)} assignment row(s) in preview.</span>}
+              {(resultRow || previewRow) && (
+                <dl className="workflow-proposed-grid">
+                  {Object.entries(resultRow || previewRow).slice(0, 10).map(([key, value]) => (
+                    <div key={key}><dt>{displayFromCode(key)}</dt><dd>{valueOrDash(value)}</dd></div>
+                  ))}
+                </dl>
+              )}
+              {activeResult?.message && <span>{activeResult.message}</span>}
+            </div>
+          )}
+          <div className="workflow-actions">
+            <button type="button" onClick={onClose}>Cancel</button>
+            {usesPreview && (
+              <button type="button" onClick={onPreview} disabled={!canPreview}>
+                {state.isPreviewing ? 'Previewing...' : 'Preview'}
+              </button>
+            )}
+            <button type="button" className="primary" onClick={onCommit} disabled={!canCommit} title={canCommit ? 'Save Training workflow' : 'Run a successful preview before saving or connect to real data.'}>
+              {state.isCommitting ? 'Saving...' : 'Save'}
+            </button>
+          </div>
+        </div>
+      </article>
+    </div>
+  );
+}
+
 function PageHeading({ activeSection, onNavigate, onOpenAction }) {
   const isDashboard = activeSection === 'Dashboard';
   const pageActions = {
@@ -4128,6 +4609,8 @@ function PageHeading({ activeSection, onNavigate, onOpenAction }) {
     ],
     'Training / Compliance': [
       { label: 'Add Course', actionId: 'training.addCourse', primary: true },
+      { label: 'Assign Course', actionId: 'training.assignCourse' },
+      { label: 'Add Certification', actionId: 'training.addCertification' },
     ],
     'Headcount Planning': [
       { label: 'Export Plan', actionId: 'headcount.export' },
@@ -7120,22 +7603,82 @@ function buildCourseSummaries(trainingRows, workerCount) {
 
 function TrainingCompliance({ data, readiness, onOpenAction }) {
   const trainingRows = rowsOf(data.training);
+  const courseRows = rowsOf(data.trainingCourses);
+  const assignmentRows = rowsOf(data.trainingAssignments);
+  const reminderRows = rowsOf(data.trainingReminders);
+  const certificationRows = rowsOf(data.trainingCertifications);
   const workers = rowsOf(data.workers);
   const workerLookup = workersById(workers);
-  const trainingFallback = fallbackFor(data, 'training');
-  const courses = buildCourseSummaries(trainingRows, workers.length || new Set(trainingRows.map((row) => row.worker_id)).size);
-  const overallRate = courses.length ? courses.reduce((total, course) => total + course.completionRate, 0) / courses.length : 0;
-  const overdue = courses.reduce((total, course) => total + course.overdue, 0);
-  const upcoming = courses.reduce((total, course) => total + course.upcoming, 0);
+  const [activeTab, setActiveTab] = useState('catalog');
+  const trainingFallback = fallbackFor(data, 'training') && fallbackFor(data, 'trainingCourses');
+  const workflowDisabled = Boolean(readiness.isOffline || readiness.isLoading || fallbackFor(data, 'trainingCourses') || fallbackFor(data, 'workers'));
+  const derivedCourseSummaries = buildCourseSummaries(trainingRows, workers.length || new Set(trainingRows.map((row) => row.worker_id)).size);
+  const courses = courseRows.length ? courseRows : derivedCourseSummaries.map((course) => ({
+    course_id: course.key,
+    course_code: course.key,
+    course_title: course.courseName,
+    course_type: course.required ? 'Compliance' : 'Professional Development',
+    required: course.required ? 'true' : 'false',
+    status: 'Active',
+    source_kind: 'derived',
+    completion_count: String(course.completedCount),
+    overdue_count: String(course.overdue),
+  }));
+  const completedTraining = trainingRows.filter((row) => normalizeText(row.training_status) === 'complete').length;
+  const completedAssignments = assignmentRows.filter((row) => normalizeText(row.assignment_status) === 'completed').length;
+  const totalCompletionRows = Math.max(1, trainingRows.length + assignmentRows.length);
+  const overallRate = percentNumber(completedTraining + completedAssignments, totalCompletionRows);
+  const todayMs = timestampMs(todayIsoDate());
+  const overdueAssignments = assignmentRows.filter((row) => (
+    !['completed', 'cancelled'].includes(normalizeText(row.assignment_status))
+    && timestampMs(row.due_date)
+    && timestampMs(row.due_date) < todayMs
+  )).length;
+  const expiredTraining = trainingRows.filter((row) => (
+    normalizeText(row.training_status) !== 'complete'
+    && timestampMs(row.expiration_date)
+    && timestampMs(row.expiration_date) < todayMs
+  )).length;
+  const upcomingCerts = certificationRows.filter((row) => {
+    const expires = timestampMs(row.expiration_date);
+    return expires && expires >= todayMs && expires <= todayMs + 30 * 24 * 60 * 60 * 1000;
+  }).length;
+  const completedMatrixRows = [
+    ...assignmentRows.map((row) => ({
+      id: row.assignment_id,
+      worker_id: row.worker_id,
+      course: row.course_title || row.course_id,
+      status: row.assignment_status,
+      completed: row.completion_date,
+      due_or_expires: row.due_date,
+      source: 'Assignment',
+    })),
+    ...trainingRows.map((row) => ({
+      id: row.training_record_id,
+      worker_id: row.worker_id,
+      course: row.course_name || row.course_code,
+      status: row.training_status,
+      completed: row.completion_date,
+      due_or_expires: row.expiration_date,
+      source: 'Generated source',
+    })),
+  ];
+  const tabs = [
+    ['catalog', 'Course Catalog', courses.length],
+    ['assignments', 'Assignments', assignmentRows.length],
+    ['matrix', 'Completion Matrix', completedMatrixRows.length],
+    ['certifications', 'Certifications', certificationRows.length],
+    ['reminders', 'Reminder Log', reminderRows.length],
+  ];
 
   return (
     <section className="workforce-page talent-page">
       <div className="page-count-line">Track training completions, certifications, and compliance status.</div>
       <section className="workforce-summary-grid">
         <WorkforceStatCard icon="training" label="Overall Compliance Rate" value={`${Math.round(overallRate)}%`} note="Required and optional courses" tone="amber" />
-        <WorkforceStatCard icon="training" label="Total Courses" value={formatNumber(courses.length)} note={`${formatNumber(courses.filter((course) => course.required).length)} required`} />
-        <WorkforceStatCard icon="time" label="Overdue Completions" value={formatNumber(overdue)} note="Expired training rows" tone="red" />
-        <WorkforceStatCard icon="calendar" label="Upcoming Deadlines" value={formatNumber(upcoming)} note="Within 90 days" tone="amber" />
+        <WorkforceStatCard icon="training" label="Active Courses" value={formatNumber(courses.filter((course) => normalizeText(course.status) === 'active').length)} note={`${formatNumber(courses.filter((course) => course.required === 'true' || course.required === true).length)} required`} />
+        <WorkforceStatCard icon="time" label="Overdue Completions" value={formatNumber(overdueAssignments + expiredTraining)} note="Assignments and generated source rows" tone="red" />
+        <WorkforceStatCard icon="calendar" label="Expiring Certifications" value={formatNumber(upcomingCerts)} note="Within 30 days" tone="amber" />
       </section>
       {readiness.isLoading || data.__errors?.training || trainingFallback ? (
         <DataTable
@@ -7149,68 +7692,221 @@ function TrainingCompliance({ data, readiness, onOpenAction }) {
       ) : (
         <>
           <div className="module-tabs" aria-label="Training views">
-            <button type="button" className="active">Course Catalog</button>
-            <button type="button" disabled title="Completion matrix editing is not implemented">Completion Matrix</button>
-          </div>
-          <section className="course-card-grid">
-            {courses.map((course) => (
-              <article className="course-card" key={course.key}>
-                <div className="benefit-plan-heading">
-                  <span className={`benefit-category ${course.required ? 'health' : 'dental'}`}>{course.required ? 'Compliance' : 'Development'}</span>
-                  {course.required && <span className="level-pill">Required</span>}
-                </div>
-                <h2>{course.courseName}</h2>
-                <span className="course-date">Due: {fullDate(course.expirationDate)}</span>
-                <div className="course-progress-row">
-                  <span>Completion Rate</span>
-                  <strong>{Math.round(course.completionRate)}%</strong>
-                </div>
-                <ProgressBar value={course.completedCount} max={course.eligibleCount || 1} label={`${course.courseName} completion`} />
-                <div className="course-footer">
-                  <span>{formatNumber(course.completedCount)}/{formatNumber(course.eligibleCount)} completed</span>
-                  <button
-                    type="button"
-                    onClick={() => onOpenAction?.('training.sendReminder', {
-                      defaultValues: {
-                        course: course.courseName,
-                      },
-                    })}
-                  >
-                    Send Reminder
-                  </button>
-                </div>
-              </article>
+            {tabs.map(([tabId, label, count]) => (
+              <button type="button" className={activeTab === tabId ? 'active' : ''} onClick={() => setActiveTab(tabId)} key={tabId}>
+                {label} <span>{formatNumber(count)}</span>
+              </button>
             ))}
-          </section>
-          <article className="panel">
-            <PanelTitle title="Completion Matrix" meta={`${formatNumber(trainingRows.length)} records`} />
-            <div className="table-wrap">
-              <table className="hris-data-table">
-                <thead>
-                  <tr>
-                    <th>Employee</th>
-                    <th>Course</th>
-                    <th>Status</th>
-                    <th>Completed</th>
-                    <th>Expires</th>
-                    <th>Required</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {trainingRows.map((row) => (
-                    <tr key={row.training_record_id}>
-                      <td><EmployeeIdentity worker={workerLookup.get(row.worker_id) || { worker_id: row.worker_id }} /></td>
-                      <td>{row.course_name || row.course_code}</td>
-                      <td><StatusBadge status={row.training_status} /></td>
-                      <td>{fullDate(row.completion_date)}</td>
-                      <td>{fullDate(row.expiration_date)}</td>
-                      <td>{row.required_for_controlled_role === 'true' ? 'Yes' : 'No'}</td>
+          </div>
+          {workflowDisabled && <div className="empty-state warning-state">Training mutations require connected FastAPI data. Offline/mock preview can browse only.</div>}
+          {activeTab === 'catalog' && (
+            <section className="course-card-grid">
+              {courses.map((course) => {
+                const required = course.required === 'true' || course.required === true;
+                const isWorkflowCourse = course.source_kind !== 'generated' && course.source_kind !== 'derived';
+                const canAssign = !workflowDisabled && isWorkflowCourse && ['active', 'draft'].includes(normalizeText(course.status));
+                return (
+                  <article className="course-card" key={course.course_id || course.course_code}>
+                    <div className="benefit-plan-heading">
+                      <span className={`benefit-category ${required ? 'health' : 'dental'}`}>{course.course_type || (required ? 'Compliance' : 'Development')}</span>
+                      {required && <span className="level-pill">Required</span>}
+                      <span className="level-pill">{course.source_kind || 'workflow'}</span>
+                    </div>
+                    <h2>{course.course_title || course.course_name || course.course_code}</h2>
+                    <span className="course-date">{course.course_code || course.course_id} / {course.delivery_method || 'Training course'}</span>
+                    <div className="metric-list compact">
+                      <div><span>Status</span><strong><StatusBadge status={course.status || 'Active'} /></strong></div>
+                      <div><span>Provider</span><strong>{valueOrDash(course.provider)}</strong></div>
+                      <div><span>Duration</span><strong>{course.duration_minutes ? `${course.duration_minutes} min` : 'not set'}</strong></div>
+                      <div><span>Overdue</span><strong>{formatNumber(course.overdue_count || 0)}</strong></div>
+                    </div>
+                    <div className="course-footer row-action-cluster">
+                      <button
+                        type="button"
+                        onClick={() => onOpenAction?.('training.assignCourse', { course, course_id: course.course_id })}
+                        disabled={!canAssign}
+                        title={canAssign ? 'Assign this course' : 'Assignment requires a workflow-backed active/draft course and connected data.'}
+                      >
+                        Assign Course
+                      </button>
+                      <button type="button" disabled title="Edit Course requires a future approved course-change workflow.">Edit Course</button>
+                    </div>
+                  </article>
+                );
+              })}
+              {!courses.length && <div className="empty-state">No training courses are available yet. Use Add Course to create the first workflow-backed catalog row.</div>}
+            </section>
+          )}
+          {activeTab === 'assignments' && (
+            <article className="panel">
+              <PanelTitle title="Course Assignments" meta={`${formatNumber(assignmentRows.length)} assignments`} />
+              <div className="table-wrap">
+                <table className="hris-data-table">
+                  <thead>
+                    <tr>
+                      <th>Employee</th>
+                      <th>Course</th>
+                      <th>Due Date</th>
+                      <th>Status</th>
+                      <th>Completed</th>
+                      <th>Actions</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </article>
+                  </thead>
+                  <tbody>
+                    {assignmentRows.map((assignment) => {
+                      const status = normalizeText(assignment.assignment_status);
+                      const isClosed = ['completed', 'cancelled'].includes(status);
+                      return (
+                        <tr key={assignment.assignment_id}>
+                          <td><EmployeeIdentity worker={workerLookup.get(assignment.worker_id) || { worker_id: assignment.worker_id }} /></td>
+                          <td>{assignment.course_title || assignment.course_id}<small>{assignment.assignment_id}</small></td>
+                          <td>{fullDate(assignment.due_date)}</td>
+                          <td><StatusBadge status={assignment.assignment_status} /></td>
+                          <td>{fullDate(assignment.completion_date)}</td>
+                          <td>
+                            <div className="row-action-cluster">
+                              <button
+                                type="button"
+                                onClick={() => onOpenAction?.('training.markComplete', { assignment })}
+                                disabled={workflowDisabled || isClosed}
+                                title={isClosed ? 'Closed assignments cannot be completed again.' : 'Mark assignment complete'}
+                              >
+                                Mark Complete
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onOpenAction?.('training.sendReminder', { assignment })}
+                                disabled={workflowDisabled || isClosed}
+                                title={isClosed ? 'Closed assignments do not need reminders.' : 'Record a reminder event'}
+                              >
+                                Send Reminder
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {!assignmentRows.length && (
+                      <tr><td colSpan="6"><div className="empty-state">No course assignments yet. Use Assign Course after creating a workflow-backed course.</div></td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </article>
+          )}
+          {activeTab === 'matrix' && (
+            <article className="panel">
+              <PanelTitle title="Completion Matrix" meta={`${formatNumber(completedMatrixRows.length)} records`} />
+              <div className="table-wrap">
+                <table className="hris-data-table">
+                  <thead>
+                    <tr>
+                      <th>Employee</th>
+                      <th>Course</th>
+                      <th>Status</th>
+                      <th>Completed</th>
+                      <th>Due / Expires</th>
+                      <th>Source</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {completedMatrixRows.map((row) => (
+                      <tr key={`${row.source}-${row.id}`}>
+                        <td><EmployeeIdentity worker={workerLookup.get(row.worker_id) || { worker_id: row.worker_id }} /></td>
+                        <td>{row.course}</td>
+                        <td><StatusBadge status={row.status} /></td>
+                        <td>{fullDate(row.completed)}</td>
+                        <td>{fullDate(row.due_or_expires)}</td>
+                        <td>{row.source}</td>
+                      </tr>
+                    ))}
+                    {!completedMatrixRows.length && (
+                      <tr><td colSpan="6"><div className="empty-state">No completion records or assignments are available yet.</div></td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </article>
+          )}
+          {activeTab === 'certifications' && (
+            <article className="panel">
+              <PanelTitle title="Employee Certifications" meta={`${formatNumber(certificationRows.length)} certifications`} />
+              <div className="table-wrap">
+                <table className="hris-data-table">
+                  <thead>
+                    <tr>
+                      <th>Employee</th>
+                      <th>Certification</th>
+                      <th>Issuer</th>
+                      <th>Issued</th>
+                      <th>Expires</th>
+                      <th>Status</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {certificationRows.map((certification) => (
+                      <tr key={certification.certification_id}>
+                        <td><EmployeeIdentity worker={workerLookup.get(certification.worker_id) || { worker_id: certification.worker_id }} /></td>
+                        <td>{certification.certification_name}<small>{certification.certification_id}</small></td>
+                        <td>{valueOrDash(certification.issuing_body)}</td>
+                        <td>{fullDate(certification.issue_date)}</td>
+                        <td>{fullDate(certification.expiration_date)}</td>
+                        <td><StatusBadge status={certification.status} /></td>
+                        <td>
+                          <button
+                            type="button"
+                            onClick={() => onOpenAction?.('training.renewCertification', { certification })}
+                            disabled={readiness.isOffline || readiness.isLoading}
+                            title="Renew this certification through the workflow"
+                          >
+                            Renew Certification
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                    {!certificationRows.length && (
+                      <tr><td colSpan="7"><div className="empty-state">No employee certifications are available yet. Use Add Certification to record one.</div></td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </article>
+          )}
+          {activeTab === 'reminders' && (
+            <article className="panel">
+              <PanelTitle title="Reminder Log" meta={`${formatNumber(reminderRows.length)} recorded reminders`} />
+              <div className="table-wrap">
+                <table className="hris-data-table">
+                  <thead>
+                    <tr>
+                      <th>Reminder</th>
+                      <th>Employee</th>
+                      <th>Course</th>
+                      <th>Channel</th>
+                      <th>Recorded</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {reminderRows.map((reminder) => (
+                      <tr key={reminder.reminder_event_id}>
+                        <td>{reminder.reminder_event_id}</td>
+                        <td><EmployeeIdentity worker={workerLookup.get(reminder.worker_id) || { worker_id: reminder.worker_id }} /></td>
+                        <td>{reminder.course_id}</td>
+                        <td>{reminder.reminder_channel}</td>
+                        <td>{formatTimestamp(reminder.reminder_timestamp)}</td>
+                        <td><StatusBadge status={reminder.delivery_status || 'recorded'} /></td>
+                      </tr>
+                    ))}
+                    {!reminderRows.length && (
+                      <tr><td colSpan="6"><div className="empty-state">No reminder events have been recorded yet.</div></td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </article>
+          )}
         </>
       )}
     </section>
@@ -8414,6 +9110,7 @@ function App() {
   const [talentState, setTalentState] = useState(() => createDefaultTalentState());
   const [timeState, setTimeState] = useState(() => createDefaultTimeState());
   const [payrollState, setPayrollState] = useState(() => createDefaultPayrollState());
+  const [trainingState, setTrainingState] = useState(() => createDefaultTrainingState());
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [actionModal, setActionModal] = useState(null);
@@ -8533,6 +9230,40 @@ function App() {
     return Object.keys(patch).length ? applyApiDataPatch(patch) : current;
   }
 
+  function applyTrainingWorkflowResult(result) {
+    if (!result || !['completed', 'reminder_recorded'].includes(result.status)) return latestDataRef.current || data;
+    const current = latestDataRef.current || data;
+    const patch = {};
+    if (result.created_course) {
+      patch.trainingCourses = upsertWorkflowRow(current.trainingCourses, result.created_course, 'course_id', 'training_courses');
+    }
+    if (result.created_assignments?.length) {
+      let nextAssignments = current.trainingAssignments;
+      result.created_assignments.forEach((assignment) => {
+        nextAssignments = upsertWorkflowRow(nextAssignments, assignment, 'assignment_id', 'training_course_assignments');
+      });
+      patch.trainingAssignments = nextAssignments;
+    }
+    if (result.updated_assignment) {
+      patch.trainingAssignments = upsertWorkflowRow(patch.trainingAssignments || current.trainingAssignments, result.updated_assignment, 'assignment_id', 'training_course_assignments');
+    }
+    if (result.created_training_record) {
+      patch.training = upsertWorkflowRow(current.training, result.created_training_record, 'training_record_id', 'adp_training_records');
+    }
+    if (result.created_reminder) {
+      patch.trainingReminders = upsertWorkflowRow(current.trainingReminders, result.created_reminder, 'reminder_event_id', 'training_reminder_events');
+    }
+    if (result.created_certification || result.updated_certification) {
+      patch.trainingCertifications = upsertWorkflowRow(
+        patch.trainingCertifications || current.trainingCertifications,
+        result.created_certification || result.updated_certification,
+        'certification_id',
+        'employee_certifications',
+      );
+    }
+    return Object.keys(patch).length ? applyApiDataPatch(patch) : current;
+  }
+
   useEffect(() => {
     const syncRoute = () => setActiveSection(sectionFromLocation());
     window.addEventListener('popstate', syncRoute);
@@ -8637,6 +9368,17 @@ function App() {
       loadSectionData('Payroll'),
     ]);
     const refreshed = { ...critical, ...payrollDetails };
+    const refreshedData = applyApiDataPatch(refreshed);
+    setLoadState(hasEndpointData(refreshed) ? 'connected' : 'offline');
+    return refreshedData;
+  }
+
+  async function refreshTrainingData() {
+    const [critical, trainingDetails] = await Promise.all([
+      loadCriticalSimulatorData(),
+      loadSectionData('Training / Compliance'),
+    ]);
+    const refreshed = { ...critical, ...trainingDetails };
     const refreshedData = applyApiDataPatch(refreshed);
     setLoadState(hasEndpointData(refreshed) ? 'connected' : 'offline');
     return refreshedData;
@@ -8796,6 +9538,24 @@ function App() {
     if (payrollActionModes[actionId]) {
       setPayrollState({
         ...createDefaultPayrollState(payrollActionModes[actionId], latestData, context),
+        isOpen: true,
+      });
+      setActionModal(null);
+      setNotificationOpen(false);
+      setProfileOpen(false);
+      return;
+    }
+    const trainingActionModes = {
+      'training.addCourse': 'course',
+      'training.assignCourse': 'assignment',
+      'training.markComplete': 'completion',
+      'training.sendReminder': 'reminder',
+      'training.addCertification': 'certification',
+      'training.renewCertification': 'renewal',
+    };
+    if (trainingActionModes[actionId]) {
+      setTrainingState({
+        ...createDefaultTrainingState(trainingActionModes[actionId], latestData, context),
         isOpen: true,
       });
       setActionModal(null);
@@ -9390,6 +10150,147 @@ function App() {
       setActionState(`${message} Validation ${result?.validation_status || 'not_run'}; readiness refreshed for export freshness.`);
     } catch (error) {
       setPayrollState((current) => ({
+        ...current,
+        isCommitting: false,
+        message: '',
+        error: `Save failed: ${error?.message || 'request failed'}`,
+      }));
+    }
+  }
+
+  function handleCloseTrainingWorkflow() {
+    const latestData = latestDataRef.current || data;
+    setTrainingState(createDefaultTrainingState('course', latestData));
+  }
+
+  function handleTrainingFieldChange(field, value) {
+    setTrainingState((current) => ({
+      ...current,
+      form: { ...current.form, [field]: value },
+      preview: null,
+      result: null,
+      message: '',
+      error: '',
+    }));
+  }
+
+  async function handleTrainingPreview() {
+    if (readiness.isOffline || readiness.isLoading) {
+      setTrainingState((current) => ({
+        ...current,
+        error: 'Connect to FastAPI real Training data before previewing this workflow.',
+      }));
+      return;
+    }
+    setTrainingState((current) => ({
+      ...current,
+      isPreviewing: true,
+      preview: null,
+      result: null,
+      message: 'Preview running',
+      error: '',
+    }));
+    try {
+      let preview;
+      if (trainingState.mode === 'course') {
+        preview = await postTrainingCoursePreview(makeTrainingCoursePayload(trainingState.form));
+      } else if (trainingState.mode === 'assignment') {
+        preview = await postTrainingAssignmentPreview(makeTrainingAssignmentPayload(trainingState.form));
+      } else if (trainingState.mode === 'certification') {
+        preview = await postTrainingCertificationPreview(makeTrainingCertificationPayload(trainingState.form));
+      }
+      setTrainingState((current) => ({
+        ...current,
+        preview,
+        result: null,
+        isPreviewing: false,
+        message: preview?.can_commit ? 'Preview ready to save.' : 'Preview blocked by validation.',
+        error: '',
+      }));
+    } catch (error) {
+      setTrainingState((current) => ({
+        ...current,
+        isPreviewing: false,
+        message: '',
+        error: `Preview failed: ${error?.message || 'request failed'}`,
+      }));
+    }
+  }
+
+  async function handleTrainingCommit() {
+    if (readiness.isOffline || readiness.isLoading) {
+      setTrainingState((current) => ({
+        ...current,
+        error: 'Offline preview cannot save Training workflow rows.',
+      }));
+      return;
+    }
+    const previewModes = new Set(['course', 'assignment', 'certification']);
+    const activePreview = trainingOperationMatchesMode(trainingState.mode, trainingState.preview?.operation_type)
+      ? trainingState.preview
+      : null;
+    if (previewModes.has(trainingState.mode) && !activePreview?.can_commit) return;
+    const labelByMode = {
+      course: 'add training course',
+      assignment: 'assign course',
+      completion: 'mark training complete',
+      reminder: 'record training reminder',
+      certification: 'add employee certification',
+      renewal: 'renew employee certification',
+    };
+    const confirmed = window.confirm(`Confirm ${labelByMode[trainingState.mode] || 'Training workflow'}? This writes Training workflow data and operation audit metadata.`);
+    if (!confirmed) return;
+    setTrainingState((current) => ({
+      ...current,
+      isCommitting: true,
+      error: '',
+      message: 'Save running',
+    }));
+    try {
+      let result;
+      const assignmentId = trainingState.form.assignment_id || trainingState.row?.assignment_id || '';
+      const certificationId = trainingState.form.certification_id || trainingState.row?.certification_id || '';
+      if (trainingState.mode === 'course') {
+        result = await postTrainingCourseCommit(makeTrainingCoursePayload(trainingState.form));
+      } else if (trainingState.mode === 'assignment') {
+        result = await postTrainingAssignmentCommit(makeTrainingAssignmentPayload(trainingState.form));
+      } else if (trainingState.mode === 'completion') {
+        result = await postTrainingAssignmentComplete(assignmentId, makeTrainingCompletionPayload(trainingState.form));
+      } else if (trainingState.mode === 'reminder') {
+        result = await postTrainingReminder(assignmentId, makeTrainingReminderPayload(trainingState.form));
+      } else if (trainingState.mode === 'certification') {
+        result = await postTrainingCertificationCommit(makeTrainingCertificationPayload(trainingState.form));
+      } else if (trainingState.mode === 'renewal') {
+        result = await postTrainingCertificationRenew(certificationId, makeTrainingRenewalPayload(trainingState.form));
+      }
+      applyTrainingWorkflowResult(result);
+      let refreshMessage = '';
+      try {
+        await refreshTrainingData();
+      } catch (refreshError) {
+        refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
+      }
+      const completed = ['completed', 'reminder_recorded'].includes(result?.status);
+      const entityId = result?.course_id
+        || result?.assignment_id
+        || result?.certification_id
+        || result?.new_certification_id
+        || result?.reminder_event_id
+        || result?.operation_id;
+      const message = completed
+        ? `Training workflow saved: ${entityId}.${refreshMessage}`
+        : `Training workflow blocked by backend validation.${refreshMessage}`;
+      setTrainingState((current) => ({
+        ...current,
+        result,
+        preview: completed ? current.preview : { ...(current.preview || {}), can_commit: false, blocking_errors: result?.blocking_errors || [] },
+        isCommitting: false,
+        message,
+        error: completed ? '' : message,
+      }));
+      setActionState(`${message} Validation ${result?.validation_status || 'not_run'}; readiness refreshed for export freshness.`);
+    } catch (error) {
+      setTrainingState((current) => ({
         ...current,
         isCommitting: false,
         message: '',
@@ -10248,6 +11149,15 @@ function App() {
           onFieldChange={handlePayrollFieldChange}
           onPreview={handlePayrollPreview}
           onCommit={handlePayrollCommit}
+        />
+        <TrainingWorkflowModal
+          state={trainingState}
+          data={data}
+          readiness={readiness}
+          onClose={handleCloseTrainingWorkflow}
+          onFieldChange={handleTrainingFieldChange}
+          onPreview={handleTrainingPreview}
+          onCommit={handleTrainingCommit}
         />
         <BenefitPlanModal
           state={benefitPlanState}

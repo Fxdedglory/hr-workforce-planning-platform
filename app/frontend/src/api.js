@@ -52,6 +52,10 @@ const endpoints = {
   absence: '/api/adp/absence?limit=1000',
   lifecycle: '/api/adp/lifecycle?limit=25',
   training: '/api/adp/training?limit=25',
+  trainingCourses: '/api/training/courses?limit=500',
+  trainingAssignments: '/api/training/course-assignments?limit=500',
+  trainingReminders: '/api/training/reminders?limit=500',
+  trainingCertifications: '/api/training/certifications?limit=500',
   versions: '/api/adaptive/versions?limit=25',
   headcount: '/api/adaptive/headcount?limit=50',
   laborBudget: '/api/adaptive/labor-budget?limit=50',
@@ -128,7 +132,7 @@ const sectionEndpointKeys = {
     'talentOffers',
     'onboardingTasks',
   ],
-  'Training / Compliance': ['training', 'workers'],
+  'Training / Compliance': ['training', 'trainingCourses', 'trainingAssignments', 'trainingReminders', 'trainingCertifications', 'workers'],
   'Headcount Planning': ['headcount', 'departments', 'positions'],
   'Labor Budget': ['laborBudget', 'planActual', 'departments'],
   'Forecast Scenarios': ['versions', 'scenarios', 'headcount', 'laborBudget', 'planActual'],
@@ -464,6 +468,42 @@ export async function postPayrollAdjustmentPreview(payload) {
 
 export async function postPayrollAdjustmentCommit(payload) {
   return postWorkflowCommit('/api/payroll/adjustments/commit', payload);
+}
+
+export async function postTrainingCoursePreview(payload) {
+  return postWorkflowPreview('/api/training/courses/preview', payload);
+}
+
+export async function postTrainingCourseCommit(payload) {
+  return postWorkflowCommit('/api/training/courses/commit', payload);
+}
+
+export async function postTrainingAssignmentPreview(payload) {
+  return postWorkflowPreview('/api/training/course-assignments/preview', payload);
+}
+
+export async function postTrainingAssignmentCommit(payload) {
+  return postWorkflowCommit('/api/training/course-assignments/commit', payload);
+}
+
+export async function postTrainingAssignmentComplete(assignmentId, payload) {
+  return postWorkflowCommit(`/api/training/course-assignments/${encodeURIComponent(assignmentId)}/complete`, payload);
+}
+
+export async function postTrainingReminder(assignmentId, payload) {
+  return postWorkflowCommit(`/api/training/course-assignments/${encodeURIComponent(assignmentId)}/send-reminder`, payload);
+}
+
+export async function postTrainingCertificationPreview(payload) {
+  return postWorkflowPreview('/api/training/certifications/preview', payload);
+}
+
+export async function postTrainingCertificationCommit(payload) {
+  return postWorkflowCommit('/api/training/certifications/commit', payload);
+}
+
+export async function postTrainingCertificationRenew(certificationId, payload) {
+  return postWorkflowCommit(`/api/training/certifications/${encodeURIComponent(certificationId)}/renew`, payload);
 }
 
 export async function getWorkerAssignmentContext(workerId) {

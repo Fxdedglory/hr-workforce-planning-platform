@@ -47,6 +47,12 @@ WORKFORCE_TABLES = frozenset(
         "payroll_run_workflow_events",
         "payroll_adjustments",
         "payroll_export_requests",
+        "training_courses",
+        "training_course_assignments",
+        "training_reminder_events",
+        "employee_certifications",
+        "adp_training_records",
+        "adp_compliance_certifications",
     }
 )
 
@@ -167,6 +173,18 @@ class WorkforceCsvRepository:
 
     def find_payroll_adjustment(self, adjustment_id: str) -> dict[str, str] | None:
         return self._find_by_id("payroll_adjustments", "adjustment_id", adjustment_id)
+
+    def find_training_course(self, course_id: str) -> dict[str, str] | None:
+        return self._find_by_id("training_courses", "course_id", course_id)
+
+    def find_training_assignment(self, assignment_id: str) -> dict[str, str] | None:
+        return self._find_by_id("training_course_assignments", "assignment_id", assignment_id)
+
+    def find_employee_certification(self, certification_id: str) -> dict[str, str] | None:
+        return self._find_by_id("employee_certifications", "certification_id", certification_id)
+
+    def find_adp_compliance_certification(self, certification_id: str) -> dict[str, str] | None:
+        return self._find_by_id("adp_compliance_certifications", "compliance_certification_id", certification_id)
 
     def find_pto_balance_by_worker(self, worker_id: str) -> dict[str, str] | None:
         for row in self.read_rows("adp_pto_balances"):
@@ -390,6 +408,56 @@ class WorkforceCsvRepository:
                 return row
         return None
 
+    def find_duplicate_training_course(self, *, course_code: str) -> dict[str, str] | None:
+        target = self._normalized_key(course_code)
+        for row in self.read_rows("training_courses"):
+            if (
+                self._normalized_key(row.get("course_code")) == target
+                and self._normalized_key(row.get("status")) in {"active", "draft"}
+                and self._normalized_key(row.get("record_status", "active")) == "active"
+            ):
+                return row
+        return None
+
+    def find_duplicate_training_assignment(
+        self,
+        *,
+        course_id: str,
+        worker_id: str,
+        due_date: str,
+    ) -> dict[str, str] | None:
+        active_statuses = {"assigned", "in progress", "completed", "overdue"}
+        for row in self.read_rows("training_course_assignments"):
+            if (
+                row.get("course_id") == course_id
+                and row.get("worker_id") == worker_id
+                and str(row.get("due_date") or "").strip() == str(due_date or "").strip()
+                and self._normalized_key(row.get("assignment_status")) in active_statuses
+                and self._normalized_key(row.get("record_status", "active")) == "active"
+            ):
+                return row
+        return None
+
+    def find_duplicate_employee_certification(
+        self,
+        *,
+        worker_id: str,
+        certification_name: str,
+        certificate_number: str,
+    ) -> dict[str, str] | None:
+        target_number = self._normalized_key(certificate_number)
+        for row in self.read_rows("employee_certifications"):
+            same_number = True if not target_number else self._normalized_key(row.get("certificate_number")) == target_number
+            if (
+                row.get("worker_id") == worker_id
+                and self._normalized_key(row.get("certification_name")) == self._normalized_key(certification_name)
+                and same_number
+                and self._normalized_key(row.get("status")) in {"active", "expiring"}
+                and self._normalized_key(row.get("record_status", "active")) == "active"
+            ):
+                return row
+        return None
+
     def generate_next_worker_id(self) -> str:
         return self._next_prefixed_id("adp_workers", "worker_id", "WKR", 5)
 
@@ -477,6 +545,21 @@ class WorkforceCsvRepository:
 
     def generate_next_payroll_export_request_id(self) -> str:
         return self._next_prefixed_id("payroll_export_requests", "export_request_id", "PER", 6)
+
+    def generate_next_training_course_id(self) -> str:
+        return self._next_prefixed_id("training_courses", "course_id", "TRC", 6)
+
+    def generate_next_training_assignment_id(self) -> str:
+        return self._next_prefixed_id("training_course_assignments", "assignment_id", "TCA", 6)
+
+    def generate_next_training_reminder_event_id(self) -> str:
+        return self._next_prefixed_id("training_reminder_events", "reminder_event_id", "TRE", 6)
+
+    def generate_next_training_record_id(self) -> str:
+        return self._next_prefixed_id("adp_training_records", "training_record_id", "TRNREC", 7)
+
+    def generate_next_employee_certification_id(self) -> str:
+        return self._next_prefixed_id("employee_certifications", "certification_id", "ECERT", 6)
 
     def read_workforce_operation_audits(self) -> list[dict[str, Any]]:
         if not self.audit_path.exists():

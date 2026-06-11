@@ -51,6 +51,11 @@ from .services import (
     PayrollRunRequest,
     PayrollRunResult,
     PayrollWorkflowService,
+    CertificationRenewalRequest,
+    CertificationRenewalResult,
+    EmployeeCertificationPreview,
+    EmployeeCertificationRequest,
+    EmployeeCertificationResult,
     OvertimeDecisionRequest,
     OvertimeDecisionResult,
     OvertimeRequestPreview,
@@ -89,6 +94,17 @@ from .services import (
     TimecardSubmitRequest,
     TimecardSubmitResult,
     TimeWorkflowService,
+    TrainingAssignmentPreview,
+    TrainingAssignmentRequest,
+    TrainingAssignmentResult,
+    TrainingCompletionRequest,
+    TrainingCompletionResult,
+    TrainingCoursePreview,
+    TrainingCourseRequest,
+    TrainingCourseResult,
+    TrainingReminderRequest,
+    TrainingReminderResult,
+    TrainingWorkflowService,
     WorkforceContextNotFoundError,
     WorkforceCsvRepository,
     WorkforceService,
@@ -269,6 +285,10 @@ def _time_workflow_service() -> TimeWorkflowService:
 
 def _payroll_workflow_service() -> PayrollWorkflowService:
     return PayrollWorkflowService(WorkforceCsvRepository(settings.data_root))
+
+
+def _training_workflow_service() -> TrainingWorkflowService:
+    return TrainingWorkflowService(WorkforceCsvRepository(settings.data_root))
 
 
 def _position_staffing_preview_payload(preview: PositionStaffingPreview) -> dict[str, Any]:
@@ -626,6 +646,45 @@ def _payroll_workflow_payload(
         | PayrollRunResult
         | PayrollAdjustmentPreview
         | PayrollAdjustmentResult
+    ),
+    *,
+    default_operation_type: str,
+) -> dict[str, Any]:
+    payload = {
+        "operation_id": result.operation_id,
+        "operation_type": result.metadata.get("operation_type", default_operation_type),
+        "status": result.status,
+        "can_commit": bool(result.metadata.get("can_commit")),
+        "blocking_errors": result.metadata.get("blocking_errors", []),
+        "warnings": list(result.warnings),
+        "affected_entities": [asdict(ref) for ref in result.affected_entities],
+        "before_refs": [asdict(ref) for ref in result.before_refs],
+        "after_refs": [asdict(ref) for ref in result.after_refs],
+        "audit_metadata_ref": asdict(result.audit_ref) if getattr(result, "audit_ref", None) else None,
+        "audit_metadata_path": result.metadata.get("audit_metadata_path"),
+        "audit_event_type": result.metadata.get("audit_event_type"),
+        "validation_status": result.metadata.get("validation_status", "not_run"),
+    }
+    request = getattr(result, "request", None)
+    if request is not None:
+        payload["request"] = asdict(request)
+    for key, value in result.metadata.items():
+        if key not in payload:
+            payload[key] = value
+    return payload
+
+
+def _training_workflow_payload(
+    result: (
+        TrainingCoursePreview
+        | TrainingCourseResult
+        | TrainingAssignmentPreview
+        | TrainingAssignmentResult
+        | TrainingCompletionResult
+        | TrainingReminderResult
+        | EmployeeCertificationPreview
+        | EmployeeCertificationResult
+        | CertificationRenewalResult
     ),
     *,
     default_operation_type: str,
@@ -1386,6 +1445,125 @@ def payroll_adjustment_commit(
     result = _payroll_workflow_service().commit_adjustment(request)
     _invalidate_dashboard_summary_cache()
     return _payroll_workflow_payload(result, default_operation_type="payroll_adjustment_created")
+
+
+@app.get("/api/training/courses")
+def training_courses(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _training_workflow_service().list_courses(limit=limit, offset=offset)
+
+
+@app.post("/api/training/courses/preview")
+def training_course_preview(request: TrainingCourseRequest) -> dict[str, Any]:
+    preview = _training_workflow_service().preview_course(request)
+    return _training_workflow_payload(preview, default_operation_type="training_course_created")
+
+
+@app.post("/api/training/courses/commit")
+def training_course_commit(
+    request: TrainingCourseRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _training_workflow_service().commit_course(request)
+    _invalidate_dashboard_summary_cache()
+    return _training_workflow_payload(result, default_operation_type="training_course_created")
+
+
+@app.get("/api/training/course-assignments")
+def training_course_assignments(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _training_workflow_service().list_assignments(limit=limit, offset=offset)
+
+
+@app.post("/api/training/course-assignments/preview")
+def training_assignment_preview(request: TrainingAssignmentRequest) -> dict[str, Any]:
+    preview = _training_workflow_service().preview_assignment(request)
+    return _training_workflow_payload(preview, default_operation_type="training_course_assigned")
+
+
+@app.post("/api/training/course-assignments/commit")
+def training_assignment_commit(
+    request: TrainingAssignmentRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _training_workflow_service().commit_assignment(request)
+    _invalidate_dashboard_summary_cache()
+    return _training_workflow_payload(result, default_operation_type="training_course_assigned")
+
+
+@app.post("/api/training/course-assignments/{assignment_id}/complete")
+def training_assignment_complete(
+    assignment_id: str,
+    request: TrainingCompletionRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _training_workflow_service().complete_assignment(assignment_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _training_workflow_payload(result, default_operation_type="training_course_completed")
+
+
+@app.post("/api/training/course-assignments/{assignment_id}/send-reminder")
+def training_assignment_reminder(
+    assignment_id: str,
+    request: TrainingReminderRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _training_workflow_service().send_reminder(assignment_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _training_workflow_payload(result, default_operation_type="training_reminder_sent")
+
+
+@app.get("/api/training/reminders")
+def training_reminders(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _training_workflow_service().list_reminders(limit=limit, offset=offset)
+
+
+@app.get("/api/training/certifications")
+def training_certifications(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _training_workflow_service().list_certifications(limit=limit, offset=offset)
+
+
+@app.post("/api/training/certifications/preview")
+def training_certification_preview(request: EmployeeCertificationRequest) -> dict[str, Any]:
+    preview = _training_workflow_service().preview_certification(request)
+    return _training_workflow_payload(preview, default_operation_type="employee_certification_recorded")
+
+
+@app.post("/api/training/certifications/commit")
+def training_certification_commit(
+    request: EmployeeCertificationRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _training_workflow_service().commit_certification(request)
+    _invalidate_dashboard_summary_cache()
+    return _training_workflow_payload(result, default_operation_type="employee_certification_recorded")
+
+
+@app.post("/api/training/certifications/{certification_id}/renew")
+def training_certification_renew(
+    certification_id: str,
+    request: CertificationRenewalRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _training_workflow_service().renew_certification(certification_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _training_workflow_payload(result, default_operation_type="employee_certification_renewed")
 
 
 @app.get("/api/time/timecards")

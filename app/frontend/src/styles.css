@@ -2693,6 +2693,10 @@ td {
   width: min(100%, 980px);
 }
 
+.workflow-form select[multiple] {
+  min-height: 9rem;
+}
+
 .pto-action-toolbar {
   justify-content: flex-start;
 }
