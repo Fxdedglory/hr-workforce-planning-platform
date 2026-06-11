@@ -525,6 +525,393 @@ class BenefitLifeEventDecisionRequest:
 
 
 @dataclass(frozen=True)
+class TalentRequisitionRequest:
+    """Request to create a Talent requisition."""
+
+    job_title: str
+    department_id: str
+    hiring_manager_worker_id: str
+    recruiter_name: str
+    employment_type: str
+    target_start_date: str
+    number_of_openings: str
+    salary_min: str
+    salary_max: str
+    work_arrangement: str
+    site_id: str
+    job_description: str
+    required_qualifications: str
+    preferred_qualifications: str = ""
+    sourcing_channels: str = ""
+    priority: str = "Medium"
+    justification: str = ""
+    status: str = "Draft"
+    position_id: str | None = None
+    headcount_plan_reference: str | None = None
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class TalentRequisitionPreview:
+    """Dry-run response for Talent requisition creation."""
+
+    operation_id: str
+    status: str
+    request: TalentRequisitionRequest
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class TalentRequisitionResult:
+    """Result envelope for a committed Talent requisition."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class TalentCandidateRequest:
+    """Request to add a candidate to a requisition pipeline."""
+
+    requisition_id: str
+    first_name: str
+    last_name: str
+    email: str
+    phone: str
+    source: str
+    candidate_stage: str
+    status: str
+    resume_ref: str | None = None
+    linkedin_url: str | None = None
+    current_employer: str | None = None
+    current_title: str | None = None
+    expected_salary: str | None = None
+    notes: str = ""
+    trigger: OperationTrigger = "human_admin"
+    source_system: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def operation_source(self) -> str:
+        return self.source_system
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source_system,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class TalentCandidatePreview:
+    """Dry-run response for candidate creation."""
+
+    operation_id: str
+    status: str
+    request: TalentCandidateRequest
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class TalentCandidateResult:
+    """Result envelope for committed candidate creation."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class TalentCandidateStageRequest:
+    """Request to advance a candidate to a new stage."""
+
+    candidate_stage: str
+    notes: str = ""
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class TalentCandidateStageResult:
+    """Result envelope for a candidate stage update."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class TalentCandidateRejectRequest:
+    """Request to reject a candidate."""
+
+    rejection_reason: str
+    notify_candidate: bool = False
+    notes: str = ""
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class TalentCandidateRejectResult:
+    """Result envelope for candidate rejection."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class TalentOfferRequest:
+    """Request to extend an offer to a candidate."""
+
+    candidate_id: str
+    requisition_id: str
+    offer_salary: str
+    compensation_type: str
+    signing_bonus: str
+    start_date: str
+    offer_expiration_date: str
+    benefits_start_date: str
+    offer_letter_template: str
+    custom_offer_message: str = ""
+    offer_status: str = "Extended"
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class TalentOfferPreview:
+    """Dry-run response for extending an offer."""
+
+    operation_id: str
+    status: str
+    request: TalentOfferRequest
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class TalentOfferResult:
+    """Result envelope for offer creation."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class TalentOfferDecisionRequest:
+    """Request to accept or decline an offer."""
+
+    decision_notes: str = ""
+    close_candidate: bool = False
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class TalentOfferDecisionResult:
+    """Result envelope for offer acceptance or decline."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class OnboardingTaskRequest:
+    """Request to create an onboarding task."""
+
+    task_category: str
+    task_name: str
+    assignee_label: str
+    due_date: str
+    task_status: str
+    worker_id: str | None = None
+    candidate_id: str | None = None
+    offer_id: str | None = None
+    notes: str = ""
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class OnboardingTaskResult:
+    """Result envelope for onboarding task mutations."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class OnboardingTaskCompleteRequest:
+    """Request to complete an onboarding task."""
+
+    completion_notes: str = ""
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class OnboardingTaskReminderRequest:
+    """Request to record an onboarding reminder."""
+
+    reminder_notes: str = ""
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
 class WorkforceOperationAudit:
     """CSV/JSON operation audit entry shared by human and simulator workflows."""
 

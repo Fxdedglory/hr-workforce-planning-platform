@@ -28,6 +28,10 @@ WORKFORCE_TABLES = frozenset(
         "enrollment_periods",
         "employee_enrollments",
         "benefit_life_events",
+        "talent_requisitions",
+        "talent_candidates",
+        "talent_offers",
+        "onboarding_tasks",
     }
 )
 
@@ -115,6 +119,18 @@ class WorkforceCsvRepository:
 
     def find_life_event(self, event_id: str) -> dict[str, str] | None:
         return self._find_by_id("benefit_life_events", "event_id", event_id)
+
+    def find_talent_requisition(self, requisition_id: str) -> dict[str, str] | None:
+        return self._find_by_id("talent_requisitions", "requisition_id", requisition_id)
+
+    def find_talent_candidate(self, candidate_id: str) -> dict[str, str] | None:
+        return self._find_by_id("talent_candidates", "candidate_id", candidate_id)
+
+    def find_talent_offer(self, offer_id: str) -> dict[str, str] | None:
+        return self._find_by_id("talent_offers", "offer_id", offer_id)
+
+    def find_onboarding_task(self, task_id: str) -> dict[str, str] | None:
+        return self._find_by_id("onboarding_tasks", "task_id", task_id)
 
     def find_pto_balance_by_worker(self, worker_id: str) -> dict[str, str] | None:
         for row in self.read_rows("adp_pto_balances"):
@@ -215,6 +231,50 @@ class WorkforceCsvRepository:
                 return row
         return None
 
+    def find_duplicate_talent_requisition(
+        self,
+        *,
+        job_title: str,
+        department_id: str,
+        target_start_date: str,
+    ) -> dict[str, str] | None:
+        target = (
+            self._normalized_key(job_title),
+            str(department_id or "").strip(),
+            str(target_start_date or "").strip(),
+        )
+        active_statuses = {"approved", "open", "submitted", "pending approval"}
+        for row in self.read_rows("talent_requisitions"):
+            candidate = (
+                self._normalized_key(row.get("job_title")),
+                str(row.get("department_id") or "").strip(),
+                str(row.get("target_start_date") or "").strip(),
+            )
+            if (
+                candidate == target
+                and self._normalized_key(row.get("record_status", "active")) == "active"
+                and self._normalized_key(row.get("status")) in active_statuses
+            ):
+                return row
+        return None
+
+    def find_duplicate_talent_candidate_email(
+        self,
+        *,
+        requisition_id: str,
+        email: str,
+    ) -> dict[str, str] | None:
+        target_email = self._normalized_key(email)
+        for row in self.read_rows("talent_candidates"):
+            if (
+                row.get("requisition_id") == requisition_id
+                and self._normalized_key(row.get("email")) == target_email
+                and self._normalized_key(row.get("status")) != "rejected"
+                and self._normalized_key(row.get("record_status", "active")) == "active"
+            ):
+                return row
+        return None
+
     def generate_next_worker_id(self) -> str:
         return self._next_prefixed_id("adp_workers", "worker_id", "WKR", 5)
 
@@ -260,6 +320,18 @@ class WorkforceCsvRepository:
 
     def generate_next_life_event_id(self) -> str:
         return self._next_prefixed_id("benefit_life_events", "event_id", "LFE", 6)
+
+    def generate_next_talent_requisition_id(self) -> str:
+        return self._next_prefixed_id("talent_requisitions", "requisition_id", "REQ", 6)
+
+    def generate_next_talent_candidate_id(self) -> str:
+        return self._next_prefixed_id("talent_candidates", "candidate_id", "CAN", 6)
+
+    def generate_next_talent_offer_id(self) -> str:
+        return self._next_prefixed_id("talent_offers", "offer_id", "OFF", 6)
+
+    def generate_next_onboarding_task_id(self) -> str:
+        return self._next_prefixed_id("onboarding_tasks", "task_id", "OBT", 6)
 
     def read_workforce_operation_audits(self) -> list[dict[str, Any]]:
         if not self.audit_path.exists():

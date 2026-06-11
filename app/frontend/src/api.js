@@ -38,6 +38,10 @@ const endpoints = {
   enrollmentPeriods: '/api/benefits/enrollment-periods?limit=100',
   employeeEnrollments: '/api/benefits/employee-enrollments?limit=100',
   lifeEvents: '/api/benefits/life-events?limit=100',
+  talentRequisitions: '/api/talent/requisitions?limit=100',
+  talentCandidates: '/api/talent/candidates?limit=100',
+  talentOffers: '/api/talent/offers?limit=100',
+  onboardingTasks: '/api/talent/onboarding-tasks?limit=100',
   pto: '/api/adp/pto?limit=1000',
   absence: '/api/adp/absence?limit=1000',
   lifecycle: '/api/adp/lifecycle?limit=25',
@@ -107,7 +111,17 @@ const sectionEndpointKeys = {
   'Time & Attendance': ['timecards', 'workers'],
   Benefits: ['benefits', 'benefitPlans', 'enrollmentPeriods', 'employeeEnrollments', 'lifeEvents', 'workers'],
   'PTO / Absence': ['pto', 'absence', 'workers'],
-  'Hiring & Terminations': ['lifecycle', 'workers', 'positions', 'departments', 'workforceOpenPositions'],
+  'Hiring & Terminations': [
+    'lifecycle',
+    'workers',
+    'positions',
+    'departments',
+    'workforceOpenPositions',
+    'talentRequisitions',
+    'talentCandidates',
+    'talentOffers',
+    'onboardingTasks',
+  ],
   'Training / Compliance': ['training', 'workers'],
   'Headcount Planning': ['headcount', 'departments', 'positions'],
   'Labor Budget': ['laborBudget', 'planActual', 'departments'],
@@ -308,6 +322,62 @@ export async function postLifeEventApprove(eventId, payload) {
 
 export async function postLifeEventDeny(eventId, payload) {
   return postWorkflowCommit(`/api/benefits/life-events/${encodeURIComponent(eventId)}/deny`, payload);
+}
+
+export async function postTalentRequisitionPreview(payload) {
+  return postWorkflowPreview('/api/talent/requisitions/preview', payload);
+}
+
+export async function postTalentRequisitionCommit(payload) {
+  return postWorkflowCommit('/api/talent/requisitions/commit', payload);
+}
+
+export async function postTalentCandidatePreview(payload) {
+  return postWorkflowPreview('/api/talent/candidates/preview', payload);
+}
+
+export async function postTalentCandidateCommit(payload) {
+  return postWorkflowCommit('/api/talent/candidates/commit', payload);
+}
+
+export async function postTalentCandidateAdvance(candidateId, payload) {
+  return postWorkflowCommit(`/api/talent/candidates/${encodeURIComponent(candidateId)}/advance-stage`, payload);
+}
+
+export async function postTalentCandidateReject(candidateId, payload) {
+  return postWorkflowCommit(`/api/talent/candidates/${encodeURIComponent(candidateId)}/reject`, payload);
+}
+
+export async function postTalentOfferPreview(payload) {
+  return postWorkflowPreview('/api/talent/offers/preview', payload);
+}
+
+export async function postTalentOfferCommit(payload) {
+  return postWorkflowCommit('/api/talent/offers/commit', payload);
+}
+
+export async function postTalentOfferAccept(offerId, payload) {
+  return postWorkflowCommit(`/api/talent/offers/${encodeURIComponent(offerId)}/accept`, payload);
+}
+
+export async function postTalentOfferDecline(offerId, payload) {
+  return postWorkflowCommit(`/api/talent/offers/${encodeURIComponent(offerId)}/decline`, payload);
+}
+
+export async function postOnboardingTaskPreview(payload) {
+  return postWorkflowPreview('/api/talent/onboarding-tasks/preview', payload);
+}
+
+export async function postOnboardingTaskCommit(payload) {
+  return postWorkflowCommit('/api/talent/onboarding-tasks/commit', payload);
+}
+
+export async function postOnboardingTaskComplete(taskId, payload) {
+  return postWorkflowCommit(`/api/talent/onboarding-tasks/${encodeURIComponent(taskId)}/complete`, payload);
+}
+
+export async function postOnboardingTaskReminder(taskId, payload) {
+  return postWorkflowCommit(`/api/talent/onboarding-tasks/${encodeURIComponent(taskId)}/send-reminder`, payload);
 }
 
 export async function getWorkerAssignmentContext(workerId) {

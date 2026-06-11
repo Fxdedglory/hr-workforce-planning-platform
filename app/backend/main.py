@@ -39,12 +39,32 @@ from .services import (
     EnrollmentPeriodRequest,
     EnrollmentPeriodResult,
     OperationContext,
+    OnboardingTaskCompleteRequest,
+    OnboardingTaskReminderRequest,
+    OnboardingTaskRequest,
+    OnboardingTaskResult,
     PositionStaffingPreview,
     PositionStaffingRequest,
     PositionStaffingResult,
     PtoAbsenceDecisionRequest,
     PtoAbsenceRequest,
     PtoAbsenceResult,
+    TalentCandidatePreview,
+    TalentCandidateRejectRequest,
+    TalentCandidateRejectResult,
+    TalentCandidateRequest,
+    TalentCandidateResult,
+    TalentCandidateStageRequest,
+    TalentCandidateStageResult,
+    TalentOfferDecisionRequest,
+    TalentOfferDecisionResult,
+    TalentOfferPreview,
+    TalentOfferRequest,
+    TalentOfferResult,
+    TalentRequisitionPreview,
+    TalentRequisitionRequest,
+    TalentRequisitionResult,
+    TalentWorkflowService,
     WorkforceContextNotFoundError,
     WorkforceCsvRepository,
     WorkforceService,
@@ -210,6 +230,10 @@ def _workforce_workflow_service() -> WorkforceWorkflowService:
 
 def _benefits_workflow_service() -> BenefitsWorkflowService:
     return BenefitsWorkflowService(WorkforceCsvRepository(settings.data_root))
+
+
+def _talent_workflow_service() -> TalentWorkflowService:
+    return TalentWorkflowService(WorkforceCsvRepository(settings.data_root))
 
 
 def _position_staffing_preview_payload(preview: PositionStaffingPreview) -> dict[str, Any]:
@@ -478,6 +502,46 @@ def _life_event_result_payload(result: BenefitLifeEventResult) -> dict[str, Any]
         "audit_event_type": result.metadata.get("audit_event_type"),
         "validation_status": result.metadata.get("validation_status", "not_run"),
     }
+
+
+def _talent_workflow_payload(
+    result: (
+        TalentRequisitionPreview
+        | TalentRequisitionResult
+        | TalentCandidatePreview
+        | TalentCandidateResult
+        | TalentCandidateStageResult
+        | TalentCandidateRejectResult
+        | TalentOfferPreview
+        | TalentOfferResult
+        | TalentOfferDecisionResult
+        | OnboardingTaskResult
+    ),
+    *,
+    default_operation_type: str,
+) -> dict[str, Any]:
+    payload = {
+        "operation_id": result.operation_id,
+        "operation_type": result.metadata.get("operation_type", default_operation_type),
+        "status": result.status,
+        "can_commit": bool(result.metadata.get("can_commit")),
+        "blocking_errors": result.metadata.get("blocking_errors", []),
+        "warnings": list(result.warnings),
+        "affected_entities": [asdict(ref) for ref in result.affected_entities],
+        "before_refs": [asdict(ref) for ref in result.before_refs],
+        "after_refs": [asdict(ref) for ref in result.after_refs],
+        "audit_metadata_ref": asdict(result.audit_ref) if getattr(result, "audit_ref", None) else None,
+        "audit_metadata_path": result.metadata.get("audit_metadata_path"),
+        "audit_event_type": result.metadata.get("audit_event_type"),
+        "validation_status": result.metadata.get("validation_status", "not_run"),
+    }
+    request = getattr(result, "request", None)
+    if request is not None:
+        payload["request"] = asdict(request)
+    for key, value in result.metadata.items():
+        if key not in payload:
+            payload[key] = value
+    return payload
 
 
 def _dashboard_metrics() -> dict[str, Any]:
@@ -930,6 +994,178 @@ def benefits_life_event_deny(
     result = _benefits_workflow_service().deny_life_event(event_id, request)
     _invalidate_dashboard_summary_cache()
     return _life_event_result_payload(result)
+
+
+@app.get("/api/talent/requisitions")
+def talent_requisitions(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _talent_workflow_service().list_requisitions(limit=limit, offset=offset)
+
+
+@app.post("/api/talent/requisitions/preview")
+def talent_requisition_preview(request: TalentRequisitionRequest) -> dict[str, Any]:
+    preview = _talent_workflow_service().preview_requisition(request)
+    return _talent_workflow_payload(preview, default_operation_type="talent_requisition_created")
+
+
+@app.post("/api/talent/requisitions/commit")
+def talent_requisition_commit(
+    request: TalentRequisitionRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _talent_workflow_service().commit_requisition(request)
+    _invalidate_dashboard_summary_cache()
+    return _talent_workflow_payload(result, default_operation_type="talent_requisition_created")
+
+
+@app.get("/api/talent/candidates")
+def talent_candidates(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _talent_workflow_service().list_candidates(limit=limit, offset=offset)
+
+
+@app.post("/api/talent/candidates/preview")
+def talent_candidate_preview(request: TalentCandidateRequest) -> dict[str, Any]:
+    preview = _talent_workflow_service().preview_candidate(request)
+    return _talent_workflow_payload(preview, default_operation_type="talent_candidate_added")
+
+
+@app.post("/api/talent/candidates/commit")
+def talent_candidate_commit(
+    request: TalentCandidateRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _talent_workflow_service().commit_candidate(request)
+    _invalidate_dashboard_summary_cache()
+    return _talent_workflow_payload(result, default_operation_type="talent_candidate_added")
+
+
+@app.post("/api/talent/candidates/{candidate_id}/advance-stage")
+def talent_candidate_advance_stage(
+    candidate_id: str,
+    request: TalentCandidateStageRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _talent_workflow_service().advance_candidate_stage(candidate_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _talent_workflow_payload(result, default_operation_type="talent_candidate_stage_advanced")
+
+
+@app.post("/api/talent/candidates/{candidate_id}/reject")
+def talent_candidate_reject(
+    candidate_id: str,
+    request: TalentCandidateRejectRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _talent_workflow_service().reject_candidate(candidate_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _talent_workflow_payload(result, default_operation_type="talent_candidate_rejected")
+
+
+@app.get("/api/talent/offers")
+def talent_offers(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _talent_workflow_service().list_offers(limit=limit, offset=offset)
+
+
+@app.post("/api/talent/offers/preview")
+def talent_offer_preview(request: TalentOfferRequest) -> dict[str, Any]:
+    preview = _talent_workflow_service().preview_offer(request)
+    return _talent_workflow_payload(preview, default_operation_type="talent_offer_extended")
+
+
+@app.post("/api/talent/offers/commit")
+def talent_offer_commit(
+    request: TalentOfferRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _talent_workflow_service().commit_offer(request)
+    _invalidate_dashboard_summary_cache()
+    return _talent_workflow_payload(result, default_operation_type="talent_offer_extended")
+
+
+@app.post("/api/talent/offers/{offer_id}/accept")
+def talent_offer_accept(
+    offer_id: str,
+    request: TalentOfferDecisionRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _talent_workflow_service().accept_offer(offer_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _talent_workflow_payload(result, default_operation_type="talent_offer_accepted")
+
+
+@app.post("/api/talent/offers/{offer_id}/decline")
+def talent_offer_decline(
+    offer_id: str,
+    request: TalentOfferDecisionRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _talent_workflow_service().decline_offer(offer_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _talent_workflow_payload(result, default_operation_type="talent_offer_declined")
+
+
+@app.get("/api/talent/onboarding-tasks")
+def talent_onboarding_tasks(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _talent_workflow_service().list_onboarding_tasks(limit=limit, offset=offset)
+
+
+@app.post("/api/talent/onboarding-tasks/preview")
+def talent_onboarding_task_preview(request: OnboardingTaskRequest) -> dict[str, Any]:
+    preview = _talent_workflow_service().preview_onboarding_task(request)
+    return _talent_workflow_payload(preview, default_operation_type="onboarding_task_created")
+
+
+@app.post("/api/talent/onboarding-tasks/commit")
+def talent_onboarding_task_commit(
+    request: OnboardingTaskRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _talent_workflow_service().commit_onboarding_task(request)
+    _invalidate_dashboard_summary_cache()
+    return _talent_workflow_payload(result, default_operation_type="onboarding_task_created")
+
+
+@app.post("/api/talent/onboarding-tasks/{task_id}/complete")
+def talent_onboarding_task_complete(
+    task_id: str,
+    request: OnboardingTaskCompleteRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _talent_workflow_service().complete_onboarding_task(task_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _talent_workflow_payload(result, default_operation_type="onboarding_task_completed")
+
+
+@app.post("/api/talent/onboarding-tasks/{task_id}/send-reminder")
+def talent_onboarding_task_reminder(
+    task_id: str,
+    request: OnboardingTaskReminderRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _talent_workflow_service().send_onboarding_reminder(task_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _talent_workflow_payload(result, default_operation_type="onboarding_reminder_sent")
 
 
 @app.get("/api/monitoring/health")

@@ -17,10 +17,24 @@ import {
   postLifeEventCommit,
   postLifeEventDeny,
   postLifeEventPreview,
+  postOnboardingTaskCommit,
+  postOnboardingTaskComplete,
+  postOnboardingTaskPreview,
+  postOnboardingTaskReminder,
   postPositionStaffingCommit,
   postPositionStaffingPreview,
   postPtoAbsenceDecision,
   postPtoAbsenceRequest,
+  postTalentCandidateAdvance,
+  postTalentCandidateCommit,
+  postTalentCandidatePreview,
+  postTalentCandidateReject,
+  postTalentOfferAccept,
+  postTalentOfferCommit,
+  postTalentOfferDecline,
+  postTalentOfferPreview,
+  postTalentRequisitionCommit,
+  postTalentRequisitionPreview,
   postWorkerTerminationCommit,
   postWorkerTerminationPreview,
   postWorkerTransferCommit,
@@ -1091,6 +1105,169 @@ function createDefaultLifeEventDecisionState() {
   };
 }
 
+function activeWorkersFromData(data) {
+  return rowsOf(data.workers).filter((worker) => normalizeText(worker.current_status) === 'active');
+}
+
+function activeTalentRequisitions(data) {
+  return rowsOf(data.talentRequisitions).filter((row) => ['open', 'approved'].includes(normalizeText(row.status)));
+}
+
+function activeTalentCandidates(data) {
+  return rowsOf(data.talentCandidates).filter((row) => normalizeText(row.status) === 'active');
+}
+
+function offerReadyCandidates(data) {
+  return activeTalentCandidates(data).filter((row) => ['interviewing', 'offer'].includes(normalizeText(row.candidate_stage)));
+}
+
+function createDefaultTalentRequisitionForm(data = {}, context = {}) {
+  const departments = rowsOf(data.departments);
+  const workers = activeWorkersFromData(data);
+  const positions = rowsOf(data.positions).filter(isOpenPosition);
+  const position = context.position || positions[0] || {};
+  const departmentId = context.department_id || position.department_id || departments[0]?.department_id || '';
+  return {
+    job_title: context.job_title || position.position_title || '',
+    position_id: context.position_id || position.position_id || '',
+    department_id: departmentId,
+    hiring_manager_worker_id: context.hiring_manager_worker_id || workers[0]?.worker_id || '',
+    recruiter_name: 'Jordan Ellis',
+    employment_type: 'Full-Time',
+    target_start_date: addDaysIsoDate(todayIsoDate(), 30),
+    number_of_openings: '1',
+    salary_min: '0',
+    salary_max: '0',
+    work_arrangement: 'Hybrid',
+    site_id: context.site_id || position.site_id || departments.find((department) => department.department_id === departmentId)?.site_id || '',
+    job_description: '',
+    required_qualifications: '',
+    preferred_qualifications: '',
+    sourcing_channels: 'LinkedIn|Internal',
+    priority: 'Medium',
+    headcount_plan_reference: '',
+    justification: '',
+    status: 'Open',
+  };
+}
+
+function createDefaultTalentCandidateForm(data = {}, context = {}) {
+  const requisitions = activeTalentRequisitions(data);
+  const requisition = context.requisition || requisitions[0] || {};
+  return {
+    requisition_id: context.requisition_id || requisition.requisition_id || '',
+    first_name: '',
+    last_name: '',
+    email: '',
+    phone: '',
+    source: 'LinkedIn',
+    resume_ref: '',
+    linkedin_url: '',
+    current_employer: '',
+    current_title: '',
+    expected_salary: '',
+    candidate_stage: 'Applied',
+    status: 'Active',
+    notes: '',
+  };
+}
+
+function createDefaultTalentOfferForm(data = {}, context = {}) {
+  const candidates = offerReadyCandidates(data);
+  const candidate = context.candidate || candidates[0] || {};
+  const requisition = rowsOf(data.talentRequisitions).find((row) => row.requisition_id === candidate.requisition_id) || context.requisition || {};
+  const startDate = addDaysIsoDate(todayIsoDate(), 21);
+  return {
+    candidate_id: context.candidate_id || candidate.candidate_id || '',
+    requisition_id: context.requisition_id || candidate.requisition_id || requisition.requisition_id || '',
+    offer_salary: requisition.salary_max || requisition.salary_min || '0',
+    compensation_type: 'Salary',
+    signing_bonus: '0',
+    start_date: startDate,
+    offer_expiration_date: addDaysIsoDate(startDate, -7),
+    benefits_start_date: startDate,
+    offer_letter_template: 'standard-exempt',
+    custom_offer_message: '',
+    offer_status: 'Extended',
+  };
+}
+
+function createDefaultOnboardingTaskForm(data = {}, context = {}) {
+  const acceptedOffer = rowsOf(data.talentOffers).find((row) => normalizeText(row.offer_status) === 'accepted') || rowsOf(data.talentOffers)[0] || {};
+  const candidate = context.candidate || rowsOf(data.talentCandidates).find((row) => row.candidate_id === acceptedOffer.candidate_id) || {};
+  return {
+    worker_id: context.worker_id || '',
+    candidate_id: context.candidate_id || candidate.candidate_id || acceptedOffer.candidate_id || '',
+    offer_id: context.offer_id || acceptedOffer.offer_id || '',
+    task_category: 'IT Setup',
+    task_name: '',
+    assignee_label: 'HR Operations',
+    due_date: addDaysIsoDate(todayIsoDate(), 7),
+    task_status: 'Open',
+    notes: '',
+  };
+}
+
+function createDefaultTalentDecisionForm(mode = '') {
+  if (mode === 'candidateAdvance') {
+    return {
+      candidate_stage: 'Screening',
+      notes: '',
+    };
+  }
+  if (mode === 'candidateReject') {
+    return {
+      rejection_reason: '',
+      notify_candidate: true,
+      notes: '',
+    };
+  }
+  if (mode === 'offerAccept' || mode === 'offerDecline') {
+    return {
+      decision_notes: '',
+      close_candidate: false,
+    };
+  }
+  if (mode === 'onboardingComplete') {
+    return {
+      completion_notes: '',
+    };
+  }
+  if (mode === 'onboardingReminder') {
+    return {
+      reminder_notes: '',
+    };
+  }
+  return {};
+}
+
+function createDefaultTalentState(mode = 'requisition', data = {}, context = {}) {
+  const formByMode = {
+    requisition: createDefaultTalentRequisitionForm(data, context),
+    candidate: createDefaultTalentCandidateForm(data, context),
+    offer: createDefaultTalentOfferForm(data, context),
+    onboarding: createDefaultOnboardingTaskForm(data, context),
+    candidateAdvance: createDefaultTalentDecisionForm('candidateAdvance'),
+    candidateReject: createDefaultTalentDecisionForm('candidateReject'),
+    offerAccept: createDefaultTalentDecisionForm('offerAccept'),
+    offerDecline: createDefaultTalentDecisionForm('offerDecline'),
+    onboardingComplete: createDefaultTalentDecisionForm('onboardingComplete'),
+    onboardingReminder: createDefaultTalentDecisionForm('onboardingReminder'),
+  };
+  return {
+    isOpen: false,
+    mode,
+    row: context.row || context.candidate || context.offer || context.task || null,
+    form: formByMode[mode] || {},
+    preview: null,
+    result: null,
+    message: '',
+    error: '',
+    isPreviewing: false,
+    isCommitting: false,
+  };
+}
+
 function makePtoAbsenceRequestPayload(form) {
   return {
     worker_id: form.worker_id,
@@ -1188,6 +1365,92 @@ function makeLifeEventPayload(form) {
     notes: form.notes,
     verification_status: form.verification_status,
     special_enrollment_deadline: form.special_enrollment_deadline,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeTalentRequisitionPayload(form) {
+  return {
+    job_title: form.job_title,
+    position_id: form.position_id || null,
+    department_id: form.department_id,
+    hiring_manager_worker_id: form.hiring_manager_worker_id,
+    recruiter_name: form.recruiter_name,
+    employment_type: form.employment_type,
+    target_start_date: form.target_start_date,
+    number_of_openings: form.number_of_openings,
+    salary_min: form.salary_min,
+    salary_max: form.salary_max,
+    work_arrangement: form.work_arrangement,
+    site_id: form.site_id,
+    job_description: form.job_description,
+    required_qualifications: form.required_qualifications,
+    preferred_qualifications: form.preferred_qualifications,
+    sourcing_channels: form.sourcing_channels,
+    priority: form.priority,
+    headcount_plan_reference: form.headcount_plan_reference || null,
+    justification: form.justification,
+    status: form.status,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeTalentCandidatePayload(form) {
+  return {
+    requisition_id: form.requisition_id,
+    first_name: form.first_name,
+    last_name: form.last_name,
+    email: form.email,
+    phone: form.phone,
+    source: form.source,
+    resume_ref: form.resume_ref,
+    linkedin_url: form.linkedin_url,
+    current_employer: form.current_employer,
+    current_title: form.current_title,
+    expected_salary: form.expected_salary,
+    candidate_stage: form.candidate_stage,
+    status: form.status,
+    notes: form.notes,
+    trigger: 'human_admin',
+    source_system: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeTalentOfferPayload(form) {
+  return {
+    candidate_id: form.candidate_id,
+    requisition_id: form.requisition_id,
+    offer_salary: form.offer_salary,
+    compensation_type: form.compensation_type,
+    signing_bonus: form.signing_bonus,
+    start_date: form.start_date,
+    offer_expiration_date: form.offer_expiration_date,
+    benefits_start_date: form.benefits_start_date,
+    offer_letter_template: form.offer_letter_template,
+    custom_offer_message: form.custom_offer_message,
+    offer_status: form.offer_status,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeOnboardingTaskPayload(form) {
+  return {
+    worker_id: form.worker_id || null,
+    candidate_id: form.candidate_id || null,
+    offer_id: form.offer_id || null,
+    task_category: form.task_category,
+    task_name: form.task_name,
+    assignee_label: form.assignee_label,
+    due_date: form.due_date,
+    task_status: form.task_status,
+    notes: form.notes,
     trigger: 'human_admin',
     source: 'frontend',
     actor_label: 'local reviewer',
@@ -2728,6 +2991,302 @@ function LifeEventDecisionModal({ state, readiness, onClose, onFieldChange, onSa
   );
 }
 
+function TalentWorkflowModal({ state, data, readiness, onClose, onFieldChange, onPreview, onCommit }) {
+  if (!state.isOpen) return null;
+  const mode = state.mode;
+  const form = state.form || {};
+  const isCompleted = ['completed', 'reminder_recorded'].includes(state.result?.status);
+  const createModes = new Set(['requisition', 'candidate', 'offer', 'onboarding']);
+  const usesPreview = createModes.has(mode);
+  const canPreview = usesPreview && !state.isPreviewing && !state.isCommitting && !isCompleted && !readiness?.isOffline && !readiness?.isLoading;
+  const canCommit = !state.isCommitting
+    && !isCompleted
+    && !readiness?.isOffline
+    && !readiness?.isLoading
+    && (usesPreview ? state.preview?.can_commit : true);
+  const departments = rowsOf(data.departments);
+  const sites = uniqueOptions([
+    ...rowsOf(data.positions).map((row) => row.site_id),
+    ...departments.map((row) => row.site_id),
+  ]);
+  const workers = activeWorkersFromData(data);
+  const requisitions = activeTalentRequisitions(data);
+  const candidates = activeTalentCandidates(data);
+  const offerCandidates = offerReadyCandidates(data);
+  const offers = rowsOf(data.talentOffers);
+  const tasks = rowsOf(data.onboardingTasks);
+  const selectedCandidate = candidates.find((row) => row.candidate_id === form.candidate_id) || {};
+  const titleByMode = {
+    requisition: 'Create Requisition',
+    candidate: 'Add Candidate',
+    candidateAdvance: 'Advance Candidate Stage',
+    candidateReject: 'Reject Candidate',
+    offer: 'Extend Offer',
+    offerAccept: 'Accept Offer',
+    offerDecline: 'Decline Offer',
+    onboarding: 'Create Onboarding Task',
+    onboardingComplete: 'Complete Onboarding Task',
+    onboardingReminder: 'Send Onboarding Reminder',
+  };
+  const metaByMode = {
+    requisition: 'writes talent_requisitions',
+    candidate: 'writes talent_candidates',
+    candidateAdvance: state.row?.candidate_id || 'candidate',
+    candidateReject: state.row?.candidate_id || 'candidate',
+    offer: 'writes talent_offers',
+    offerAccept: state.row?.offer_id || 'offer',
+    offerDecline: state.row?.offer_id || 'offer',
+    onboarding: 'writes onboarding_tasks',
+    onboardingComplete: state.row?.task_id || 'onboarding task',
+    onboardingReminder: state.row?.task_id || 'onboarding task',
+  };
+  const previewRow = state.preview?.proposed_requisition
+    || state.preview?.proposed_candidate
+    || state.preview?.proposed_offer
+    || state.preview?.proposed_onboarding_task;
+  const resultRow = state.result?.created_requisition
+    || state.result?.created_candidate
+    || state.result?.updated_candidate
+    || state.result?.created_offer
+    || state.result?.updated_offer
+    || state.result?.created_onboarding_task
+    || state.result?.updated_onboarding_task
+    || state.result?.onboarding_task;
+  const blockingErrors = state.preview?.blocking_errors || state.result?.blocking_errors || [];
+  const warnings = state.preview?.warnings || state.result?.warnings || [];
+  const resultId = state.result?.requisition_id
+    || state.result?.candidate_id
+    || state.result?.offer_id
+    || state.result?.task_id
+    || state.preview?.requisition_id
+    || state.preview?.candidate_id
+    || state.preview?.offer_id
+    || state.preview?.task_id;
+
+  function renderInput(field, label, options = {}) {
+    const className = options.wide ? 'wide' : options.checkbox ? 'checkbox-field' : '';
+    if (options.checkbox) {
+      return (
+        <label className={className} key={field}>
+          <input type="checkbox" checked={Boolean(form[field])} onChange={(event) => onFieldChange(field, event.target.checked)} />
+          <span>{label}</span>
+        </label>
+      );
+    }
+    if (options.type === 'textarea') {
+      return (
+        <label className={className} key={field}>
+          <span>{label}</span>
+          <textarea value={form[field] || ''} onChange={(event) => onFieldChange(field, event.target.value)} rows={options.rows || 3} />
+          {options.note && <small>{options.note}</small>}
+        </label>
+      );
+    }
+    if (options.type === 'select') {
+      return (
+        <label className={className} key={field}>
+          <span>{label}</span>
+          <select value={form[field] || ''} onChange={(event) => onFieldChange(field, event.target.value)}>
+            {options.placeholder !== false && <option value="">{options.placeholder || 'Select...'}</option>}
+            {(options.values || []).map((option) => (
+              <option value={option.value ?? option} key={option.value ?? option}>{option.label ?? displayFromCode(option)}</option>
+            ))}
+          </select>
+          {options.note && <small>{options.note}</small>}
+        </label>
+      );
+    }
+    return (
+      <label className={className} key={field}>
+        <span>{label}</span>
+        <input
+          type={options.type || 'text'}
+          min={options.min}
+          step={options.step}
+          value={form[field] || ''}
+          onChange={(event) => onFieldChange(field, event.target.value)}
+        />
+        {options.note && <small>{options.note}</small>}
+      </label>
+    );
+  }
+
+  function renderFields() {
+    if (mode === 'requisition') {
+      return (
+        <>
+          {renderInput('job_title', 'Job title *', { wide: true })}
+          {renderInput('department_id', 'Department *', { type: 'select', values: departments.map((row) => ({ value: row.department_id, label: `${row.department_name || row.department_id} / ${row.department_id}` })) })}
+          {renderInput('hiring_manager_worker_id', 'Hiring manager *', { type: 'select', values: workers.map((row) => ({ value: row.worker_id, label: `${workerName(row)} / ${row.worker_id}` })) })}
+          {renderInput('recruiter_name', 'Recruiter')}
+          {renderInput('employment_type', 'Employment type *', { type: 'select', values: ['Full-Time', 'Part-Time', 'Contract', 'Intern'] })}
+          {renderInput('target_start_date', 'Target start date *', { type: 'date' })}
+          {renderInput('number_of_openings', 'Openings *', { type: 'number', min: '1', step: '1' })}
+          {renderInput('salary_min', 'Salary min *', { type: 'number', min: '0', step: '1' })}
+          {renderInput('salary_max', 'Salary max *', { type: 'number', min: '0', step: '1' })}
+          {renderInput('work_arrangement', 'Work arrangement *', { type: 'select', values: ['On-Site', 'Hybrid', 'Remote'] })}
+          {renderInput('site_id', 'Site', { type: 'select', values: sites })}
+          {renderInput('position_id', 'Linked position', { type: 'select', values: rowsOf(data.positions).map((row) => ({ value: row.position_id, label: `${row.position_title || row.position_id} / ${row.position_status}` })) })}
+          {renderInput('priority', 'Priority', { type: 'select', values: ['Low', 'Medium', 'High', 'Critical'] })}
+          {renderInput('status', 'Status', { type: 'select', values: ['Draft', 'Submitted', 'Pending Approval', 'Approved', 'Open', 'Closed'] })}
+          {renderInput('headcount_plan_reference', 'Headcount plan reference')}
+          {renderInput('job_description', 'Job description *', { type: 'textarea', wide: true })}
+          {renderInput('required_qualifications', 'Required qualifications *', { type: 'textarea', wide: true })}
+          {renderInput('preferred_qualifications', 'Preferred qualifications', { type: 'textarea', wide: true })}
+          {renderInput('sourcing_channels', 'Sourcing channels', { note: 'Separate multiple channels with |' })}
+          {renderInput('justification', 'Justification', { type: 'textarea', wide: true, note: 'Required if no headcount plan reference is provided.' })}
+        </>
+      );
+    }
+    if (mode === 'candidate') {
+      return (
+        <>
+          {renderInput('requisition_id', 'Requisition *', { type: 'select', wide: true, values: requisitions.map((row) => ({ value: row.requisition_id, label: `${row.job_title || row.requisition_id} / ${row.status} / ${row.requisition_id}` })) })}
+          {renderInput('first_name', 'First name *')}
+          {renderInput('last_name', 'Last name *')}
+          {renderInput('email', 'Email *', { type: 'email' })}
+          {renderInput('phone', 'Phone')}
+          {renderInput('source', 'Source *', { type: 'select', values: ['LinkedIn', 'Internal', 'Referral', 'Agency', 'Career Site', 'Sourced'] })}
+          {renderInput('candidate_stage', 'Stage', { type: 'select', values: ['Applied', 'Sourced', 'Screening', 'Interviewing', 'Offer', 'Hired', 'Rejected'] })}
+          {renderInput('status', 'Status', { type: 'select', values: ['Active', 'Rejected', 'Withdrawn', 'Hired'] })}
+          {renderInput('expected_salary', 'Expected salary', { type: 'number', min: '0', step: '1' })}
+          {renderInput('resume_ref', 'Resume reference')}
+          {renderInput('linkedin_url', 'LinkedIn URL')}
+          {renderInput('current_employer', 'Current employer')}
+          {renderInput('current_title', 'Current title')}
+          {renderInput('notes', 'Notes', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    if (mode === 'offer') {
+      return (
+        <>
+          {renderInput('candidate_id', 'Candidate *', { type: 'select', wide: true, values: offerCandidates.map((row) => ({ value: row.candidate_id, label: `${row.first_name} ${row.last_name} / ${row.candidate_stage} / ${row.candidate_id}` })) })}
+          {renderInput('requisition_id', 'Requisition *', { type: 'select', values: rowsOf(data.talentRequisitions).map((row) => ({ value: row.requisition_id, label: `${row.job_title || row.requisition_id} / ${row.status}` })) })}
+          {renderInput('offer_salary', 'Offer salary *', { type: 'number', min: '0', step: '1' })}
+          {renderInput('compensation_type', 'Compensation type', { type: 'select', values: ['Salary', 'Hourly', 'Contract'] })}
+          {renderInput('signing_bonus', 'Signing bonus', { type: 'number', min: '0', step: '1' })}
+          {renderInput('start_date', 'Start date *', { type: 'date' })}
+          {renderInput('offer_expiration_date', 'Offer expiration *', { type: 'date' })}
+          {renderInput('benefits_start_date', 'Benefits start date', { type: 'date' })}
+          {renderInput('offer_letter_template', 'Offer letter template *', { type: 'select', values: ['standard-exempt', 'standard-hourly', 'executive', 'contractor'] })}
+          {renderInput('offer_status', 'Offer status', { type: 'select', values: ['Draft', 'Extended', 'Accepted', 'Declined', 'Expired'] })}
+          {renderInput('custom_offer_message', 'Custom offer message', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    if (mode === 'onboarding') {
+      return (
+        <>
+          {renderInput('candidate_id', 'Candidate', { type: 'select', values: candidates.map((row) => ({ value: row.candidate_id, label: `${row.first_name} ${row.last_name} / ${row.status}` })) })}
+          {renderInput('offer_id', 'Offer', { type: 'select', values: offers.map((row) => ({ value: row.offer_id, label: `${row.offer_id} / ${row.offer_status} / ${formatMoney(row.offer_salary)}` })) })}
+          {renderInput('worker_id', 'Worker', { type: 'select', values: workers.map((row) => ({ value: row.worker_id, label: `${workerName(row)} / ${row.worker_id}` })) })}
+          {renderInput('task_category', 'Task category *', { type: 'select', values: ['IT Setup', 'Facilities', 'Payroll Setup', 'Benefits Enrollment', 'Policy Acknowledgement', 'Training', 'Manager Intro', 'HR Orientation'] })}
+          {renderInput('task_name', 'Task name *', { wide: true })}
+          {renderInput('assignee_label', 'Assignee *')}
+          {renderInput('due_date', 'Due date *', { type: 'date' })}
+          {renderInput('task_status', 'Task status', { type: 'select', values: ['Open', 'In Progress', 'Completed', 'Cancelled'] })}
+          {renderInput('notes', 'Notes', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    if (mode === 'candidateAdvance') {
+      return (
+        <>
+          <div className="wide empty-state">Candidate: {state.row?.first_name} {state.row?.last_name} / {state.row?.candidate_id}</div>
+          {renderInput('candidate_stage', 'Next stage *', { type: 'select', values: ['Screening', 'Interviewing', 'Offer', 'Hired'] })}
+          {renderInput('notes', 'Stage notes', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    if (mode === 'candidateReject') {
+      return (
+        <>
+          <div className="wide empty-state">Candidate: {state.row?.first_name} {state.row?.last_name} / {state.row?.candidate_id}</div>
+          {renderInput('rejection_reason', 'Rejection reason *', { wide: true })}
+          {renderInput('notify_candidate', 'Record candidate notification flag', { checkbox: true })}
+          {renderInput('notes', 'Notes', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    if (mode === 'offerAccept' || mode === 'offerDecline') {
+      return (
+        <>
+          <div className="wide empty-state">Offer: {state.row?.offer_id} / Candidate {state.row?.candidate_id}</div>
+          {renderInput('decision_notes', 'Decision notes', { type: 'textarea', wide: true })}
+          {mode === 'offerDecline' && renderInput('close_candidate', 'Close candidate after decline', { checkbox: true })}
+        </>
+      );
+    }
+    if (mode === 'onboardingComplete') {
+      return (
+        <>
+          <div className="wide empty-state">Task: {state.row?.task_name || state.row?.task_id}</div>
+          {renderInput('completion_notes', 'Completion notes', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    if (mode === 'onboardingReminder') {
+      return (
+        <>
+          <div className="wide empty-state">Task: {state.row?.task_name || state.row?.task_id}</div>
+          {renderInput('reminder_notes', 'Reminder notes', { type: 'textarea', wide: true })}
+          <div className="wide empty-state warning-state">This records reminder audit metadata only. Notification delivery infrastructure is not implemented.</div>
+        </>
+      );
+    }
+    return null;
+  }
+
+  return (
+    <div className="workflow-modal-backdrop" role="presentation">
+      <article className="panel workflow-modal enrollment-period-modal" role="dialog" aria-modal="true">
+        <PanelTitle title={titleByMode[mode] || 'Talent Workflow'} meta={metaByMode[mode] || 'talent workflow'} />
+        <div className="workflow-body">
+          {state.error && <div className="empty-state error-state">{state.error}</div>}
+          {state.message && <div className={`empty-state ${isCompleted ? 'success-state' : ''}`}>{state.message}</div>}
+          {readiness?.isOffline && <div className="empty-state warning-state">Offline preview mode cannot save Talent workflow rows.</div>}
+          <div className="workflow-form enrollment-period-form">{renderFields()}</div>
+          {(state.preview || state.result) && (
+            <div className={`workflow-result ${isCompleted ? 'success' : blockingErrors.length ? 'warning' : 'success'}`}>
+              <strong>{isCompleted ? 'Workflow saved' : blockingErrors.length ? 'Workflow blocked' : 'Preview ready'}</strong>
+              {blockingErrors.length ? (
+                <ul>{blockingErrors.map((error) => <li key={error}>{error}</li>)}</ul>
+              ) : (
+                <span>
+                  {resultId ? `ID ${resultId}` : state.result?.status || 'Ready'}
+                  {state.result?.audit_metadata_ref ? ` / Audit ${state.result.audit_metadata_ref.entity_id}` : ''}
+                </span>
+              )}
+              {warnings.length ? <WorkflowMessages title="Warnings" items={warnings} /> : null}
+              {(resultRow || previewRow) && (
+                <dl className="workflow-proposed-grid">
+                  {Object.entries(resultRow || previewRow).slice(0, 8).map(([key, value]) => (
+                    <div key={key}><dt>{displayFromCode(key)}</dt><dd>{valueOrDash(value)}</dd></div>
+                  ))}
+                </dl>
+              )}
+              {state.result?.notification_note && <span>{state.result.notification_note}</span>}
+              {state.result?.next_action && <span>Next action: {displayFromCode(state.result.next_action)}</span>}
+            </div>
+          )}
+          <div className="workflow-actions">
+            <button type="button" onClick={onClose}>Cancel</button>
+            {usesPreview && (
+              <button type="button" onClick={onPreview} disabled={!canPreview}>
+                {state.isPreviewing ? 'Previewing...' : 'Preview'}
+              </button>
+            )}
+            <button type="button" className="primary" onClick={onCommit} disabled={!canCommit} title={canCommit ? 'Save Talent workflow' : 'Run a successful preview before saving.'}>
+              {state.isCommitting ? 'Saving...' : 'Save'}
+            </button>
+          </div>
+        </div>
+      </article>
+    </div>
+  );
+}
+
 function PageHeading({ activeSection, onNavigate, onOpenAction }) {
   const isDashboard = activeSection === 'Dashboard';
   const pageActions = {
@@ -2755,7 +3314,10 @@ function PageHeading({ activeSection, onNavigate, onOpenAction }) {
       { label: 'Enroll Employee', actionId: 'benefits.enrollEmployee' },
     ],
     'Hiring & Terminations': [
-      { label: 'Open Requisition', actionId: 'hiring.openRequisition', primary: true },
+      { label: 'Create Requisition', actionId: 'talent.createRequisition', primary: true },
+      { label: 'Add Candidate', actionId: 'talent.addCandidate' },
+      { label: 'Extend Offer', actionId: 'talent.extendOffer' },
+      { label: 'Create Onboarding Task', actionId: 'talent.createOnboardingTask' },
     ],
     'Training / Compliance': [
       { label: 'Add Course', actionId: 'training.addCourse', primary: true },
@@ -5128,94 +5690,235 @@ function buildOpenRequisitionCards(openPositions, positions, departments) {
 }
 
 function HiringTerminations({ data, readiness, lifecycleWorkflow, onOpenAction }) {
-  const [activeTab, setActiveTab] = useState('open');
+  const [activeTab, setActiveTab] = useState('requisitions');
   const [query, setQuery] = useState('');
   const [selectedTerminationWorkerId, setSelectedTerminationWorkerId] = useState('');
   const lifecycle = data.lifecycle || {};
-  const hiringRows = rowsOf(lifecycle.hiring_events);
   const terminationRows = rowsOf(lifecycle.termination_events);
   const workers = rowsOf(data.workers);
-  const positions = rowsOf(data.positions);
-  const departments = rowsOf(data.departments);
+  const requisitions = rowsOf(data.talentRequisitions);
+  const candidates = rowsOf(data.talentCandidates);
+  const offers = rowsOf(data.talentOffers);
+  const onboardingTasks = rowsOf(data.onboardingTasks);
+  const requisitionLookup = new Map(requisitions.map((row) => [row.requisition_id, row]));
+  const candidateLookup = new Map(candidates.map((row) => [row.candidate_id, row]));
   const workersFallback = fallbackFor(data, 'workers');
   const activeWorkers = workers.filter((worker) => String(worker.current_status || '').toLowerCase() === 'active');
   const selectedTerminationWorker = activeWorkers.find((worker) => worker.worker_id === selectedTerminationWorkerId) || activeWorkers[0] || null;
-  const openCards = buildOpenRequisitionCards(data.workforceOpenPositions, positions, departments)
-    .filter((card) => textMatchesQuery([card.position.position_title, card.departmentName, card.priority, card.stage], query));
   const lifecycleFallback = fallbackFor(data, 'lifecycle');
   const workflowDisabled = readiness.isOffline || readiness.isLoading || workersFallback;
+  const talentEndpointIssue = data.__errors?.talentRequisitions
+    || data.__errors?.talentCandidates
+    || data.__errors?.talentOffers
+    || data.__errors?.onboardingTasks;
   const ytdTerminations = terminationRows.filter((row) => {
     const parsed = timestampMs(row.event_date);
     return parsed && new Date(parsed).getFullYear() === 2026;
   }).length || terminationRows.length;
-  const totalCandidates = openCards.reduce((total, card) => total + card.candidateCount, 0);
+  const visibleRequisitions = requisitions.filter((row) => textMatchesQuery([row.requisition_id, row.job_title, row.department_id, row.status, row.recruiter_name], query));
+  const visibleCandidates = candidates.filter((row) => textMatchesQuery([row.candidate_id, row.first_name, row.last_name, row.email, row.candidate_stage, row.status], query));
+  const visibleOffers = offers.filter((row) => textMatchesQuery([row.offer_id, row.candidate_id, row.offer_status, row.requisition_id], query));
+  const visibleTasks = onboardingTasks.filter((row) => textMatchesQuery([row.task_id, row.task_name, row.task_category, row.assignee_label, row.task_status], query));
+  const openReqs = requisitions.filter((row) => ['open', 'approved'].includes(normalizeText(row.status)));
+  const pendingOffers = offers.filter((row) => ['draft', 'extended'].includes(normalizeText(row.offer_status)));
+  const filledThisMonth = candidates.filter((row) => {
+    const updatedAt = timestampMs(row.updated_at || row.generated_at || row.created_at);
+    return normalizeText(row.status) === 'hired' && updatedAt && new Date(updatedAt).getMonth() === new Date().getMonth();
+  });
+
+  function renderEndpointWarning() {
+    if (!talentEndpointIssue && !readiness.isOffline) return null;
+    return (
+      <div className="empty-state warning-state">
+        {readiness.isOffline
+          ? 'Offline preview mode cannot save Talent workflow rows.'
+          : `Talent endpoint issue: ${talentEndpointIssue}`}
+      </div>
+    );
+  }
 
   return (
     <section className="workforce-page talent-page">
-      <div className="page-count-line">Manage open reqs, candidates, and offboarding.</div>
+      <div className="page-count-line">Manage requisitions, candidate pipeline, offers, onboarding, and offboarding workflows.</div>
       <section className="workforce-summary-grid">
-        <WorkforceStatCard icon="positions" label="Open Reqs" value={formatNumber(openCards.length)} note="Open position pipeline" />
-        <WorkforceStatCard icon="workers" label="Total Candidates" value={formatNumber(totalCandidates)} note="Derived pipeline estimate" tone="green" />
-        <WorkforceStatCard icon="time" label="Avg Time-to-Fill" value={`${Math.max(14, Math.round(totalCandidates / Math.max(openCards.length, 1)))} days`} note="Derived from pipeline size" tone="amber" />
-        <WorkforceStatCard icon="hiring" label="YTD Terminations" value={formatNumber(ytdTerminations)} note="Termination event rows" tone="red" />
+        <WorkforceStatCard icon="positions" label="Open Reqs" value={formatNumber(openReqs.length)} note="Open or approved requisitions" />
+        <WorkforceStatCard icon="workers" label="Candidates in Pipeline" value={formatNumber(candidates.filter((row) => normalizeText(row.status) === 'active').length)} note="Active candidate rows" tone="green" />
+        <WorkforceStatCard icon="hiring" label="Offers Pending" value={formatNumber(pendingOffers.length)} note="Draft or extended offers" tone="amber" />
+        <WorkforceStatCard icon="time" label="Filled This Month" value={formatNumber(filledThisMonth.length)} note={`${formatNumber(ytdTerminations)} terminations YTD`} tone="purple" />
       </section>
 
       <div className="module-tabs" aria-label="Hiring and termination views">
-        <button type="button" className={activeTab === 'open' ? 'active' : ''} onClick={() => setActiveTab('open')}>Open Reqs</button>
-        <button type="button" disabled title="Candidate pipeline detail is read-only in this release">Candidates</button>
-        <button type="button" className={activeTab === 'terminations' ? 'active' : ''} onClick={() => setActiveTab('terminations')}>Terminations</button>
+        <button type="button" className={activeTab === 'requisitions' ? 'active' : ''} onClick={() => setActiveTab('requisitions')}>Requisitions</button>
+        <button type="button" className={activeTab === 'candidates' ? 'active' : ''} onClick={() => setActiveTab('candidates')}>Candidates</button>
+        <button type="button" className={activeTab === 'offers' ? 'active' : ''} onClick={() => setActiveTab('offers')}>Offers</button>
+        <button type="button" className={activeTab === 'onboarding' ? 'active' : ''} onClick={() => setActiveTab('onboarding')}>Onboarding</button>
+        <button type="button" className={activeTab === 'terminations' ? 'active' : ''} onClick={() => setActiveTab('terminations')}>Termination Log</button>
       </div>
       <WorkforceToolbar searchValue={query} onSearchChange={setQuery} searchPlaceholder="Search talent pipeline...">
-        <span className="toolbar-derived-note">Derived from source lifecycle and position rows</span>
+        <span className="toolbar-derived-note">Talent Foundation tables are CSV/JSON backed workflow rows</span>
       </WorkforceToolbar>
 
-      {readiness.isLoading || data.__errors?.lifecycle || lifecycleFallback ? (
-        <DataTable
-          rows={hiringRows}
-          columns={['hiring_event_id', 'worker_id', 'event_date', 'hire_type', 'site_id']}
-          label="hiring events"
-          isLoading={readiness.isLoading}
-          isFallback={lifecycleFallback}
-          error={data.__errors?.lifecycle}
-        />
-      ) : activeTab === 'open' ? (
-        <section className="requisition-list" aria-label="Open requisitions">
-          {openCards.map((card) => (
-            <article className="requisition-card" key={card.position.position_id}>
-              <div className="requisition-heading">
-                <div>
-                  <h2>{card.position.position_title || card.position.position_id}</h2>
-                  <span>{card.departmentName} - Posted {card.postedDate || 'from source'} - Recruiter: {card.recruiter}</span>
-                </div>
-                <div className="requisition-meta">
-                  <span className={`benefit-category ${statusToken(card.priority)}`}>{card.priority}</span>
-                  <StatusBadge status={card.stage} />
-                  <strong>{formatNumber(card.candidateCount)} candidates</strong>
-                  <button
-                    type="button"
-                    onClick={() => onOpenAction?.('hiring.viewRequisition', {
-                      defaultValues: {
-                        position_id: card.position.position_id,
-                        stage: card.stage,
-                      },
-                    })}
-                  >
-                    View
-                  </button>
-                </div>
-              </div>
-              <div className="pipeline-steps">
-                {['Applied', 'Screening', 'Interviewing', 'Offer', 'Hired'].map((stage, index) => (
-                  <div className={index <= card.stageIndex ? 'complete' : ''} key={stage}>
-                    <span />
-                    <small>{stage}</small>
-                  </div>
+      {renderEndpointWarning()}
+
+      {activeTab === 'requisitions' ? (
+        <article className="panel">
+          <PanelTitle title="Requisitions" meta={`${formatNumber(visibleRequisitions.length)} rows`} />
+          <div className="table-wrap hris-table-wrap">
+            <table className="hris-data-table">
+              <thead>
+                <tr>
+                  <th>Requisition</th>
+                  <th>Department</th>
+                  <th>Manager</th>
+                  <th>Start</th>
+                  <th>Salary</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleRequisitions.map((row) => (
+                  <tr key={row.requisition_id}>
+                    <td><strong>{row.job_title}</strong><small className="table-note">{row.requisition_id} / {row.priority}</small></td>
+                    <td>{row.department_id}</td>
+                    <td>{row.hiring_manager_worker_id}</td>
+                    <td>{fullDate(row.target_start_date)}</td>
+                    <td>{formatMoney(row.salary_min)} - {formatMoney(row.salary_max)}</td>
+                    <td><StatusBadge status={row.status} /></td>
+                    <td className="row-action-cell">
+                      <button type="button" disabled={workflowDisabled} onClick={() => onOpenAction?.('talent.addCandidate', { requisition: row, requisition_id: row.requisition_id })}>Add Candidate</button>
+                    </td>
+                  </tr>
                 ))}
-              </div>
-            </article>
-          ))}
-          {!openCards.length && <div className="empty-state">No open requisitions match the current search.</div>}
-        </section>
+              </tbody>
+            </table>
+          </div>
+          {!visibleRequisitions.length && (
+            <div className="empty-state">
+              No requisitions yet. Use Create Requisition to write the first talent_requisitions row.
+            </div>
+          )}
+        </article>
+      ) : activeTab === 'candidates' ? (
+        <article className="panel">
+          <PanelTitle title="Candidate Pipeline" meta={`${formatNumber(visibleCandidates.length)} rows`} />
+          <div className="table-wrap hris-table-wrap">
+            <table className="hris-data-table">
+              <thead>
+                <tr>
+                  <th>Candidate</th>
+                  <th>Requisition</th>
+                  <th>Source</th>
+                  <th>Stage</th>
+                  <th>Status</th>
+                  <th>Expected Salary</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleCandidates.map((row) => {
+                  const requisition = requisitionLookup.get(row.requisition_id) || {};
+                  const isMutable = normalizeText(row.status) === 'active';
+                  const canOffer = ['interviewing', 'offer'].includes(normalizeText(row.candidate_stage));
+                  return (
+                    <tr key={row.candidate_id}>
+                      <td><strong>{row.first_name} {row.last_name}</strong><small className="table-note">{row.email} / {row.candidate_id}</small></td>
+                      <td>{requisition.job_title || row.requisition_id}</td>
+                      <td>{row.source}</td>
+                      <td><StatusBadge status={row.candidate_stage} /></td>
+                      <td><StatusBadge status={row.status} /></td>
+                      <td>{formatMoney(row.expected_salary)}</td>
+                      <td className="row-action-cell">
+                        <button type="button" disabled={workflowDisabled || !isMutable} onClick={() => onOpenAction?.('talent.advanceCandidate', { candidate: row, row })}>Advance</button>
+                        <button type="button" disabled={workflowDisabled || !isMutable} onClick={() => onOpenAction?.('talent.rejectCandidate', { candidate: row, row })}>Reject</button>
+                        <button type="button" disabled={workflowDisabled || !isMutable || !canOffer} onClick={() => onOpenAction?.('talent.extendOffer', { candidate: row, row })}>Extend Offer</button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {!visibleCandidates.length && <div className="empty-state">No candidates yet. Add Candidate writes to talent_candidates after a guarded preview.</div>}
+        </article>
+      ) : activeTab === 'offers' ? (
+        <article className="panel">
+          <PanelTitle title="Offers" meta={`${formatNumber(visibleOffers.length)} rows`} />
+          <div className="table-wrap hris-table-wrap">
+            <table className="hris-data-table">
+              <thead>
+                <tr>
+                  <th>Offer</th>
+                  <th>Candidate</th>
+                  <th>Salary</th>
+                  <th>Start</th>
+                  <th>Expires</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleOffers.map((row) => {
+                  const candidate = candidateLookup.get(row.candidate_id) || {};
+                  const isDecidable = ['draft', 'extended'].includes(normalizeText(row.offer_status));
+                  return (
+                    <tr key={row.offer_id}>
+                      <td><strong>{row.offer_id}</strong><small className="table-note">{row.offer_letter_template}</small></td>
+                      <td>{candidate.first_name ? `${candidate.first_name} ${candidate.last_name}` : row.candidate_id}</td>
+                      <td>{formatMoney(row.offer_salary)}</td>
+                      <td>{fullDate(row.start_date)}</td>
+                      <td>{fullDate(row.offer_expiration_date)}</td>
+                      <td><StatusBadge status={row.offer_status} /></td>
+                      <td className="row-action-cell">
+                        <button type="button" disabled={workflowDisabled || !isDecidable} onClick={() => onOpenAction?.('talent.acceptOffer', { offer: row, row })}>Accept</button>
+                        <button type="button" disabled={workflowDisabled || !isDecidable} onClick={() => onOpenAction?.('talent.declineOffer', { offer: row, row })}>Decline</button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {!visibleOffers.length && <div className="empty-state">No offers yet. Extend Offer writes to talent_offers and updates the candidate stage.</div>}
+        </article>
+      ) : activeTab === 'onboarding' ? (
+        <article className="panel">
+          <PanelTitle title="Onboarding Tasks" meta={`${formatNumber(visibleTasks.length)} rows`} />
+          <div className="table-wrap hris-table-wrap">
+            <table className="hris-data-table">
+              <thead>
+                <tr>
+                  <th>Task</th>
+                  <th>Person</th>
+                  <th>Assignee</th>
+                  <th>Due</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleTasks.map((row) => {
+                  const candidate = candidateLookup.get(row.candidate_id) || {};
+                  const isOpen = ['open', 'in progress'].includes(normalizeText(row.task_status));
+                  return (
+                    <tr key={row.task_id}>
+                      <td><strong>{row.task_name}</strong><small className="table-note">{row.task_category} / {row.task_id}</small></td>
+                      <td>{candidate.first_name ? `${candidate.first_name} ${candidate.last_name}` : row.worker_id || row.candidate_id || row.offer_id}</td>
+                      <td>{row.assignee_label}</td>
+                      <td>{fullDate(row.due_date)}</td>
+                      <td><StatusBadge status={row.task_status} /></td>
+                      <td className="row-action-cell">
+                        <button type="button" disabled={workflowDisabled || !isOpen} onClick={() => onOpenAction?.('talent.completeOnboarding', { task: row, row })}>Complete</button>
+                        <button type="button" disabled={workflowDisabled} onClick={() => onOpenAction?.('talent.remindOnboarding', { task: row, row })}>Send Reminder</button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {!visibleTasks.length && <div className="empty-state">No onboarding tasks yet. Create Onboarding Task writes to onboarding_tasks.</div>}
+        </article>
       ) : (
         <>
           <article className="panel lifecycle-entry-panel">
@@ -6610,6 +7313,7 @@ function App() {
   const [employeeEnrollmentState, setEmployeeEnrollmentState] = useState(() => createDefaultEmployeeEnrollmentState());
   const [lifeEventState, setLifeEventState] = useState(() => createDefaultLifeEventState());
   const [lifeEventDecisionState, setLifeEventDecisionState] = useState(() => createDefaultLifeEventDecisionState());
+  const [talentState, setTalentState] = useState(() => createDefaultTalentState());
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [actionModal, setActionModal] = useState(null);
@@ -6659,6 +7363,30 @@ function App() {
     }
     if (result.created_life_event || result.updated_life_event) {
       patch.lifeEvents = upsertWorkflowRow(current.lifeEvents, result.created_life_event || result.updated_life_event, 'event_id', 'benefit_life_events');
+    }
+    return Object.keys(patch).length ? applyApiDataPatch(patch) : current;
+  }
+
+  function applyTalentWorkflowResult(result) {
+    if (!result || !['completed', 'reminder_recorded'].includes(result.status)) return latestDataRef.current || data;
+    const current = latestDataRef.current || data;
+    const patch = {};
+    if (result.created_requisition) {
+      patch.talentRequisitions = upsertWorkflowRow(current.talentRequisitions, result.created_requisition, 'requisition_id', 'talent_requisitions');
+    }
+    if (result.created_candidate || result.updated_candidate) {
+      patch.talentCandidates = upsertWorkflowRow(current.talentCandidates, result.created_candidate || result.updated_candidate, 'candidate_id', 'talent_candidates');
+    }
+    if (result.created_offer || result.updated_offer) {
+      patch.talentOffers = upsertWorkflowRow(current.talentOffers, result.created_offer || result.updated_offer, 'offer_id', 'talent_offers');
+    }
+    if (result.created_onboarding_task || result.updated_onboarding_task || result.onboarding_task) {
+      patch.onboardingTasks = upsertWorkflowRow(
+        current.onboardingTasks,
+        result.created_onboarding_task || result.updated_onboarding_task || result.onboarding_task,
+        'task_id',
+        'onboarding_tasks',
+      );
     }
     return Object.keys(patch).length ? applyApiDataPatch(patch) : current;
   }
@@ -6734,6 +7462,17 @@ function App() {
       loadSectionData('Benefits'),
     ]);
     const refreshed = { ...critical, ...benefitsDetails };
+    const refreshedData = applyApiDataPatch(refreshed);
+    setLoadState(hasEndpointData(refreshed) ? 'connected' : 'offline');
+    return refreshedData;
+  }
+
+  async function refreshTalentData() {
+    const [critical, talentDetails] = await Promise.all([
+      loadCriticalSimulatorData(),
+      loadSectionData('Hiring & Terminations'),
+    ]);
+    const refreshed = { ...critical, ...talentDetails };
     const refreshedData = applyApiDataPatch(refreshed);
     setLoadState(hasEndpointData(refreshed) ? 'connected' : 'offline');
     return refreshedData;
@@ -6831,6 +7570,28 @@ function App() {
           decision_notes: '',
           supporting_document_ref: context.event?.supporting_document_ref || '',
         },
+      });
+      setActionModal(null);
+      setNotificationOpen(false);
+      setProfileOpen(false);
+      return;
+    }
+    const talentActionModes = {
+      'talent.createRequisition': 'requisition',
+      'talent.addCandidate': 'candidate',
+      'talent.advanceCandidate': 'candidateAdvance',
+      'talent.rejectCandidate': 'candidateReject',
+      'talent.extendOffer': 'offer',
+      'talent.acceptOffer': 'offerAccept',
+      'talent.declineOffer': 'offerDecline',
+      'talent.createOnboardingTask': 'onboarding',
+      'talent.completeOnboarding': 'onboardingComplete',
+      'talent.remindOnboarding': 'onboardingReminder',
+    };
+    if (talentActionModes[actionId]) {
+      setTalentState({
+        ...createDefaultTalentState(talentActionModes[actionId], latestData, context),
+        isOpen: true,
       });
       setActionModal(null);
       setNotificationOpen(false);
@@ -6947,6 +7708,210 @@ function App() {
       message: '',
       error: '',
     }));
+  }
+
+  function handleCloseTalentWorkflow() {
+    const latestData = latestDataRef.current || data;
+    setTalentState(createDefaultTalentState('requisition', latestData));
+  }
+
+  function handleTalentFieldChange(field, value) {
+    setTalentState((current) => {
+      const latestData = latestDataRef.current || data;
+      let nextForm = { ...current.form, [field]: value };
+      if (current.mode === 'offer' && field === 'candidate_id') {
+        const candidate = rowsOf(latestData.talentCandidates).find((row) => row.candidate_id === value) || {};
+        const requisition = rowsOf(latestData.talentRequisitions).find((row) => row.requisition_id === candidate.requisition_id) || {};
+        nextForm = {
+          ...nextForm,
+          requisition_id: candidate.requisition_id || nextForm.requisition_id,
+          offer_salary: requisition.salary_max || requisition.salary_min || nextForm.offer_salary,
+        };
+      }
+      if (current.mode === 'onboarding' && field === 'offer_id') {
+        const offer = rowsOf(latestData.talentOffers).find((row) => row.offer_id === value) || {};
+        nextForm = {
+          ...nextForm,
+          candidate_id: offer.candidate_id || nextForm.candidate_id,
+        };
+      }
+      return {
+        ...current,
+        form: nextForm,
+        preview: null,
+        result: null,
+        message: '',
+        error: '',
+      };
+    });
+  }
+
+  function talentPayloadForState(state) {
+    if (state.mode === 'requisition') return makeTalentRequisitionPayload(state.form);
+    if (state.mode === 'candidate') return makeTalentCandidatePayload(state.form);
+    if (state.mode === 'offer') return makeTalentOfferPayload(state.form);
+    if (state.mode === 'onboarding') return makeOnboardingTaskPayload(state.form);
+    return { ...state.form, trigger: 'human_admin', source: 'frontend', actor_label: 'local reviewer' };
+  }
+
+  async function handleTalentPreview() {
+    if (readiness.isOffline || readiness.isLoading) {
+      setTalentState((current) => ({
+        ...current,
+        error: 'Connect to FastAPI real Talent data before previewing this workflow.',
+      }));
+      return;
+    }
+    setTalentState((current) => ({
+      ...current,
+      isPreviewing: true,
+      preview: null,
+      result: null,
+      message: 'Preview running',
+      error: '',
+    }));
+    try {
+      const payload = talentPayloadForState(talentState);
+      const previewByMode = {
+        requisition: postTalentRequisitionPreview,
+        candidate: postTalentCandidatePreview,
+        offer: postTalentOfferPreview,
+        onboarding: postOnboardingTaskPreview,
+      };
+      const preview = await previewByMode[talentState.mode](payload);
+      setTalentState((current) => ({
+        ...current,
+        preview,
+        result: null,
+        isPreviewing: false,
+        message: preview.can_commit ? 'Preview ready to save.' : 'Preview blocked by validation.',
+        error: '',
+      }));
+    } catch (error) {
+      setTalentState((current) => ({
+        ...current,
+        isPreviewing: false,
+        message: '',
+        error: `Preview failed: ${error?.message || 'request failed'}`,
+      }));
+    }
+  }
+
+  async function handleTalentCommit() {
+    if (readiness.isOffline || readiness.isLoading) {
+      setTalentState((current) => ({
+        ...current,
+        error: 'Offline preview cannot save Talent workflow rows.',
+      }));
+      return;
+    }
+    const createModes = new Set(['requisition', 'candidate', 'offer', 'onboarding']);
+    if (createModes.has(talentState.mode) && !talentState.preview?.can_commit) return;
+    const labelByMode = {
+      requisition: 'create requisition',
+      candidate: 'add candidate',
+      candidateAdvance: 'advance candidate',
+      candidateReject: 'reject candidate',
+      offer: 'extend offer',
+      offerAccept: 'accept offer',
+      offerDecline: 'decline offer',
+      onboarding: 'create onboarding task',
+      onboardingComplete: 'complete onboarding task',
+      onboardingReminder: 'record onboarding reminder',
+    };
+    const confirmed = window.confirm(`Confirm ${labelByMode[talentState.mode] || 'Talent workflow'}? This writes Talent workflow data and operation audit metadata.`);
+    if (!confirmed) return;
+
+    setTalentState((current) => ({
+      ...current,
+      isCommitting: true,
+      error: '',
+      message: 'Save running',
+    }));
+    try {
+      let result;
+      if (talentState.mode === 'requisition') {
+        result = await postTalentRequisitionCommit(makeTalentRequisitionPayload(talentState.form));
+      } else if (talentState.mode === 'candidate') {
+        result = await postTalentCandidateCommit(makeTalentCandidatePayload(talentState.form));
+      } else if (talentState.mode === 'candidateAdvance') {
+        result = await postTalentCandidateAdvance(talentState.row?.candidate_id || '', {
+          ...talentState.form,
+          trigger: 'human_admin',
+          source: 'frontend',
+          actor_label: 'local reviewer',
+        });
+      } else if (talentState.mode === 'candidateReject') {
+        result = await postTalentCandidateReject(talentState.row?.candidate_id || '', {
+          ...talentState.form,
+          notify_candidate: Boolean(talentState.form.notify_candidate),
+          trigger: 'human_admin',
+          source: 'frontend',
+          actor_label: 'local reviewer',
+        });
+      } else if (talentState.mode === 'offer') {
+        result = await postTalentOfferCommit(makeTalentOfferPayload(talentState.form));
+      } else if (talentState.mode === 'offerAccept') {
+        result = await postTalentOfferAccept(talentState.row?.offer_id || '', {
+          ...talentState.form,
+          trigger: 'human_admin',
+          source: 'frontend',
+          actor_label: 'local reviewer',
+        });
+      } else if (talentState.mode === 'offerDecline') {
+        result = await postTalentOfferDecline(talentState.row?.offer_id || '', {
+          ...talentState.form,
+          close_candidate: Boolean(talentState.form.close_candidate),
+          trigger: 'human_admin',
+          source: 'frontend',
+          actor_label: 'local reviewer',
+        });
+      } else if (talentState.mode === 'onboarding') {
+        result = await postOnboardingTaskCommit(makeOnboardingTaskPayload(talentState.form));
+      } else if (talentState.mode === 'onboardingComplete') {
+        result = await postOnboardingTaskComplete(talentState.row?.task_id || '', {
+          ...talentState.form,
+          trigger: 'human_admin',
+          source: 'frontend',
+          actor_label: 'local reviewer',
+        });
+      } else if (talentState.mode === 'onboardingReminder') {
+        result = await postOnboardingTaskReminder(talentState.row?.task_id || '', {
+          ...talentState.form,
+          trigger: 'human_admin',
+          source: 'frontend',
+          actor_label: 'local reviewer',
+        });
+      }
+      applyTalentWorkflowResult(result);
+      let refreshMessage = '';
+      try {
+        await refreshTalentData();
+      } catch (refreshError) {
+        refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
+      }
+      const completed = ['completed', 'reminder_recorded'].includes(result?.status);
+      const entityId = result?.requisition_id || result?.candidate_id || result?.offer_id || result?.task_id || result?.operation_id;
+      const message = completed
+        ? `Talent workflow saved: ${entityId}.${refreshMessage}`
+        : `Talent workflow blocked by backend validation.${refreshMessage}`;
+      setTalentState((current) => ({
+        ...current,
+        result,
+        preview: completed ? current.preview : { ...(current.preview || {}), can_commit: false, blocking_errors: result?.blocking_errors || [] },
+        isCommitting: false,
+        message,
+        error: completed ? '' : message,
+      }));
+      setActionState(`${message} Validation ${result?.validation_status || 'not_run'}; readiness refreshed for export freshness.`);
+    } catch (error) {
+      setTalentState((current) => ({
+        ...current,
+        isCommitting: false,
+        message: '',
+        error: `Save failed: ${error?.message || 'request failed'}`,
+      }));
+    }
   }
 
   async function handleBenefitPlanPreview() {
@@ -7772,6 +8737,15 @@ function App() {
           onClose={handleCloseLifeEventDecision}
           onFieldChange={handleLifeEventDecisionFieldChange}
           onSave={handleLifeEventDecisionSave}
+        />
+        <TalentWorkflowModal
+          state={talentState}
+          data={data}
+          readiness={readiness}
+          onClose={handleCloseTalentWorkflow}
+          onFieldChange={handleTalentFieldChange}
+          onPreview={handleTalentPreview}
+          onCommit={handleTalentCommit}
         />
         <BenefitPlanModal
           state={benefitPlanState}
