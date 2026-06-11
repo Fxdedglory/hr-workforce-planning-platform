@@ -267,6 +267,264 @@ class PtoAbsenceResult:
 
 
 @dataclass(frozen=True)
+class BenefitPlanRequest:
+    """Request to create a Benefit Plan Master row."""
+
+    plan_name: str
+    plan_type: str
+    carrier_name: str
+    plan_year_start: str
+    plan_year_end: str
+    enrollment_type: str
+    employee_monthly_premium_employee_only: str
+    employee_monthly_premium_family: str
+    employer_monthly_contribution_employee_only: str
+    employer_monthly_contribution_family: str
+    deduction_frequency: str
+    pre_tax_eligible: bool
+    waiting_period: str
+    eligibility_groups: str
+    status: str
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class BenefitPlanPreview:
+    """Dry-run response for the Benefit Plan Master workflow."""
+
+    operation_id: str
+    status: str
+    request: BenefitPlanRequest
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class BenefitPlanResult:
+    """Result envelope for a committed Benefit Plan Master workflow."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class EnrollmentPeriodRequest:
+    """Request to create a Benefits Open Enrollment period."""
+
+    enrollment_period_name: str
+    plan_year: str
+    enrollment_start_date: str
+    enrollment_end_date: str
+    coverage_effective_date: str
+    eligible_plan_ids: tuple[str, ...]
+    eligible_employee_scope: str
+    allow_waiver: bool
+    require_re_enrollment: bool
+    communication_date: str
+    status: str
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class EnrollmentPeriodPreview:
+    """Dry-run response for the Open Enrollment Period workflow."""
+
+    operation_id: str
+    status: str
+    request: EnrollmentPeriodRequest
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class EnrollmentPeriodResult:
+    """Result envelope for a committed Open Enrollment Period workflow."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class EmployeeEnrollmentRequest:
+    """Request to create an employee benefit election."""
+
+    worker_id: str
+    enrollment_period_id: str
+    plan_id: str
+    coverage_tier: str
+    waiver_selected: bool
+    dependent_count: str
+    per_paycheck_cost: str
+    effective_date: str
+    election_status: str
+    notes: str = ""
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class EmployeeEnrollmentPreview:
+    """Dry-run response for an employee benefit election."""
+
+    operation_id: str
+    status: str
+    request: EmployeeEnrollmentRequest
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class EmployeeEnrollmentResult:
+    """Result envelope for a committed employee benefit election."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class BenefitLifeEventRequest:
+    """Request to report a benefits qualifying life event."""
+
+    worker_id: str
+    life_event_type: str
+    event_date: str
+    affected_plan_ids: tuple[str, ...]
+    supporting_document_ref: str
+    notes: str
+    verification_status: str
+    special_enrollment_deadline: str
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class BenefitLifeEventPreview:
+    """Dry-run response for a benefits qualifying life event."""
+
+    operation_id: str
+    status: str
+    request: BenefitLifeEventRequest
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class BenefitLifeEventResult:
+    """Result envelope for a benefits life event mutation."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class BenefitLifeEventDecisionRequest:
+    """Request to approve or deny a benefits qualifying life event."""
+
+    decision_notes: str = ""
+    supporting_document_ref: str = ""
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
 class WorkforceOperationAudit:
     """CSV/JSON operation audit entry shared by human and simulator workflows."""
 

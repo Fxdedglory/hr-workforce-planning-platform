@@ -438,6 +438,23 @@ h2 {
   background: #8aa0bb;
 }
 
+.popover-action-button {
+  background: #f8fafc;
+  border: 0;
+  border-top: 1px solid var(--hris-soft-border);
+  color: var(--hris-sidebar);
+  cursor: pointer;
+  font-size: 0.84rem;
+  font-weight: 800;
+  padding: 0.75rem 0.9rem;
+  text-align: left;
+  width: 100%;
+}
+
+.popover-action-button:hover {
+  background: #eef5ff;
+}
+
 .user-trigger {
   align-items: center;
   background: transparent;
@@ -1786,6 +1803,12 @@ select {
   font-size: 0.98rem;
 }
 
+.benefit-plan-card p {
+  color: #52647c;
+  font-size: 0.8rem;
+  margin: 0;
+}
+
 .benefit-plan-card dl {
   display: grid;
   gap: 0.45rem;
@@ -2490,6 +2513,125 @@ td {
   resize: vertical;
 }
 
+.action-form-modal {
+  max-width: 860px;
+}
+
+.action-save-disabled-note {
+  align-items: flex-start;
+  text-align: left;
+}
+
+.action-form-grid small {
+  color: var(--hris-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.action-form-grid .checkbox-field small {
+  width: 100%;
+}
+
+.benefit-plan-modal {
+  max-width: 1040px;
+  width: min(100%, 1040px);
+}
+
+.enrollment-period-modal {
+  max-width: 1040px;
+  width: min(100%, 1040px);
+}
+
+.benefit-plan-form {
+  grid-template-columns: repeat(3, minmax(190px, 1fr));
+}
+
+.enrollment-period-form {
+  grid-template-columns: repeat(3, minmax(190px, 1fr));
+}
+
+.enrollment-plan-picker {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.eligible-plan-checklist {
+  background: #ffffff;
+  border: 1px solid var(--hris-border);
+  border-radius: 8px;
+  display: grid;
+  gap: 0.45rem;
+  max-height: 190px;
+  overflow: auto;
+  padding: 0.65rem;
+}
+
+.plan-checkbox {
+  align-items: center;
+  border: 1px solid #edf1f6;
+  border-radius: 6px;
+  display: flex;
+  gap: 0.55rem;
+  padding: 0.45rem;
+}
+
+.plan-checkbox input {
+  width: auto;
+}
+
+.plan-checkbox span {
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  text-transform: none;
+}
+
+.plan-checkbox strong,
+.plan-checkbox small {
+  display: block;
+}
+
+.plan-checkbox strong {
+  color: #07152c;
+  font-size: 0.84rem;
+}
+
+.plan-checkbox small,
+.eligible-plan-checklist > small {
+  color: var(--hris-muted);
+  font-size: 0.75rem;
+}
+
+.workflow-proposed-grid {
+  display: grid;
+  gap: 0.5rem;
+  grid-template-columns: repeat(3, minmax(160px, 1fr));
+  margin: 0;
+}
+
+.workflow-proposed-grid div {
+  background: #f7f9fc;
+  border: 1px solid var(--hris-border);
+  border-radius: 6px;
+  padding: 0.65rem;
+}
+
+.workflow-proposed-grid dt {
+  color: #687682;
+  font-size: 0.72rem;
+  font-weight: 800;
+  margin-bottom: 0.25rem;
+  text-transform: uppercase;
+}
+
+.workflow-proposed-grid dd {
+  color: #07152c;
+  font-size: 0.84rem;
+  font-weight: 750;
+  margin: 0;
+}
+
 .workflow-actions {
   display: flex;
   flex-wrap: wrap;
@@ -3144,6 +3286,7 @@ td {
   .metric-strip,
   .preview-grid,
   .preview-grid.compact,
+  .workflow-proposed-grid,
   .workflow-form {
     grid-template-columns: repeat(2, minmax(150px, 1fr));
   }
@@ -3246,6 +3389,7 @@ td {
   .metric-strip,
   .preview-grid,
   .preview-grid.compact,
+  .workflow-proposed-grid,
   .workflow-form {
     grid-template-columns: 1fr;
   }

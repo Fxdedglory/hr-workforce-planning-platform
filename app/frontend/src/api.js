@@ -34,6 +34,10 @@ const endpoints = {
   payroll: '/api/adp/payroll?limit=25',
   timecards: '/api/adp/timecards?limit=25',
   benefits: '/api/adp/benefits?limit=25',
+  benefitPlans: '/api/benefits/plans?limit=100',
+  enrollmentPeriods: '/api/benefits/enrollment-periods?limit=100',
+  employeeEnrollments: '/api/benefits/employee-enrollments?limit=100',
+  lifeEvents: '/api/benefits/life-events?limit=100',
   pto: '/api/adp/pto?limit=1000',
   absence: '/api/adp/absence?limit=1000',
   lifecycle: '/api/adp/lifecycle?limit=25',
@@ -101,7 +105,7 @@ const sectionEndpointKeys = {
   Positions: ['positions', 'workforceOpenPositions', 'workforceLookups'],
   Payroll: ['payroll', 'workers'],
   'Time & Attendance': ['timecards', 'workers'],
-  Benefits: ['benefits', 'workers'],
+  Benefits: ['benefits', 'benefitPlans', 'enrollmentPeriods', 'employeeEnrollments', 'lifeEvents', 'workers'],
   'PTO / Absence': ['pto', 'absence', 'workers'],
   'Hiring & Terminations': ['lifecycle', 'workers', 'positions', 'departments', 'workforceOpenPositions'],
   'Training / Compliance': ['training', 'workers'],
@@ -264,6 +268,46 @@ export async function postPtoAbsenceRequest(payload) {
 
 export async function postPtoAbsenceDecision(payload) {
   return postWorkflowCommit('/api/workforce/pto-absence/decision', payload);
+}
+
+export async function postBenefitPlanPreview(payload) {
+  return postWorkflowPreview('/api/benefits/plans/preview', payload);
+}
+
+export async function postBenefitPlanCommit(payload) {
+  return postWorkflowCommit('/api/benefits/plans/commit', payload);
+}
+
+export async function postEnrollmentPeriodPreview(payload) {
+  return postWorkflowPreview('/api/benefits/enrollment-periods/preview', payload);
+}
+
+export async function postEnrollmentPeriodCommit(payload) {
+  return postWorkflowCommit('/api/benefits/enrollment-periods/commit', payload);
+}
+
+export async function postEmployeeEnrollmentPreview(payload) {
+  return postWorkflowPreview('/api/benefits/employee-enrollments/preview', payload);
+}
+
+export async function postEmployeeEnrollmentCommit(payload) {
+  return postWorkflowCommit('/api/benefits/employee-enrollments/commit', payload);
+}
+
+export async function postLifeEventPreview(payload) {
+  return postWorkflowPreview('/api/benefits/life-events/preview', payload);
+}
+
+export async function postLifeEventCommit(payload) {
+  return postWorkflowCommit('/api/benefits/life-events/commit', payload);
+}
+
+export async function postLifeEventApprove(eventId, payload) {
+  return postWorkflowCommit(`/api/benefits/life-events/${encodeURIComponent(eventId)}/approve`, payload);
+}
+
+export async function postLifeEventDeny(eventId, payload) {
+  return postWorkflowCommit(`/api/benefits/life-events/${encodeURIComponent(eventId)}/deny`, payload);
 }
 
 export async function getWorkerAssignmentContext(workerId) {

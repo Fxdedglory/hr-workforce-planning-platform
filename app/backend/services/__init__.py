@@ -1,11 +1,25 @@
 """Service-layer foundations for HR workforce simulator operations."""
 
 from .continuous_service import ContinuousService
+from .benefits_service import BenefitsWorkflowService
 from .export_service import ExportService
 from .generator_gateway import GeneratorGateway
 from .models import (
     AffectedEntityRef,
+    BenefitLifeEventDecisionRequest,
+    BenefitLifeEventPreview,
+    BenefitLifeEventRequest,
+    BenefitLifeEventResult,
+    BenefitPlanPreview,
+    BenefitPlanRequest,
+    BenefitPlanResult,
     ContinuousOptions,
+    EmployeeEnrollmentPreview,
+    EmployeeEnrollmentRequest,
+    EmployeeEnrollmentResult,
+    EnrollmentPeriodPreview,
+    EnrollmentPeriodRequest,
+    EnrollmentPeriodResult,
     OperationContext,
     OperationResult,
     PositionStaffingPreview,
@@ -38,8 +52,22 @@ from .workforce_workflows import WorkforceContextNotFoundError, WorkforceWorkflo
 
 __all__ = [
     "AffectedEntityRef",
+    "BenefitLifeEventDecisionRequest",
+    "BenefitLifeEventPreview",
+    "BenefitLifeEventRequest",
+    "BenefitLifeEventResult",
+    "BenefitPlanPreview",
+    "BenefitPlanRequest",
+    "BenefitPlanResult",
+    "BenefitsWorkflowService",
     "ContinuousOptions",
     "ContinuousService",
+    "EmployeeEnrollmentPreview",
+    "EmployeeEnrollmentRequest",
+    "EmployeeEnrollmentResult",
+    "EnrollmentPeriodPreview",
+    "EnrollmentPeriodRequest",
+    "EnrollmentPeriodResult",
     "ExportService",
     "GeneratorGateway",
     "InMemoryWorkforceBatchRepository",

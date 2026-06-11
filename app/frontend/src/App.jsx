@@ -6,7 +6,17 @@ import {
   loadCriticalSimulatorData,
   loadDashboardDetailData,
   loadSectionData,
+  postBenefitPlanCommit,
+  postBenefitPlanPreview,
+  postEmployeeEnrollmentCommit,
+  postEmployeeEnrollmentPreview,
+  postEnrollmentPeriodCommit,
+  postEnrollmentPeriodPreview,
   postGenerationAction,
+  postLifeEventApprove,
+  postLifeEventCommit,
+  postLifeEventDeny,
+  postLifeEventPreview,
   postPositionStaffingCommit,
   postPositionStaffingPreview,
   postPtoAbsenceDecision,
@@ -108,6 +118,383 @@ const sectionDescriptions = {
   'Plan vs Actual': 'Variance bridge between workforce source actuals and plan lines.',
   'Reports / Exports': 'Export center for source data batches and reporting files.',
   Administration: 'Readiness, API/storage status, guarded controls, and runtime details.',
+};
+
+const actionFormSpecs = {
+  'dashboard.exportReport': {
+    page: 'Dashboard',
+    buttonLabel: 'Export Report',
+    modalTitle: 'Export Dashboard Report',
+    missingReason: 'No scoped dashboard-report export workflow exists. The supported guarded export writes the full source batch from Reports / Exports.',
+    fields: [
+      ['report_type', 'Report type', 'select', true, ['Dashboard summary', 'Readiness snapshot', 'Workforce KPI pack'], 'export request.report_type', 'Requires scoped report template support.'],
+      ['reporting_period', 'Reporting period', 'month', true, [], 'export request.period', 'Required once scoped reports exist.'],
+      ['format', 'Format', 'select', true, ['PDF', 'CSV', 'XLSX'], 'export request.format', 'Requires approved template format.'],
+      ['notes', 'Notes', 'textarea', false, [], 'export request.notes', 'Requires export request metadata.'],
+    ],
+  },
+  'employee.add': {
+    page: 'Dashboard / Workers',
+    buttonLabel: 'Add Employee',
+    modalTitle: 'Add Employee',
+    missingReason: 'Generic employee creation is not implemented. Persisted hiring must use Positions > Staff position so worker, assignment, position, and audit rows stay consistent.',
+    fields: [
+      ['position_id', 'Open position', 'text', true, [], 'adp_positions.position_id', 'Must reference an open position and use the staffing workflow.'],
+      ['worker_display_name', 'Employee name', 'text', true, [], 'adp_workers.worker_display_name', 'Required by staffing workflow.'],
+      ['employee_type', 'Employee type', 'select', true, ['regular_full_time', 'regular_part_time', 'temporary'], 'adp_workers.employee_type', 'Must be supported source value.'],
+      ['worker_type', 'Worker type', 'select', true, ['employee', 'contractor'], 'adp_workers.worker_type', 'Required by worker source row.'],
+      ['home_country', 'Home country', 'text', true, [], 'adp_workers.home_country', 'Required by worker source row.'],
+      ['effective_date', 'Effective date', 'date', true, [], 'adp_worker_assignments.effective_start_date', 'Must be ISO date.'],
+    ],
+  },
+  'departments.add': {
+    page: 'Departments',
+    buttonLabel: 'Add Department',
+    modalTitle: 'Add Department',
+    missingReason: 'No department creation workflow exists for adp_departments, and adding departments requires approved company/site/budget validation.',
+    fields: [
+      ['department_name', 'Department name', 'text', true, [], 'adp_departments.department_name', 'Requires unique department validation.'],
+      ['company_id', 'Company', 'text', true, [], 'adp_departments.company_id', 'Must match adp_companies.company_id.'],
+      ['site_id', 'Primary site', 'text', true, [], 'adp_sites.site_id', 'Must match adp_sites.site_id.'],
+      ['manager_worker_id', 'Manager worker', 'text', false, [], 'adp_departments.manager_worker_id', 'Must match active adp_workers row if supplied.'],
+      ['notes', 'Notes', 'textarea', false, [], 'workforce_operations.metadata.notes', 'Requires department audit workflow.'],
+    ],
+  },
+  'positions.add': {
+    page: 'Positions',
+    buttonLabel: 'Add Position',
+    modalTitle: 'Add Position',
+    missingReason: 'No standalone position/requisition creation workflow exists. Existing safe hiring starts from an already-open adp_positions row.',
+    fields: [
+      ['position_title', 'Position title', 'text', true, [], 'adp_positions.position_title', 'Requires position creation workflow.'],
+      ['department_id', 'Department', 'text', true, [], 'adp_positions.department_id', 'Must match adp_departments.'],
+      ['site_id', 'Site', 'text', true, [], 'adp_positions.site_id', 'Must match adp_sites.'],
+      ['job_profile_id', 'Job profile', 'text', true, [], 'adp_positions.job_profile_id', 'Must match adp_job_profiles.'],
+      ['planned_start_date', 'Target start date', 'date', true, [], 'adp_positions.effective_start_date', 'Must be ISO date.'],
+      ['planned_fte', 'Planned FTE', 'number', true, [], 'adp_positions.fte', 'Must be greater than 0.'],
+    ],
+  },
+  'positions.rowAction': {
+    page: 'Positions',
+    buttonLabel: 'View',
+    modalTitle: 'Position Detail Action',
+    missingReason: 'Filled and inactive position row actions are read-only. The only supported mutation on this page is guarded staffing for open positions.',
+    fields: [
+      ['position_id', 'Position ID', 'text', true, [], 'adp_positions.position_id', 'Read-only position context.'],
+      ['position_status', 'Position status', 'text', true, [], 'adp_positions.position_status', 'Read-only source status.'],
+      ['department_id', 'Department', 'text', false, [], 'adp_positions.department_id', 'Read-only source context.'],
+      ['notes', 'Action notes', 'textarea', false, [], 'missing position_actions.notes', 'Requires approved position action workflow.'],
+    ],
+  },
+  'payroll.run': {
+    page: 'Payroll',
+    buttonLabel: 'Run Payroll',
+    modalTitle: 'Run Payroll',
+    missingReason: 'No safe payroll-run workflow exists for adp_payroll_runs, adp_pay_statements, earnings, deductions, taxes, and lines. Existing payroll data is generated by simulator runs.',
+    fields: [
+      ['payroll_period', 'Payroll period', 'month', true, [], 'adp_payroll_runs.period_start_date / period_end_date', 'Requires approved pay calendar logic.'],
+      ['pay_date', 'Pay date', 'date', true, [], 'adp_payroll_runs.check_date', 'Must align to pay calendar.'],
+      ['employee_scope', 'Employee scope', 'select', true, ['All active employees', 'Department', 'Selected employees'], 'adp_pay_statements.worker_id', 'Requires approved scope selection.'],
+      ['notes', 'Notes', 'textarea', false, [], 'workforce_operations.metadata.notes', 'Requires payroll run audit workflow.'],
+    ],
+  },
+  'payroll.export': {
+    page: 'Payroll',
+    buttonLabel: 'Export Payroll',
+    modalTitle: 'Export Payroll',
+    missingReason: 'No payroll-only export workflow exists. Use Reports / Exports > Create fresh export for the supported full source-data batch.',
+    fields: [
+      ['pay_period', 'Pay period', 'month', true, [], 'adp_payroll_runs.period_end_date', 'Requires scoped payroll export.'],
+      ['format', 'Format', 'select', true, ['CSV', 'XLSX'], 'export template.format', 'Requires scoped payroll template support.'],
+      ['include_lines', 'Include pay lines', 'checkbox', false, [], 'adp_pay_statement_lines', 'Requires scoped export file selection.'],
+    ],
+  },
+  'payroll.rowAction': {
+    page: 'Payroll',
+    buttonLabel: 'View',
+    modalTitle: 'Payroll Run Detail Action',
+    missingReason: 'Payroll run row actions are read-only. No payroll reversal, approval, or pay-run mutation workflow exists.',
+    fields: [
+      ['payroll_run_id', 'Payroll run ID', 'text', true, [], 'adp_payroll_runs.payroll_run_id', 'Read-only pay-run context.'],
+      ['pay_period', 'Pay period', 'text', true, [], 'adp_payroll_runs.period_start_date / period_end_date', 'Read-only source period.'],
+      ['run_status', 'Run status', 'text', false, [], 'adp_payroll_runs.run_status', 'Read-only source status.'],
+      ['notes', 'Action notes', 'textarea', false, [], 'missing payroll_actions.notes', 'Requires approved payroll action workflow.'],
+    ],
+  },
+  'time.calendar': {
+    page: 'Time & Attendance',
+    buttonLabel: 'View Calendar',
+    modalTitle: 'View Attendance Calendar',
+    missingReason: 'Calendar persistence is not required; this is a read-only planning view. No calendar-write endpoint exists for adp_timecards or adp_shift_schedules.',
+    fields: [
+      ['calendar_period', 'Calendar period', 'month', true, [], 'adp_timecards.period_start_date / period_end_date', 'Read-only filter only.'],
+      ['employee_scope', 'Employee scope', 'select', true, ['All employees', 'Department', 'Selected employee'], 'adp_timecards.worker_id', 'Read-only filter only.'],
+      ['detail_level', 'Detail level', 'select', true, ['Summary', 'Timecards', 'Attendance events'], 'adp_timecards / adp_attendance_events', 'Read-only filter only.'],
+    ],
+  },
+  'time.approve': {
+    page: 'Time & Attendance',
+    buttonLabel: 'Approve Timesheets',
+    modalTitle: 'Approve Timesheets',
+    missingReason: 'No safe timecard approval workflow exists for adp_timecards approval_status updates and audit metadata.',
+    fields: [
+      ['pay_period', 'Pay period', 'month', true, [], 'adp_timecards.period_end_date', 'Requires pay-period validation.'],
+      ['employee_scope', 'Employee scope', 'select', true, ['Pending only', 'Department', 'Selected employees'], 'adp_timecards.worker_id', 'Requires approved employee scope.'],
+      ['approval_date', 'Approval date', 'date', true, [], 'adp_timecards.approval_status metadata', 'Must be ISO date.'],
+      ['notes', 'Notes', 'textarea', false, [], 'workforce_operations.metadata.notes', 'Requires time approval audit workflow.'],
+    ],
+  },
+  'benefits.openEnrollment': {
+    page: 'Benefits',
+    buttonLabel: 'Open Enrollment',
+    modalTitle: 'Open Enrollment',
+    missingReason: 'This action is implemented through the dedicated Open Enrollment Period preview and save workflow modal.',
+    fields: [
+      ['enrollment_period_name', 'Enrollment period name', 'text', true, [], 'enrollment_periods.enrollment_period_name', 'Required.'],
+      ['plan_year', 'Plan year', 'text', true, [], 'enrollment_periods.plan_year', 'Required.'],
+      ['enrollment_start_date', 'Start date', 'date', true, [], 'enrollment_periods.enrollment_start_date', 'Must be ISO date.'],
+      ['enrollment_end_date', 'End date', 'date', true, [], 'enrollment_periods.enrollment_end_date', 'Must be after start date.'],
+      ['coverage_effective_date', 'Coverage effective date', 'date', true, [], 'enrollment_periods.coverage_effective_date', 'Must be on or after end date.'],
+      ['eligible_plan_ids', 'Eligible plans', 'text', true, [], 'enrollment_periods.eligible_plan_ids', 'Must reference Active or Pending benefit plans.'],
+    ],
+  },
+  'benefits.addPlan': {
+    page: 'Benefits',
+    buttonLabel: 'Add Plan',
+    modalTitle: 'Add Benefit Plan',
+    missingReason: 'This action is implemented through the dedicated Benefit Plan Master preview and save workflow modal.',
+    fields: [
+      ['plan_name', 'Plan name', 'text', true, [], 'benefit_plans.plan_name', 'Required.'],
+      ['plan_type', 'Plan type', 'select', true, ['Medical', 'Dental', 'Vision', 'Retirement', 'Life', 'FSA'], 'benefit_plans.plan_type', 'Required.'],
+      ['carrier_name', 'Carrier / provider', 'text', true, [], 'benefit_plans.carrier_name', 'Required.'],
+      ['plan_year_start', 'Plan year start', 'date', true, [], 'benefit_plans.plan_year_start', 'Must be ISO date.'],
+      ['plan_year_end', 'Plan year end', 'date', true, [], 'benefit_plans.plan_year_end', 'Must be after plan year start.'],
+      ['status', 'Status', 'select', true, ['Pending', 'Active', 'Inactive'], 'benefit_plans.status', 'Must be Active, Inactive, or Pending.'],
+    ],
+  },
+  'hiring.openRequisition': {
+    page: 'Hiring & Terminations',
+    buttonLabel: 'Open Requisition',
+    modalTitle: 'Open Requisition',
+    missingReason: 'No requisition/position creation workflow exists. Existing hiring workflow safely staffs an already-open adp_positions row.',
+    fields: [
+      ['position_title', 'Position title', 'text', true, [], 'adp_positions.position_title', 'Requires approved position creation workflow.'],
+      ['department', 'Department', 'text', true, [], 'adp_positions.department_id', 'Must match adp_departments.'],
+      ['site', 'Site', 'text', true, [], 'adp_positions.site_id', 'Must match adp_sites.'],
+      ['job_profile', 'Job profile', 'text', true, [], 'adp_positions.job_profile_id', 'Must match adp_job_profiles.'],
+      ['target_start_date', 'Target start date', 'date', true, [], 'adp_positions.effective_start_date', 'Must be ISO date.'],
+      ['planned_fte', 'Planned FTE', 'number', true, [], 'adp_positions.fte', 'Must be greater than 0.'],
+      ['salary_range', 'Salary range', 'text', false, [], 'adp_job_profiles.rate_min/rate_max', 'Job profile owns compensation range.'],
+      ['notes', 'Notes', 'textarea', false, [], 'workforce_operations.metadata.notes', 'Requires requisition audit workflow.'],
+    ],
+  },
+  'hiring.viewRequisition': {
+    page: 'Hiring & Terminations',
+    buttonLabel: 'View',
+    modalTitle: 'Requisition Detail',
+    missingReason: 'Requisition detail is derived from open positions. There is no requisition-detail mutation table.',
+    fields: [
+      ['position_id', 'Position ID', 'text', true, [], 'adp_positions.position_id', 'Read-only source context.'],
+      ['stage', 'Pipeline stage', 'text', false, [], 'derived pipeline stage', 'Derived from open-position status.'],
+      ['notes', 'Review notes', 'textarea', false, [], 'missing requisition notes table', 'No requisition notes workflow exists.'],
+    ],
+  },
+  'training.addCourse': {
+    page: 'Training / Compliance',
+    buttonLabel: 'Add Course',
+    modalTitle: 'Add Training Course',
+    missingReason: 'No training course master table exists. adp_training_records stores worker completion rows and must not be used as a course catalog.',
+    fields: [
+      ['course_name', 'Course name', 'text', true, [], 'missing training_courses.course_name', 'Requires course catalog table.'],
+      ['course_type', 'Course type', 'select', true, ['Compliance', 'Development', 'Safety', 'Policy'], 'missing training_courses.course_type', 'Requires course taxonomy.'],
+      ['required_for_role', 'Required for role', 'text', false, [], 'missing training_courses.required_for_role', 'Requires role/course mapping.'],
+      ['expiration_period', 'Expiration period', 'select', true, ['None', 'Annual', 'Two years', 'Three years'], 'missing training_courses.expiration_period', 'Requires course lifecycle rules.'],
+      ['notes', 'Notes', 'textarea', false, [], 'missing training_courses.notes', 'Requires course audit workflow.'],
+    ],
+  },
+  'training.sendReminder': {
+    page: 'Training / Compliance',
+    buttonLabel: 'Send Reminder',
+    modalTitle: 'Send Training Reminder',
+    missingReason: 'No notification/reminder delivery workflow exists. Training records are source facts, not outbound message requests.',
+    fields: [
+      ['course', 'Course', 'text', true, [], 'adp_training_records.course_name', 'Read-only course context.'],
+      ['employee_scope', 'Employee scope', 'select', true, ['Overdue employees', 'Upcoming deadline', 'Selected department'], 'adp_training_records.worker_id', 'Requires notification recipient workflow.'],
+      ['reminder_message', 'Reminder message', 'textarea', true, [], 'missing notifications.message', 'Requires notification delivery backend.'],
+    ],
+  },
+  'headcount.submit': {
+    page: 'Headcount Planning',
+    buttonLabel: 'Submit for Approval',
+    modalTitle: 'Submit Headcount Plan',
+    missingReason: 'No Adaptive write/approval workflow exists. adaptive_headcount_plan rows are generated/read-only in this simulator.',
+    fields: [
+      ['plan_version', 'Plan version', 'text', true, [], 'adaptive_versions.version_id', 'Requires Adaptive write workflow.'],
+      ['approval_group', 'Approval group', 'select', true, ['Finance', 'Executive team', 'HR leadership'], 'missing approvals.approval_group', 'Requires approval model.'],
+      ['submission_notes', 'Submission notes', 'textarea', false, [], 'missing approvals.notes', 'Requires approval audit workflow.'],
+    ],
+  },
+  'headcount.export': {
+    page: 'Headcount Planning',
+    buttonLabel: 'Export Plan',
+    modalTitle: 'Export Headcount Plan',
+    missingReason: 'No headcount-only export endpoint exists. Reports / Exports can create a guarded full source export batch.',
+    fields: [
+      ['scenario', 'Scenario', 'text', true, [], 'adaptive_headcount_plan.scenario_id', 'Requires scoped export template.'],
+      ['format', 'Format', 'select', true, ['CSV', 'XLSX'], 'export template.format', 'Requires scoped planning export template.'],
+    ],
+  },
+  'labor.updateBudget': {
+    page: 'Labor Budget',
+    buttonLabel: 'Update Budget',
+    modalTitle: 'Update Labor Budget',
+    missingReason: 'No Adaptive budget write workflow exists. adaptive_labor_budget rows are generated/read-only in this simulator.',
+    fields: [
+      ['department', 'Department', 'text', true, [], 'adaptive_labor_budget.adaptive_department_id', 'Must match Adaptive department.'],
+      ['planning_period', 'Planning period', 'month', true, [], 'adaptive_labor_budget.planning_period_id', 'Requires Adaptive period validation.'],
+      ['budget_amount', 'Budget amount', 'number', true, [], 'adaptive_labor_budget.labor_budget_amount', 'Must be non-negative currency.'],
+      ['notes', 'Notes', 'textarea', false, [], 'missing budget adjustment notes', 'Requires budget audit workflow.'],
+    ],
+  },
+  'labor.downloadReport': {
+    page: 'Labor Budget',
+    buttonLabel: 'Download Report',
+    modalTitle: 'Download Labor Budget Report',
+    missingReason: 'No labor-budget-only download endpoint exists. Use Reports / Exports for the guarded full source export batch.',
+    fields: [
+      ['report_period', 'Report period', 'month', true, [], 'adaptive_labor_budget.planning_period_id', 'Requires scoped report export.'],
+      ['format', 'Format', 'select', true, ['PDF', 'CSV', 'XLSX'], 'export template.format', 'Requires scoped report template.'],
+    ],
+  },
+  'forecast.newScenario': {
+    page: 'Forecast Scenarios',
+    buttonLabel: 'New Scenario',
+    modalTitle: 'New Forecast Scenario',
+    missingReason: 'No Adaptive scenario creation workflow exists. adaptive_scenarios rows are generated/read-only in this simulator.',
+    fields: [
+      ['scenario_name', 'Scenario name', 'text', true, [], 'adaptive_scenarios.scenario_name', 'Requires unique scenario validation.'],
+      ['baseline_scenario', 'Baseline scenario', 'text', true, [], 'adaptive_scenarios.baseline_scenario_id', 'Must match existing scenario.'],
+      ['growth_assumption', 'Growth assumption', 'number', true, [], 'adaptive_workforce_plan_lines.assumption', 'Requires Adaptive planning write workflow.'],
+      ['notes', 'Notes', 'textarea', false, [], 'adaptive_scenarios.description', 'Requires scenario audit workflow.'],
+    ],
+  },
+  'planActual.export': {
+    page: 'Plan vs Actual',
+    buttonLabel: 'Export',
+    modalTitle: 'Export Plan vs Actual',
+    missingReason: 'No plan-vs-actual-only export endpoint exists. Reports / Exports can create a guarded full source export batch.',
+    fields: [
+      ['period_range', 'Period range', 'text', true, [], 'adaptive_plan_actual_bridge.planning_period_id', 'Requires scoped report template.'],
+      ['department_scope', 'Department scope', 'text', false, [], 'adaptive_plan_actual_bridge.source_department_id', 'Requires scoped report filters.'],
+      ['format', 'Format', 'select', true, ['CSV', 'XLSX'], 'export template.format', 'Requires scoped export template.'],
+    ],
+  },
+  'exports.custom': {
+    page: 'Reports / Exports',
+    buttonLabel: 'Custom Export',
+    modalTitle: 'Custom Export',
+    missingReason: 'No generic export builder exists. The supported export action creates a guarded full source-data batch from current CSV/JSON data.',
+    fields: [
+      ['dataset_scope', 'Dataset scope', 'select', true, ['All source tables', 'Workforce', 'Payroll', 'Planning'], 'export manifest.files', 'Requires scoped export builder.'],
+      ['format', 'Format', 'select', true, ['CSV', 'JSON', 'Parquet'], 'export manifest.format', 'Requires format-specific export builder.'],
+      ['notes', 'Notes', 'textarea', false, [], 'export request notes', 'Requires export request metadata.'],
+    ],
+  },
+  'exports.templateDownload': {
+    page: 'Reports / Exports',
+    buttonLabel: 'Download',
+    modalTitle: 'Download Export Template',
+    missingReason: 'Template downloads are not individually materialized. Use Create fresh export for the supported guarded source-data batch.',
+    fields: [
+      ['template_name', 'Template name', 'text', true, [], 'export templates.title', 'Read-only template context.'],
+      ['source_table', 'Source table', 'text', true, [], 'export templates.source', 'Read-only template context.'],
+      ['format', 'Format', 'text', true, [], 'export templates.format', 'Requires physical template download workflow.'],
+    ],
+  },
+  'admin.addUser': {
+    page: 'Administration',
+    buttonLabel: 'Add User',
+    modalTitle: 'Add User',
+    missingReason: 'HRIS auth/RBAC is out of scope. No local user table or invite workflow exists; portfolio sign-in remains the boundary.',
+    fields: [
+      ['display_name', 'Display name', 'text', true, [], 'missing users.display_name', 'Requires approved auth/RBAC plan.'],
+      ['email', 'Email', 'email', true, [], 'missing users.email', 'Requires identity provider integration.'],
+      ['role', 'Role', 'select', true, ['HR Administrator', 'Workforce Planner', 'Payroll Reviewer'], 'missing user_roles.role_id', 'Requires RBAC model.'],
+    ],
+  },
+  'admin.editRole': {
+    page: 'Administration',
+    buttonLabel: 'Edit Role',
+    modalTitle: 'Edit Role',
+    missingReason: 'No RBAC role table or permission enforcement exists. Role cards are visual/read-only until a security plan is approved.',
+    fields: [
+      ['role_name', 'Role name', 'text', true, [], 'missing roles.role_name', 'Requires RBAC table.'],
+      ['permissions', 'Permissions', 'textarea', true, [], 'missing role_permissions.permissions', 'Requires permission model.'],
+    ],
+  },
+  'admin.saveSettings': {
+    page: 'Administration',
+    buttonLabel: 'Save Settings',
+    modalTitle: 'Save Settings',
+    missingReason: 'No settings persistence table exists. General settings are read from readiness, health, config, and metadata endpoints.',
+    fields: [
+      ['company_name', 'Company name', 'text', true, [], 'missing settings.company_name', 'Requires settings table/workflow.'],
+      ['environment_label', 'Environment label', 'text', true, [], 'missing settings.environment_label', 'Requires settings table/workflow.'],
+      ['notes', 'Change notes', 'textarea', false, [], 'missing settings_audit.notes', 'Requires settings audit workflow.'],
+    ],
+  },
+  'admin.saveNotifications': {
+    page: 'Administration',
+    buttonLabel: 'Save Settings',
+    modalTitle: 'Save Notification Settings',
+    missingReason: 'No notification preference table or delivery backend exists. Current notification preferences are visual-only.',
+    fields: [
+      ['readiness_warnings', 'Readiness warnings', 'checkbox', false, [], 'missing notification_preferences.readiness_warnings', 'Requires notification settings table.'],
+      ['export_completion', 'Export completion', 'checkbox', false, [], 'missing notification_preferences.export_completion', 'Requires notification settings table.'],
+      ['validation_failures', 'Validation failures', 'checkbox', false, [], 'missing notification_preferences.validation_failures', 'Requires notification settings table.'],
+    ],
+  },
+  'profile.myProfile': {
+    page: 'Profile menu',
+    buttonLabel: 'My Profile',
+    modalTitle: 'My Profile',
+    missingReason: 'Profile data is visual-only because HRIS auth/RBAC and local user profiles are out of scope.',
+    fields: [
+      ['display_name', 'Display name', 'text', true, [], 'missing user_profiles.display_name', 'Requires user profile table.'],
+      ['email', 'Email', 'email', true, [], 'missing user_profiles.email', 'Requires auth identity.'],
+      ['title', 'Title', 'text', false, [], 'missing user_profiles.title', 'Requires user profile table.'],
+    ],
+  },
+  'profile.accountSettings': {
+    page: 'Profile menu',
+    buttonLabel: 'Account Settings',
+    modalTitle: 'Account Settings',
+    missingReason: 'Account settings require auth/RBAC and identity-provider integration, which are explicitly out of scope.',
+    fields: [
+      ['timezone', 'Timezone', 'text', true, [], 'missing account_settings.timezone', 'Requires account settings table.'],
+      ['email_notifications', 'Email notifications', 'checkbox', false, [], 'missing account_settings.email_notifications', 'Requires notification preferences table.'],
+    ],
+  },
+  'profile.signOut': {
+    page: 'Profile menu',
+    buttonLabel: 'Sign Out',
+    modalTitle: 'Sign Out',
+    missingReason: 'Sign out is unavailable because standalone HRIS auth is not implemented. Portfolio-level sign-in remains outside this app boundary.',
+    fields: [
+      ['session', 'Session', 'text', false, [], 'missing auth_sessions.session_id', 'Requires auth session backend.'],
+    ],
+  },
+  'notifications.manage': {
+    page: 'Notification popover',
+    buttonLabel: 'Manage Notifications',
+    modalTitle: 'Manage Notifications',
+    missingReason: 'Notification preferences have no persistence table or delivery workflow. Current notifications are derived from readiness and run metadata.',
+    fields: [
+      ['readiness_alerts', 'Readiness alerts', 'checkbox', false, [], 'missing notification_preferences.readiness_alerts', 'Requires notification settings table.'],
+      ['export_alerts', 'Export alerts', 'checkbox', false, [], 'missing notification_preferences.export_alerts', 'Requires notification settings table.'],
+      ['lifecycle_alerts', 'Lifecycle alerts', 'checkbox', false, [], 'missing notification_preferences.lifecycle_alerts', 'Requires notification settings table.'],
+    ],
+  },
 };
 
 const tableColumns = {
@@ -458,6 +845,14 @@ function todayIsoDate() {
   return date.toISOString().slice(0, 10);
 }
 
+function addDaysIsoDate(value, days) {
+  const date = value ? new Date(`${value}T00:00:00`) : new Date();
+  if (Number.isNaN(date.getTime())) return todayIsoDate();
+  date.setDate(date.getDate() + days);
+  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+  return date.toISOString().slice(0, 10);
+}
+
 function createDefaultStaffingForm() {
   return {
     worker_display_name: '',
@@ -534,6 +929,170 @@ function createDefaultPtoDecisionForm() {
   };
 }
 
+function createDefaultBenefitPlanForm() {
+  const planYear = new Date().getFullYear() + 1;
+  return {
+    plan_name: '',
+    plan_type: 'Medical',
+    carrier_name: '',
+    plan_year_start: `${planYear}-01-01`,
+    plan_year_end: `${planYear}-12-31`,
+    enrollment_type: 'open_enrollment',
+    employee_monthly_premium_employee_only: '0',
+    employee_monthly_premium_family: '0',
+    employer_monthly_contribution_employee_only: '0',
+    employer_monthly_contribution_family: '0',
+    deduction_frequency: 'biweekly',
+    pre_tax_eligible: true,
+    waiting_period: '30 days',
+    eligibility_groups: 'All active employees',
+    status: 'Pending',
+  };
+}
+
+function createDefaultBenefitPlanState() {
+  return {
+    isOpen: false,
+    form: createDefaultBenefitPlanForm(),
+    preview: null,
+    result: null,
+    message: '',
+    error: '',
+    isPreviewing: false,
+    isCommitting: false,
+  };
+}
+
+function activeOrPendingBenefitPlans(planRows) {
+  return planRows.filter((plan) => ['active', 'pending'].includes(normalizeText(plan.status)));
+}
+
+function createDefaultEnrollmentPeriodForm(planRows = []) {
+  const planYear = new Date().getFullYear() + 1;
+  const selectablePlans = activeOrPendingBenefitPlans(planRows);
+  return {
+    enrollment_period_name: `${planYear} Open Enrollment`,
+    plan_year: String(planYear),
+    enrollment_start_date: `${planYear - 1}-11-01`,
+    enrollment_end_date: `${planYear - 1}-11-15`,
+    coverage_effective_date: `${planYear}-01-01`,
+    eligible_plan_ids: selectablePlans.slice(0, 3).map((plan) => plan.plan_id).filter(Boolean),
+    eligible_employee_scope: 'All active employees',
+    allow_waiver: true,
+    require_re_enrollment: true,
+    communication_date: todayIsoDate(),
+    status: 'Draft',
+  };
+}
+
+function createDefaultEnrollmentPeriodState(planRows = []) {
+  return {
+    isOpen: false,
+    form: createDefaultEnrollmentPeriodForm(planRows),
+    preview: null,
+    result: null,
+    message: '',
+    error: '',
+    isPreviewing: false,
+    isCommitting: false,
+  };
+}
+
+function selectableEnrollmentPeriods(periodRows) {
+  return periodRows.filter((period) => ['draft', 'open'].includes(normalizeText(period.status)));
+}
+
+function planIdsFromPeriod(period) {
+  return String(period?.eligible_plan_ids || '').split('|').filter(Boolean);
+}
+
+function employeeEnrollmentCostForPlan(plan, coverageTier, waiverSelected) {
+  if (!plan || waiverSelected) return '0';
+  const normalizedTier = normalizeText(coverageTier);
+  if (normalizedTier.includes('family') || normalizedTier.includes('spouse') || normalizedTier.includes('child')) {
+    return plan.employee_monthly_premium_family || plan.employee_monthly_premium_employee_only || '0';
+  }
+  return plan.employee_monthly_premium_employee_only || '0';
+}
+
+function createDefaultEmployeeEnrollmentForm(workers = [], periodRows = [], planRows = []) {
+  const activeWorkers = workers.filter((worker) => normalizeText(worker.current_status) === 'active');
+  const periods = selectableEnrollmentPeriods(periodRows);
+  const period = periods.find((row) => normalizeText(row.status) === 'open') || periods[0] || {};
+  const periodPlanIds = new Set(planIdsFromPeriod(period));
+  const plans = activeOrPendingBenefitPlans(planRows);
+  const plan = plans.find((row) => periodPlanIds.has(row.plan_id)) || plans[0] || {};
+  return {
+    worker_id: activeWorkers[0]?.worker_id || '',
+    enrollment_period_id: period.enrollment_period_id || '',
+    plan_id: plan.plan_id || '',
+    coverage_tier: 'Employee Only',
+    waiver_selected: false,
+    dependent_count: '0',
+    per_paycheck_cost: plan.employee_monthly_premium_employee_only || '0',
+    effective_date: period.coverage_effective_date || todayIsoDate(),
+    election_status: normalizeText(period.status) === 'open' ? 'Submitted' : 'Draft',
+    notes: '',
+  };
+}
+
+function createDefaultEmployeeEnrollmentState(workers = [], periodRows = [], planRows = []) {
+  return {
+    isOpen: false,
+    form: createDefaultEmployeeEnrollmentForm(workers, periodRows, planRows),
+    preview: null,
+    result: null,
+    message: '',
+    error: '',
+    isPreviewing: false,
+    isCommitting: false,
+  };
+}
+
+function createDefaultLifeEventForm(workers = [], planRows = []) {
+  const activeWorkers = workers.filter((worker) => normalizeText(worker.current_status) === 'active');
+  const eventDate = todayIsoDate();
+  return {
+    worker_id: activeWorkers[0]?.worker_id || '',
+    life_event_type: 'Marriage',
+    event_date: eventDate,
+    affected_plan_ids: activeOrPendingBenefitPlans(planRows).slice(0, 3).map((plan) => plan.plan_id).filter(Boolean),
+    supporting_document_ref: '',
+    notes: '',
+    verification_status: 'Submitted',
+    special_enrollment_deadline: addDaysIsoDate(eventDate, 30),
+  };
+}
+
+function createDefaultLifeEventState(workers = [], planRows = []) {
+  return {
+    isOpen: false,
+    form: createDefaultLifeEventForm(workers, planRows),
+    preview: null,
+    result: null,
+    message: '',
+    error: '',
+    isPreviewing: false,
+    isCommitting: false,
+  };
+}
+
+function createDefaultLifeEventDecisionState() {
+  return {
+    isOpen: false,
+    decision: '',
+    event: null,
+    form: {
+      decision_notes: '',
+      supporting_document_ref: '',
+    },
+    result: null,
+    message: '',
+    error: '',
+    isSaving: false,
+  };
+}
+
 function makePtoAbsenceRequestPayload(form) {
   return {
     worker_id: form.worker_id,
@@ -555,6 +1114,82 @@ function makePtoAbsenceDecisionPayload(absenceRequest, form, decision) {
     decision,
     decision_date: form.decision_date,
     decision_notes: form.decision_notes,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeBenefitPlanPayload(form) {
+  return {
+    plan_name: form.plan_name,
+    plan_type: form.plan_type,
+    carrier_name: form.carrier_name,
+    plan_year_start: form.plan_year_start,
+    plan_year_end: form.plan_year_end,
+    enrollment_type: form.enrollment_type,
+    employee_monthly_premium_employee_only: form.employee_monthly_premium_employee_only,
+    employee_monthly_premium_family: form.employee_monthly_premium_family,
+    employer_monthly_contribution_employee_only: form.employer_monthly_contribution_employee_only,
+    employer_monthly_contribution_family: form.employer_monthly_contribution_family,
+    deduction_frequency: form.deduction_frequency,
+    pre_tax_eligible: Boolean(form.pre_tax_eligible),
+    waiting_period: form.waiting_period,
+    eligibility_groups: form.eligibility_groups,
+    status: form.status,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeEnrollmentPeriodPayload(form) {
+  return {
+    enrollment_period_name: form.enrollment_period_name,
+    plan_year: form.plan_year,
+    enrollment_start_date: form.enrollment_start_date,
+    enrollment_end_date: form.enrollment_end_date,
+    coverage_effective_date: form.coverage_effective_date,
+    eligible_plan_ids: form.eligible_plan_ids || [],
+    eligible_employee_scope: form.eligible_employee_scope,
+    allow_waiver: Boolean(form.allow_waiver),
+    require_re_enrollment: Boolean(form.require_re_enrollment),
+    communication_date: form.communication_date,
+    status: form.status,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeEmployeeEnrollmentPayload(form) {
+  return {
+    worker_id: form.worker_id,
+    enrollment_period_id: form.enrollment_period_id,
+    plan_id: form.plan_id,
+    coverage_tier: form.coverage_tier,
+    waiver_selected: Boolean(form.waiver_selected),
+    dependent_count: form.dependent_count,
+    per_paycheck_cost: form.per_paycheck_cost,
+    effective_date: form.effective_date,
+    election_status: form.election_status,
+    notes: form.notes,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeLifeEventPayload(form) {
+  return {
+    worker_id: form.worker_id,
+    life_event_type: form.life_event_type,
+    event_date: form.event_date,
+    affected_plan_ids: form.affected_plan_ids || [],
+    supporting_document_ref: form.supporting_document_ref,
+    notes: form.notes,
+    verification_status: form.verification_status,
+    special_enrollment_deadline: form.special_enrollment_deadline,
     trigger: 'human_admin',
     source: 'frontend',
     actor_label: 'local reviewer',
@@ -894,10 +1529,10 @@ function EmployeeIdentity({ worker }) {
   );
 }
 
-function VisualRowAction({ label = 'Read-only row action' }) {
+function VisualRowAction({ label = 'View', onClick }) {
   return (
-    <button type="button" className="visual-row-action" disabled title={label} aria-label={label}>
-      Read-only
+    <button type="button" className="visual-row-action" onClick={onClick} title={label} aria-label={label}>
+      View
     </button>
   );
 }
@@ -1271,7 +1906,7 @@ function SearchShell() {
   );
 }
 
-function NotificationPopover({ items }) {
+function NotificationPopover({ items, onOpenAction }) {
   return (
     <div className="notification-popover">
       <div className="popover-heading">
@@ -1288,19 +1923,23 @@ function NotificationPopover({ items }) {
           <span>{item.time}</span>
         </div>
       ))}
+      <button type="button" className="popover-action-button" onClick={() => onOpenAction?.('notifications.manage')}>
+        Manage Notifications
+      </button>
     </div>
   );
 }
 
-function ProfileMenu() {
+function ProfileMenu({ onOpenAction }) {
   return (
     <div className="profile-popover">
       <div className="profile-summary">
         <strong>Jordan Ellis</strong>
         <span>admin@evergen.local</span>
       </div>
-      <button type="button" disabled title="Profile actions are read-only in this no-auth demo."><UtilityIcon name="user" /> My Profile (read-only)</button>
-      <button type="button" disabled title="Account settings require a future auth/RBAC plan."><UtilityIcon name="settings" /> Account Settings (read-only)</button>
+      <button type="button" onClick={() => onOpenAction?.('profile.myProfile')}><UtilityIcon name="user" /> My Profile</button>
+      <button type="button" onClick={() => onOpenAction?.('profile.accountSettings')}><UtilityIcon name="settings" /> Account Settings</button>
+      <button type="button" className="danger-action" onClick={() => onOpenAction?.('profile.signOut')}><UtilityIcon name="exports" /> Sign Out</button>
       <small>Profile actions are read-only because HRIS auth/RBAC is out of scope.</small>
     </div>
   );
@@ -1315,6 +1954,7 @@ function AppTopbar({
   profileOpen,
   onToggleNotifications,
   onToggleProfile,
+  onOpenAction,
 }) {
   const notificationItems = buildNotificationItems(readiness, data, loadState);
   return (
@@ -1337,7 +1977,7 @@ function AppTopbar({
             <UtilityIcon name="bell" />
             <span className="notification-indicator" />
           </button>
-          {notificationOpen && <NotificationPopover items={notificationItems} />}
+          {notificationOpen && <NotificationPopover items={notificationItems} onOpenAction={onOpenAction} />}
         </div>
         <div className="popover-anchor">
           <button
@@ -1354,59 +1994,794 @@ function AppTopbar({
             </span>
             <UtilityIcon name="chevron" />
           </button>
-          {profileOpen && <ProfileMenu />}
+          {profileOpen && <ProfileMenu onOpenAction={onOpenAction} />}
         </div>
       </div>
     </header>
   );
 }
 
-function PageHeading({ activeSection, onNavigate }) {
+function normalizeActionField(field) {
+  const [name, label, type, required, options, target, validation] = field;
+  return { name, label, type, required, options: options || [], target, validation };
+}
+
+function getActionFormSpec(actionId, context = {}) {
+  const base = actionFormSpecs[actionId] || actionFormSpecs['dashboard.exportReport'];
+  const fields = (base.fields || []).map(normalizeActionField);
+  return {
+    ...base,
+    ...context,
+    fields: fields.map((field) => ({
+      ...field,
+      value: context.defaultValues?.[field.name] ?? field.value ?? '',
+    })),
+  };
+}
+
+function actionFormInitialValues(fields) {
+  return fields.reduce((values, field) => {
+    values[field.name] = field.type === 'checkbox' ? Boolean(field.value) : (field.value || '');
+    return values;
+  }, {});
+}
+
+function ActionFormModal({ action, readiness, onClose }) {
+  if (!action) return null;
+  const spec = getActionFormSpec(action.actionId, action.context || {});
+  const [values, setValues] = useState(() => actionFormInitialValues(spec.fields));
+  const saveReason = readiness?.isOffline
+    ? 'Save is disabled because the UI is in offline preview mode.'
+    : spec.missingReason;
+
+  function updateValue(field, value) {
+    setValues((current) => ({ ...current, [field.name]: value }));
+  }
+
+  return (
+    <div className="workflow-modal-backdrop" role="presentation">
+      <article className="panel workflow-modal action-form-modal" role="dialog" aria-modal="true">
+        <PanelTitle title={spec.modalTitle} meta={`${spec.page} / ${spec.buttonLabel}`} />
+        <div className="workflow-body">
+          <div className="empty-state warning-state action-save-disabled-note">
+            <strong>Save disabled</strong>
+            <span>{saveReason}</span>
+          </div>
+          <div className="workflow-form action-form-grid">
+            {spec.fields.map((field) => (
+              <label className={field.type === 'textarea' ? 'wide' : ''} key={field.name}>
+                <span>{field.label}{field.required ? ' *' : ''}</span>
+                {field.type === 'select' ? (
+                  <select value={values[field.name]} onChange={(event) => updateValue(field, event.target.value)}>
+                    <option value="">Select...</option>
+                    {field.options.map((option) => (
+                      <option value={option} key={option}>{displayFromCode(option)}</option>
+                    ))}
+                  </select>
+                ) : field.type === 'textarea' ? (
+                  <textarea value={values[field.name]} onChange={(event) => updateValue(field, event.target.value)} rows={3} />
+                ) : field.type === 'checkbox' ? (
+                  <input type="checkbox" checked={Boolean(values[field.name])} onChange={(event) => updateValue(field, event.target.checked)} />
+                ) : (
+                  <input type={field.type || 'text'} value={values[field.name]} onChange={(event) => updateValue(field, event.target.value)} />
+                )}
+                <small>{field.target} / {field.validation}</small>
+              </label>
+            ))}
+          </div>
+          <div className="workflow-actions">
+            <button type="button" onClick={onClose}>Cancel</button>
+            <button type="button" className="primary" disabled title={saveReason}>Save</button>
+          </div>
+        </div>
+      </article>
+    </div>
+  );
+}
+
+function BenefitPlanModal({ state, readiness, onClose, onFieldChange, onPreview, onCommit }) {
+  if (!state.isOpen) return null;
+  const form = state.form || createDefaultBenefitPlanForm();
+  const isCompleted = state.result?.status === 'completed';
+  const saveDisabledReason = readiness?.isOffline
+    ? 'Connect to FastAPI real data before saving a benefit plan.'
+    : !state.preview?.can_commit
+      ? 'Run a successful preview before saving.'
+      : '';
+  const canPreview = !state.isPreviewing && !state.isCommitting && !isCompleted && !readiness?.isOffline && !readiness?.isLoading;
+  const canCommit = !state.isCommitting && !isCompleted && state.preview?.can_commit && !readiness?.isOffline && !readiness?.isLoading;
+  const previewPlan = state.preview?.proposed_plan;
+  const createdPlan = state.result?.created_plan;
+  return (
+    <div className="workflow-modal-backdrop" role="presentation">
+      <article className="panel workflow-modal benefit-plan-modal" role="dialog" aria-modal="true" aria-labelledby="benefit-plan-title">
+        <PanelTitle title="Add Benefit Plan" meta="writes benefit_plans" />
+        <div className="workflow-body">
+          {state.error && <div className="empty-state error-state">{state.error}</div>}
+          {state.message && <div className={`empty-state ${isCompleted ? 'success-state' : ''}`}>{state.message}</div>}
+          {readiness?.isOffline && (
+            <div className="empty-state warning-state">Offline preview mode cannot save Benefit Plan Master rows.</div>
+          )}
+          <div className="workflow-form benefit-plan-form">
+            <label className="wide">
+              <span>Plan name *</span>
+              <input value={form.plan_name} onChange={(event) => onFieldChange('plan_name', event.target.value)} />
+            </label>
+            <label>
+              <span>Plan type *</span>
+              <select value={form.plan_type} onChange={(event) => onFieldChange('plan_type', event.target.value)}>
+                {['Medical', 'Dental', 'Vision', 'Retirement', 'Life', 'FSA'].map((option) => (
+                  <option value={option} key={option}>{option}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>Carrier / provider *</span>
+              <input value={form.carrier_name} onChange={(event) => onFieldChange('carrier_name', event.target.value)} />
+            </label>
+            <label>
+              <span>Plan year start *</span>
+              <input type="date" value={form.plan_year_start} onChange={(event) => onFieldChange('plan_year_start', event.target.value)} />
+            </label>
+            <label>
+              <span>Plan year end *</span>
+              <input type="date" value={form.plan_year_end} onChange={(event) => onFieldChange('plan_year_end', event.target.value)} />
+            </label>
+            <label>
+              <span>Enrollment type</span>
+              <select value={form.enrollment_type} onChange={(event) => onFieldChange('enrollment_type', event.target.value)}>
+                <option value="open_enrollment">Open enrollment</option>
+                <option value="new_hire">New hire</option>
+                <option value="life_event">Life event</option>
+                <option value="annual">Annual</option>
+              </select>
+            </label>
+            <label>
+              <span>Employee premium - employee only</span>
+              <input type="number" min="0" step="0.01" value={form.employee_monthly_premium_employee_only} onChange={(event) => onFieldChange('employee_monthly_premium_employee_only', event.target.value)} />
+            </label>
+            <label>
+              <span>Employee premium - family</span>
+              <input type="number" min="0" step="0.01" value={form.employee_monthly_premium_family} onChange={(event) => onFieldChange('employee_monthly_premium_family', event.target.value)} />
+            </label>
+            <label>
+              <span>Employer contribution - employee only</span>
+              <input type="number" min="0" step="0.01" value={form.employer_monthly_contribution_employee_only} onChange={(event) => onFieldChange('employer_monthly_contribution_employee_only', event.target.value)} />
+            </label>
+            <label>
+              <span>Employer contribution - family</span>
+              <input type="number" min="0" step="0.01" value={form.employer_monthly_contribution_family} onChange={(event) => onFieldChange('employer_monthly_contribution_family', event.target.value)} />
+            </label>
+            <label>
+              <span>Deduction frequency</span>
+              <select value={form.deduction_frequency} onChange={(event) => onFieldChange('deduction_frequency', event.target.value)}>
+                <option value="biweekly">Biweekly</option>
+                <option value="semi_monthly">Semi-monthly</option>
+                <option value="monthly">Monthly</option>
+              </select>
+            </label>
+            <label>
+              <span>Status *</span>
+              <select value={form.status} onChange={(event) => onFieldChange('status', event.target.value)}>
+                <option value="Pending">Pending</option>
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </label>
+            <label>
+              <span>Waiting period</span>
+              <input value={form.waiting_period} onChange={(event) => onFieldChange('waiting_period', event.target.value)} />
+            </label>
+            <label className="checkbox-field">
+              <input type="checkbox" checked={Boolean(form.pre_tax_eligible)} onChange={(event) => onFieldChange('pre_tax_eligible', event.target.checked)} />
+              <span>Pre-tax eligible</span>
+            </label>
+            <label className="wide">
+              <span>Eligibility groups</span>
+              <textarea value={form.eligibility_groups} onChange={(event) => onFieldChange('eligibility_groups', event.target.value)} rows={3} />
+            </label>
+          </div>
+          {(state.preview || state.result) && (
+            <div className={`workflow-result ${isCompleted ? 'success' : state.preview?.can_commit ? 'success' : 'warning'}`}>
+              <strong>{isCompleted ? 'Benefit plan saved' : state.preview?.can_commit ? 'Preview ready' : 'Preview blocked'}</strong>
+              {state.preview?.blocking_errors?.length ? (
+                <ul>
+                  {state.preview.blocking_errors.map((error) => <li key={error}>{error}</li>)}
+                </ul>
+              ) : (
+                <span>
+                  Plan ID {state.result?.plan_id || state.preview?.plan_id || 'pending'}
+                  {state.result?.audit_metadata_ref ? ` / Audit ${state.result.audit_metadata_ref.entity_id}` : ''}
+                </span>
+              )}
+              {(createdPlan || previewPlan) && (
+                <dl className="workflow-proposed-grid">
+                  <div><dt>Carrier</dt><dd>{valueOrDash((createdPlan || previewPlan).carrier_name)}</dd></div>
+                  <div><dt>Status</dt><dd><StatusBadge status={(createdPlan || previewPlan).status} /></dd></div>
+                  <div><dt>Plan year</dt><dd>{valueOrDash((createdPlan || previewPlan).plan_year_start)} to {valueOrDash((createdPlan || previewPlan).plan_year_end)}</dd></div>
+                  <div><dt>Employee only</dt><dd>{formatMoney((createdPlan || previewPlan).employee_monthly_premium_employee_only)}</dd></div>
+                  <div><dt>Family</dt><dd>{formatMoney((createdPlan || previewPlan).employee_monthly_premium_family)}</dd></div>
+                </dl>
+              )}
+            </div>
+          )}
+          <div className="workflow-actions">
+            <button type="button" onClick={onClose}>Cancel</button>
+            <button type="button" onClick={onPreview} disabled={!canPreview}>
+              {state.isPreviewing ? 'Previewing...' : 'Preview'}
+            </button>
+            <button type="button" className="primary" onClick={onCommit} disabled={!canCommit} title={canCommit ? 'Save Benefit Plan Master row' : saveDisabledReason}>
+              {state.isCommitting ? 'Saving...' : 'Save'}
+            </button>
+          </div>
+        </div>
+      </article>
+    </div>
+  );
+}
+
+function EnrollmentPeriodModal({
+  state,
+  readiness,
+  planRows,
+  planEndpointError,
+  onClose,
+  onFieldChange,
+  onPreview,
+  onCommit,
+}) {
+  if (!state.isOpen) return null;
+  const form = state.form || createDefaultEnrollmentPeriodForm(planRows);
+  const selectablePlans = activeOrPendingBenefitPlans(planRows);
+  const selectedIds = new Set(form.eligible_plan_ids || []);
+  const isCompleted = state.result?.status === 'completed';
+  const saveDisabledReason = readiness?.isOffline
+    ? 'Connect to FastAPI real data before saving an enrollment period.'
+    : !state.preview?.can_commit
+      ? 'Run a successful preview before saving.'
+      : '';
+  const canPreview = !state.isPreviewing
+    && !state.isCommitting
+    && !isCompleted
+    && !readiness?.isOffline
+    && !readiness?.isLoading
+    && !planEndpointError;
+  const canCommit = !state.isCommitting
+    && !isCompleted
+    && state.preview?.can_commit
+    && !readiness?.isOffline
+    && !readiness?.isLoading
+    && !planEndpointError;
+  const previewPeriod = state.preview?.proposed_enrollment_period;
+  const createdPeriod = state.result?.created_enrollment_period;
+
+  function togglePlan(planId) {
+    const next = new Set(selectedIds);
+    if (next.has(planId)) {
+      next.delete(planId);
+    } else {
+      next.add(planId);
+    }
+    onFieldChange('eligible_plan_ids', Array.from(next));
+  }
+
+  return (
+    <div className="workflow-modal-backdrop" role="presentation">
+      <article className="panel workflow-modal enrollment-period-modal" role="dialog" aria-modal="true" aria-labelledby="enrollment-period-title">
+        <PanelTitle title="Open Enrollment Period" meta="writes enrollment_periods" />
+        <div className="workflow-body">
+          {state.error && <div className="empty-state error-state">{state.error}</div>}
+          {state.message && <div className={`empty-state ${isCompleted ? 'success-state' : ''}`}>{state.message}</div>}
+          {readiness?.isOffline && (
+            <div className="empty-state warning-state">Offline preview mode cannot save Enrollment Period rows.</div>
+          )}
+          {planEndpointError && (
+            <div className="empty-state warning-state">Benefit plan master could not be loaded, so eligible plan validation cannot run.</div>
+          )}
+          {!selectablePlans.length && !planEndpointError && (
+            <div className="empty-state warning-state">Create at least one Active or Pending benefit plan before opening enrollment.</div>
+          )}
+          <div className="workflow-form enrollment-period-form">
+            <label className="wide">
+              <span>Enrollment period name *</span>
+              <input value={form.enrollment_period_name} onChange={(event) => onFieldChange('enrollment_period_name', event.target.value)} />
+            </label>
+            <label>
+              <span>Plan year *</span>
+              <input value={form.plan_year} onChange={(event) => onFieldChange('plan_year', event.target.value)} />
+            </label>
+            <label>
+              <span>Status *</span>
+              <select value={form.status} onChange={(event) => onFieldChange('status', event.target.value)}>
+                <option value="Draft">Draft</option>
+                <option value="Open">Open</option>
+                <option value="Closed">Closed</option>
+                <option value="Finalized">Finalized</option>
+              </select>
+            </label>
+            <label>
+              <span>Enrollment start *</span>
+              <input type="date" value={form.enrollment_start_date} onChange={(event) => onFieldChange('enrollment_start_date', event.target.value)} />
+            </label>
+            <label>
+              <span>Enrollment end *</span>
+              <input type="date" value={form.enrollment_end_date} onChange={(event) => onFieldChange('enrollment_end_date', event.target.value)} />
+            </label>
+            <label>
+              <span>Coverage effective *</span>
+              <input type="date" value={form.coverage_effective_date} onChange={(event) => onFieldChange('coverage_effective_date', event.target.value)} />
+            </label>
+            <label>
+              <span>Communication date</span>
+              <input type="date" value={form.communication_date} onChange={(event) => onFieldChange('communication_date', event.target.value)} />
+            </label>
+            <label className="wide">
+              <span>Eligible employee scope</span>
+              <select value={form.eligible_employee_scope} onChange={(event) => onFieldChange('eligible_employee_scope', event.target.value)}>
+                <option value="All active employees">All active employees</option>
+                <option value="Full-time employees">Full-time employees</option>
+                <option value="Part-time employees">Part-time employees</option>
+                <option value="Selected department">Selected department</option>
+              </select>
+            </label>
+            <label className="checkbox-field">
+              <input type="checkbox" checked={Boolean(form.allow_waiver)} onChange={(event) => onFieldChange('allow_waiver', event.target.checked)} />
+              <span>Allow waiver</span>
+            </label>
+            <label className="checkbox-field">
+              <input type="checkbox" checked={Boolean(form.require_re_enrollment)} onChange={(event) => onFieldChange('require_re_enrollment', event.target.checked)} />
+              <span>Require re-enrollment</span>
+            </label>
+            <div className="wide enrollment-plan-picker">
+              <span>Eligible plans *</span>
+              <div className="eligible-plan-checklist">
+                {selectablePlans.map((plan) => (
+                  <label className="plan-checkbox" key={plan.plan_id}>
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.has(plan.plan_id)}
+                      onChange={() => togglePlan(plan.plan_id)}
+                    />
+                    <span>
+                      <strong>{plan.plan_name || plan.plan_id}</strong>
+                      <small>{plan.plan_id} / {plan.plan_type} / {plan.status}</small>
+                    </span>
+                  </label>
+                ))}
+                {!selectablePlans.length && <small>No Active or Pending plans are available.</small>}
+              </div>
+            </div>
+          </div>
+          {(state.preview || state.result) && (
+            <div className={`workflow-result ${isCompleted ? 'success' : state.preview?.can_commit ? 'success' : 'warning'}`}>
+              <strong>{isCompleted ? 'Enrollment period saved' : state.preview?.can_commit ? 'Preview ready' : 'Preview blocked'}</strong>
+              {state.preview?.blocking_errors?.length ? (
+                <ul>
+                  {state.preview.blocking_errors.map((error) => <li key={error}>{error}</li>)}
+                </ul>
+              ) : (
+                <span>
+                  Enrollment Period ID {state.result?.enrollment_period_id || state.preview?.enrollment_period_id || 'pending'}
+                  {state.result?.audit_metadata_ref ? ` / Audit ${state.result.audit_metadata_ref.entity_id}` : ''}
+                </span>
+              )}
+              {(createdPeriod || previewPeriod) && (
+                <dl className="workflow-proposed-grid">
+                  <div><dt>Window</dt><dd>{valueOrDash((createdPeriod || previewPeriod).enrollment_start_date)} to {valueOrDash((createdPeriod || previewPeriod).enrollment_end_date)}</dd></div>
+                  <div><dt>Coverage</dt><dd>{valueOrDash((createdPeriod || previewPeriod).coverage_effective_date)}</dd></div>
+                  <div><dt>Status</dt><dd><StatusBadge status={(createdPeriod || previewPeriod).status} /></dd></div>
+                  <div><dt>Plans</dt><dd>{valueOrDash((createdPeriod || previewPeriod).eligible_plan_ids)}</dd></div>
+                  <div><dt>Scope</dt><dd>{valueOrDash((createdPeriod || previewPeriod).eligible_employee_scope)}</dd></div>
+                </dl>
+              )}
+            </div>
+          )}
+          <div className="workflow-actions">
+            <button type="button" onClick={onClose}>Cancel</button>
+            <button type="button" onClick={onPreview} disabled={!canPreview}>
+              {state.isPreviewing ? 'Previewing...' : 'Preview'}
+            </button>
+            <button type="button" className="primary" onClick={onCommit} disabled={!canCommit} title={canCommit ? 'Save Open Enrollment Period row' : saveDisabledReason}>
+              {state.isCommitting ? 'Saving...' : 'Save'}
+            </button>
+          </div>
+        </div>
+      </article>
+    </div>
+  );
+}
+
+function EmployeeEnrollmentModal({
+  state,
+  readiness,
+  workers,
+  periodRows,
+  planRows,
+  dependenciesUnavailable,
+  onClose,
+  onFieldChange,
+  onPreview,
+  onCommit,
+}) {
+  if (!state.isOpen) return null;
+  const form = state.form || createDefaultEmployeeEnrollmentForm(workers, periodRows, planRows);
+  const isCompleted = state.result?.status === 'completed';
+  const activeWorkers = workers.filter((worker) => normalizeText(worker.current_status) === 'active');
+  const periods = selectableEnrollmentPeriods(periodRows);
+  const selectedPeriod = periodRows.find((period) => period.enrollment_period_id === form.enrollment_period_id) || {};
+  const allowedPlanIds = new Set(planIdsFromPeriod(selectedPeriod));
+  const planOptions = activeOrPendingBenefitPlans(planRows).filter((plan) => !allowedPlanIds.size || allowedPlanIds.has(plan.plan_id));
+  const saveDisabledReason = readiness?.isOffline
+    ? 'Connect to FastAPI real data before saving an employee enrollment.'
+    : !state.preview?.can_commit
+      ? 'Run a successful preview before saving.'
+      : '';
+  const canPreview = !state.isPreviewing
+    && !state.isCommitting
+    && !isCompleted
+    && !readiness?.isOffline
+    && !readiness?.isLoading
+    && !dependenciesUnavailable;
+  const canCommit = !state.isCommitting
+    && !isCompleted
+    && state.preview?.can_commit
+    && !readiness?.isOffline
+    && !readiness?.isLoading
+    && !dependenciesUnavailable;
+  const previewEnrollment = state.preview?.proposed_enrollment;
+  const createdEnrollment = state.result?.created_enrollment;
+  return (
+    <div className="workflow-modal-backdrop" role="presentation">
+      <article className="panel workflow-modal enrollment-period-modal" role="dialog" aria-modal="true">
+        <PanelTitle title="Enroll Employee" meta="writes employee_enrollments" />
+        <div className="workflow-body">
+          {state.error && <div className="empty-state error-state">{state.error}</div>}
+          {state.message && <div className={`empty-state ${isCompleted ? 'success-state' : ''}`}>{state.message}</div>}
+          {readiness?.isOffline && <div className="empty-state warning-state">Offline preview mode cannot save employee elections.</div>}
+          {dependenciesUnavailable && <div className="empty-state warning-state">Workers, plan master, and enrollment periods must be loaded before employee enrollment.</div>}
+          <div className="workflow-form enrollment-period-form">
+            <label>
+              <span>Worker *</span>
+              <select value={form.worker_id} onChange={(event) => onFieldChange('worker_id', event.target.value)}>
+                <option value="">Select worker...</option>
+                {activeWorkers.map((worker) => (
+                  <option value={worker.worker_id} key={worker.worker_id}>{workerName(worker)} / {worker.worker_id}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>Enrollment period *</span>
+              <select value={form.enrollment_period_id} onChange={(event) => onFieldChange('enrollment_period_id', event.target.value)}>
+                <option value="">Select period...</option>
+                {periods.map((period) => (
+                  <option value={period.enrollment_period_id} key={period.enrollment_period_id}>
+                    {period.enrollment_period_name} / {period.status}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>Plan *</span>
+              <select value={form.plan_id} onChange={(event) => onFieldChange('plan_id', event.target.value)}>
+                <option value="">Select plan...</option>
+                {planOptions.map((plan) => (
+                  <option value={plan.plan_id} key={plan.plan_id}>{plan.plan_name || plan.plan_id} / {plan.status}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>Coverage tier</span>
+              <select value={form.coverage_tier} onChange={(event) => onFieldChange('coverage_tier', event.target.value)}>
+                {['Employee Only', 'Employee + Spouse', 'Employee + Child(ren)', 'Family', 'Waived'].map((tier) => (
+                  <option value={tier} key={tier}>{tier}</option>
+                ))}
+              </select>
+            </label>
+            <label className="checkbox-field">
+              <input type="checkbox" checked={Boolean(form.waiver_selected)} onChange={(event) => onFieldChange('waiver_selected', event.target.checked)} />
+              <span>Waiver selected</span>
+            </label>
+            <label>
+              <span>Dependent count</span>
+              <input type="number" min="0" step="1" value={form.dependent_count} onChange={(event) => onFieldChange('dependent_count', event.target.value)} />
+            </label>
+            <label>
+              <span>Per-paycheck cost</span>
+              <input type="number" min="0" step="0.01" value={form.per_paycheck_cost} onChange={(event) => onFieldChange('per_paycheck_cost', event.target.value)} />
+            </label>
+            <label>
+              <span>Effective date *</span>
+              <input type="date" value={form.effective_date} onChange={(event) => onFieldChange('effective_date', event.target.value)} />
+            </label>
+            <label>
+              <span>Election status *</span>
+              <select value={form.election_status} onChange={(event) => onFieldChange('election_status', event.target.value)}>
+                <option value="Draft">Draft</option>
+                <option value="Submitted">Submitted</option>
+                <option value="Finalized">Finalized</option>
+                <option value="Cancelled">Cancelled</option>
+              </select>
+            </label>
+            <label className="wide">
+              <span>Notes</span>
+              <textarea value={form.notes} onChange={(event) => onFieldChange('notes', event.target.value)} rows={3} />
+            </label>
+          </div>
+          {(state.preview || state.result) && (
+            <div className={`workflow-result ${isCompleted ? 'success' : state.preview?.can_commit ? 'success' : 'warning'}`}>
+              <strong>{isCompleted ? 'Enrollment saved' : state.preview?.can_commit ? 'Preview ready' : 'Preview blocked'}</strong>
+              {state.preview?.blocking_errors?.length ? (
+                <ul>{state.preview.blocking_errors.map((error) => <li key={error}>{error}</li>)}</ul>
+              ) : (
+                <span>
+                  Enrollment ID {state.result?.enrollment_id || state.preview?.enrollment_id || 'pending'}
+                  {state.result?.audit_metadata_ref ? ` / Audit ${state.result.audit_metadata_ref.entity_id}` : ''}
+                </span>
+              )}
+              {(createdEnrollment || previewEnrollment) && (
+                <dl className="workflow-proposed-grid">
+                  <div><dt>Worker</dt><dd>{valueOrDash((createdEnrollment || previewEnrollment).worker_id)}</dd></div>
+                  <div><dt>Plan</dt><dd>{valueOrDash((createdEnrollment || previewEnrollment).plan_id)}</dd></div>
+                  <div><dt>Status</dt><dd><StatusBadge status={(createdEnrollment || previewEnrollment).election_status} /></dd></div>
+                  <div><dt>Coverage</dt><dd>{valueOrDash((createdEnrollment || previewEnrollment).coverage_tier)}</dd></div>
+                  <div><dt>Cost</dt><dd>{formatMoney((createdEnrollment || previewEnrollment).per_paycheck_cost)} / pay</dd></div>
+                </dl>
+              )}
+            </div>
+          )}
+          <div className="workflow-actions">
+            <button type="button" onClick={onClose}>Cancel</button>
+            <button type="button" onClick={onPreview} disabled={!canPreview}>{state.isPreviewing ? 'Previewing...' : 'Preview'}</button>
+            <button type="button" className="primary" onClick={onCommit} disabled={!canCommit} title={canCommit ? 'Save employee enrollment row' : saveDisabledReason}>
+              {state.isCommitting ? 'Saving...' : 'Save'}
+            </button>
+          </div>
+        </div>
+      </article>
+    </div>
+  );
+}
+
+function LifeEventModal({
+  state,
+  readiness,
+  workers,
+  planRows,
+  dependenciesUnavailable,
+  onClose,
+  onFieldChange,
+  onPreview,
+  onCommit,
+}) {
+  if (!state.isOpen) return null;
+  const form = state.form || createDefaultLifeEventForm(workers, planRows);
+  const isCompleted = state.result?.status === 'completed';
+  const activeWorkers = workers.filter((worker) => normalizeText(worker.current_status) === 'active');
+  const selectablePlans = activeOrPendingBenefitPlans(planRows);
+  const selectedIds = new Set(form.affected_plan_ids || []);
+  const previewEvent = state.preview?.proposed_life_event;
+  const createdEvent = state.result?.created_life_event;
+  const saveDisabledReason = readiness?.isOffline
+    ? 'Connect to FastAPI real data before saving a life event.'
+    : !state.preview?.can_commit
+      ? 'Run a successful preview before saving.'
+      : '';
+  const canPreview = !state.isPreviewing && !state.isCommitting && !isCompleted && !readiness?.isOffline && !readiness?.isLoading && !dependenciesUnavailable;
+  const canCommit = !state.isCommitting && !isCompleted && state.preview?.can_commit && !readiness?.isOffline && !readiness?.isLoading && !dependenciesUnavailable;
+
+  function togglePlan(planId) {
+    const next = new Set(selectedIds);
+    if (next.has(planId)) next.delete(planId);
+    else next.add(planId);
+    onFieldChange('affected_plan_ids', Array.from(next));
+  }
+
+  return (
+    <div className="workflow-modal-backdrop" role="presentation">
+      <article className="panel workflow-modal enrollment-period-modal" role="dialog" aria-modal="true">
+        <PanelTitle title="Report Life Event" meta="writes benefit_life_events" />
+        <div className="workflow-body">
+          {state.error && <div className="empty-state error-state">{state.error}</div>}
+          {state.message && <div className={`empty-state ${isCompleted ? 'success-state' : ''}`}>{state.message}</div>}
+          {readiness?.isOffline && <div className="empty-state warning-state">Offline preview mode cannot save life events.</div>}
+          {dependenciesUnavailable && <div className="empty-state warning-state">Workers and plan master must be loaded before reporting a life event.</div>}
+          <div className="workflow-form enrollment-period-form">
+            <label>
+              <span>Worker *</span>
+              <select value={form.worker_id} onChange={(event) => onFieldChange('worker_id', event.target.value)}>
+                <option value="">Select worker...</option>
+                {activeWorkers.map((worker) => (
+                  <option value={worker.worker_id} key={worker.worker_id}>{workerName(worker)} / {worker.worker_id}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>Life event type *</span>
+              <select value={form.life_event_type} onChange={(event) => onFieldChange('life_event_type', event.target.value)}>
+                {['Marriage', 'Divorce', 'Birth of Child', 'Adoption', 'Death of Dependent', 'Loss of Other Coverage', 'Gain of Other Coverage', 'Child Loses Dependent Status'].map((option) => (
+                  <option value={option} key={option}>{option}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>Event date *</span>
+              <input
+                type="date"
+                value={form.event_date}
+                onChange={(event) => {
+                  onFieldChange('event_date', event.target.value);
+                  onFieldChange('special_enrollment_deadline', addDaysIsoDate(event.target.value, 30));
+                }}
+              />
+            </label>
+            <label>
+              <span>Deadline</span>
+              <input type="date" value={form.special_enrollment_deadline} onChange={(event) => onFieldChange('special_enrollment_deadline', event.target.value)} />
+            </label>
+            <label>
+              <span>Supporting document</span>
+              <input value={form.supporting_document_ref} onChange={(event) => onFieldChange('supporting_document_ref', event.target.value)} placeholder="document reference" />
+            </label>
+            <label>
+              <span>Status</span>
+              <select value={form.verification_status} onChange={(event) => onFieldChange('verification_status', event.target.value)}>
+                <option value="Submitted">Submitted</option>
+              </select>
+            </label>
+            <div className="wide enrollment-plan-picker">
+              <span>Affected plans *</span>
+              <div className="eligible-plan-checklist">
+                {selectablePlans.map((plan) => (
+                  <label className="plan-checkbox" key={plan.plan_id}>
+                    <input type="checkbox" checked={selectedIds.has(plan.plan_id)} onChange={() => togglePlan(plan.plan_id)} />
+                    <span>
+                      <strong>{plan.plan_name || plan.plan_id}</strong>
+                      <small>{plan.plan_id} / {plan.plan_type} / {plan.status}</small>
+                    </span>
+                  </label>
+                ))}
+                {!selectablePlans.length && <small>No Active or Pending plans are available.</small>}
+              </div>
+            </div>
+            <label className="wide">
+              <span>Notes</span>
+              <textarea value={form.notes} onChange={(event) => onFieldChange('notes', event.target.value)} rows={3} />
+            </label>
+          </div>
+          {(state.preview || state.result) && (
+            <div className={`workflow-result ${isCompleted ? 'success' : state.preview?.can_commit ? 'success' : 'warning'}`}>
+              <strong>{isCompleted ? 'Life event reported' : state.preview?.can_commit ? 'Preview ready' : 'Preview blocked'}</strong>
+              {state.preview?.blocking_errors?.length ? (
+                <ul>{state.preview.blocking_errors.map((error) => <li key={error}>{error}</li>)}</ul>
+              ) : (
+                <span>
+                  Event ID {state.result?.event_id || state.preview?.event_id || 'pending'}
+                  {state.result?.audit_metadata_ref ? ` / Audit ${state.result.audit_metadata_ref.entity_id}` : ''}
+                </span>
+              )}
+              {(createdEvent || previewEvent) && (
+                <dl className="workflow-proposed-grid">
+                  <div><dt>Worker</dt><dd>{valueOrDash((createdEvent || previewEvent).worker_id)}</dd></div>
+                  <div><dt>Event</dt><dd>{valueOrDash((createdEvent || previewEvent).life_event_type)}</dd></div>
+                  <div><dt>Status</dt><dd><StatusBadge status={(createdEvent || previewEvent).verification_status} /></dd></div>
+                  <div><dt>Deadline</dt><dd>{valueOrDash((createdEvent || previewEvent).special_enrollment_deadline)}</dd></div>
+                  <div><dt>Plans</dt><dd>{formatEligiblePlanIds((createdEvent || previewEvent).affected_plan_ids)}</dd></div>
+                </dl>
+              )}
+            </div>
+          )}
+          <div className="workflow-actions">
+            <button type="button" onClick={onClose}>Cancel</button>
+            <button type="button" onClick={onPreview} disabled={!canPreview}>{state.isPreviewing ? 'Previewing...' : 'Preview'}</button>
+            <button type="button" className="primary" onClick={onCommit} disabled={!canCommit} title={canCommit ? 'Save life event row' : saveDisabledReason}>
+              {state.isCommitting ? 'Saving...' : 'Save'}
+            </button>
+          </div>
+        </div>
+      </article>
+    </div>
+  );
+}
+
+function LifeEventDecisionModal({ state, readiness, onClose, onFieldChange, onSave }) {
+  if (!state.isOpen) return null;
+  const isApprove = state.decision === 'approve';
+  const title = isApprove ? 'Approve Life Event' : 'Deny Life Event';
+  const isCompleted = state.result?.status === 'completed';
+  const canSave = !state.isSaving && !isCompleted && !readiness?.isOffline && !readiness?.isLoading;
+  return (
+    <div className="workflow-modal-backdrop" role="presentation">
+      <article className="panel workflow-modal action-form-modal" role="dialog" aria-modal="true">
+        <PanelTitle title={title} meta={state.event?.event_id || 'life event'} />
+        <div className="workflow-body">
+          {state.error && <div className="empty-state error-state">{state.error}</div>}
+          {state.message && <div className={`empty-state ${isCompleted ? 'success-state' : ''}`}>{state.message}</div>}
+          <div className="workflow-form action-form-grid">
+            <label className="wide">
+              <span>Supporting document {isApprove ? '*' : ''}</span>
+              <input value={state.form.supporting_document_ref} onChange={(event) => onFieldChange('supporting_document_ref', event.target.value)} />
+              <small>Required for approval if the event row does not already have a document reference.</small>
+            </label>
+            <label className="wide">
+              <span>Decision notes {isApprove ? '' : '*'}</span>
+              <textarea value={state.form.decision_notes} onChange={(event) => onFieldChange('decision_notes', event.target.value)} rows={3} />
+              <small>Deny requires notes. Approval notes are optional.</small>
+            </label>
+          </div>
+          {state.result && (
+            <div className={`workflow-result ${isCompleted ? 'success' : 'warning'}`}>
+              <strong>{isCompleted ? 'Decision saved' : 'Decision blocked'}</strong>
+              {state.result.blocking_errors?.length ? (
+                <ul>{state.result.blocking_errors.map((error) => <li key={error}>{error}</li>)}</ul>
+              ) : (
+                <span>{state.result.audit_event_type || state.result.operation_type} / {state.result.event_id}</span>
+              )}
+            </div>
+          )}
+          <div className="workflow-actions">
+            <button type="button" onClick={onClose}>Cancel</button>
+            <button type="button" className="primary" onClick={onSave} disabled={!canSave}>
+              {state.isSaving ? 'Saving...' : 'Save'}
+            </button>
+          </div>
+        </div>
+      </article>
+    </div>
+  );
+}
+
+function PageHeading({ activeSection, onNavigate, onOpenAction }) {
   const isDashboard = activeSection === 'Dashboard';
   const pageActions = {
     Workers: [
-      { label: 'Staff open position', section: 'Positions', primary: true },
+      { label: 'Add Employee', actionId: 'employee.add', primary: true },
     ],
     Departments: [
-      { label: 'Add Department', disabled: true },
+      { label: 'Add Department', actionId: 'departments.add', primary: true },
     ],
     Positions: [
-      { label: 'Add Position', disabled: true },
+      { label: 'Add Position', actionId: 'positions.add', primary: true },
     ],
     Payroll: [
-      { label: 'Export', section: 'Reports / Exports' },
-      { label: 'Run Payroll', disabled: true, primary: true },
+      { label: 'Export Payroll', actionId: 'payroll.export' },
+      { label: 'Run Payroll', actionId: 'payroll.run', primary: true },
     ],
     'Time & Attendance': [
-      { label: 'View Calendar', disabled: true },
-      { label: 'Approve Timesheets', disabled: true, primary: true },
+      { label: 'View Calendar', actionId: 'time.calendar' },
+      { label: 'Approve Timesheets', actionId: 'time.approve', primary: true },
+    ],
+    Benefits: [
+      { label: 'Add Plan', actionId: 'benefits.addPlan', primary: true },
+      { label: 'Open Enrollment', actionId: 'benefits.openEnrollment' },
+      { label: 'Report Life Event', actionId: 'benefits.reportLifeEvent' },
+      { label: 'Enroll Employee', actionId: 'benefits.enrollEmployee' },
     ],
     'Hiring & Terminations': [
-      { label: 'Open Requisition', disabled: true, primary: true },
+      { label: 'Open Requisition', actionId: 'hiring.openRequisition', primary: true },
     ],
     'Training / Compliance': [
-      { label: 'Add Course', disabled: true, primary: true },
+      { label: 'Add Course', actionId: 'training.addCourse', primary: true },
     ],
     'Headcount Planning': [
-      { label: 'Export Plan', section: 'Reports / Exports' },
-      { label: 'Submit for Approval', disabled: true, primary: true },
+      { label: 'Export Plan', actionId: 'headcount.export' },
+      { label: 'Submit for Approval', actionId: 'headcount.submit', primary: true },
     ],
     'Labor Budget': [
-      { label: 'Download Report', section: 'Reports / Exports' },
-      { label: 'Update Budget', disabled: true, primary: true },
+      { label: 'Download Report', actionId: 'labor.downloadReport' },
+      { label: 'Update Budget', actionId: 'labor.updateBudget', primary: true },
     ],
     'Forecast Scenarios': [
-      { label: 'New Scenario', disabled: true, primary: true },
+      { label: 'New Scenario', actionId: 'forecast.newScenario', primary: true },
     ],
     'Plan vs Actual': [
-      { label: 'Export', section: 'Reports / Exports', primary: true },
+      { label: 'Export', actionId: 'planActual.export', primary: true },
     ],
     'Reports / Exports': [
-      { label: 'Custom Export', disabled: true, primary: true },
+      { label: 'Custom Export', actionId: 'exports.custom', primary: true },
     ],
   };
   const actionConfigs = (pageActions[activeSection] || []).map((action) => (
-    typeof action === 'string' ? { label: action, disabled: true } : action
+    typeof action === 'string' ? { label: action, actionId: 'dashboard.exportReport' } : action
   ));
   return (
     <div className={isDashboard ? 'page-heading dashboard-page-heading' : 'page-heading'}>
@@ -1416,8 +2791,8 @@ function PageHeading({ activeSection, onNavigate }) {
       </div>
       {isDashboard && (
         <div className="page-actions" aria-label="Dashboard actions">
-          <button type="button" onClick={() => onNavigate?.('Reports / Exports')}>Go to exports</button>
-          <button type="button" className="primary" onClick={() => onNavigate?.('Positions')}>Staff open position</button>
+          <button type="button" onClick={() => onOpenAction?.('dashboard.exportReport')}>Export Report</button>
+          <button type="button" className="primary" onClick={() => onOpenAction?.('employee.add')}>Add Employee</button>
         </div>
       )}
       {!isDashboard && actionConfigs.length > 0 && (
@@ -1426,12 +2801,11 @@ function PageHeading({ activeSection, onNavigate }) {
             <button
               type="button"
               className={action.primary || index === actionConfigs.length - 1 ? 'primary' : ''}
-              disabled={Boolean(action.disabled)}
-              onClick={action.section ? () => onNavigate?.(action.section) : undefined}
-              title={action.disabled ? 'Read-only HRIS control; workflow is not implemented in this release' : `Open ${action.section}`}
+              onClick={action.actionId ? () => onOpenAction?.(action.actionId) : () => onNavigate?.(action.section)}
+              title={action.actionId ? 'Open action form' : `Open ${action.section}`}
               key={action.label}
             >
-              {action.disabled ? `${action.label} (read-only)` : action.label}
+              {action.label}
             </button>
           ))}
         </div>
@@ -1893,7 +3267,7 @@ function WorkerLifecyclePanel({
   );
 }
 
-function Positions({ data, readiness, workflow }) {
+function Positions({ data, readiness, workflow, onOpenAction }) {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [departmentFilter, setDepartmentFilter] = useState('All');
@@ -2023,7 +3397,16 @@ function Positions({ data, readiness, workflow }) {
                           Staff position
                         </button>
                       ) : (
-                        <VisualRowAction label="Read-only position row actions" />
+                        <VisualRowAction
+                          label="View position action"
+                          onClick={() => onOpenAction?.('positions.rowAction', {
+                            defaultValues: {
+                              position_id: position.position_id,
+                              position_status: position.position_status,
+                              department_id: position.department_id,
+                            },
+                          })}
+                        />
                       )}
                       {context?.warnings?.length ? <small className="table-note">{context.warnings.join(' ')}</small> : null}
                     </td>
@@ -2710,7 +4093,7 @@ function buildPayrollMonthRows(payStatements) {
   return Array.from(grouped.values()).sort((a, b) => a.key.localeCompare(b.key)).slice(-6);
 }
 
-function Payroll({ data, readiness }) {
+function Payroll({ data, readiness, onOpenAction }) {
   const [activeTab, setActiveTab] = useState('runs');
   const payStatements = rowsOf(data.payroll);
   const payrollRuns = data.payroll?.payroll_runs || [];
@@ -2806,7 +4189,18 @@ function Payroll({ data, readiness }) {
                       <td>{formatMoney(run.netPay)}</td>
                       <td><StatusBadge status={run.run_status || 'derived'} /></td>
                       <td>{fullDate(run.check_date)}</td>
-                      <td><VisualRowAction label="Read-only payroll row actions" /></td>
+                      <td>
+                        <VisualRowAction
+                          label="View payroll run action"
+                          onClick={() => onOpenAction?.('payroll.rowAction', {
+                            defaultValues: {
+                              payroll_run_id: run.payroll_run_id,
+                              pay_period: `${fullDate(run.period_start_date)} - ${fullDate(run.period_end_date)}`,
+                              run_status: run.run_status || 'derived',
+                            },
+                          })}
+                        />
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -3010,15 +4404,59 @@ function buildBenefitPlans(benefitRows, eligibleCount) {
   })).sort((a, b) => a.planName.localeCompare(b.planName));
 }
 
-function Benefits({ data, readiness }) {
+function buildBenefitPlanMasterCards(planRows, benefitRows, eligibleCount) {
+  return planRows.map((row) => {
+    const enrolledWorkers = new Set(
+      benefitRows
+        .filter((benefit) => (
+          benefit.benefit_plan_name === row.plan_name
+          || benefit.benefit_plan_code === row.plan_id
+        ) && benefit.enrollment_status === 'active')
+        .map((benefit) => benefit.worker_id)
+    );
+    return {
+      key: row.plan_id || `${row.plan_name}-${row.plan_type}`,
+      planName: row.plan_name || row.plan_id || 'Unnamed plan',
+      category: row.plan_type || benefitCategory(row.plan_name),
+      status: row.status || 'unknown',
+      carrierName: row.carrier_name,
+      enrolledCount: enrolledWorkers.size,
+      eligibleCount,
+      employeeMonthlyAvg: numberValue(row.employee_monthly_premium_employee_only),
+      employerMonthlyAvg: numberValue(row.employer_monthly_contribution_employee_only),
+      enrollmentRate: eligibleCount ? (enrolledWorkers.size / eligibleCount) * 100 : 0,
+      source: 'plan_master',
+      meta: `${valueOrDash(row.plan_year_start)} to ${valueOrDash(row.plan_year_end)}`,
+    };
+  }).sort((a, b) => a.planName.localeCompare(b.planName));
+}
+
+function formatEligiblePlanIds(value) {
+  const ids = String(value || '').split('|').filter(Boolean);
+  return ids.length ? ids.join(', ') : '-';
+}
+
+function Benefits({ data, readiness, onOpenAction }) {
   const [activeTab, setActiveTab] = useState('plans');
   const benefitRows = rowsOf(data.benefits);
+  const benefitPlanRows = rowsOf(data.benefitPlans);
+  const enrollmentPeriodRows = rowsOf(data.enrollmentPeriods);
+  const employeeEnrollmentRows = rowsOf(data.employeeEnrollments);
+  const lifeEventRows = rowsOf(data.lifeEvents);
   const workers = rowsOf(data.workers);
   const workerLookup = workersById(workers);
   const benefitsFallback = fallbackFor(data, 'benefits');
   const workerFallback = fallbackFor(data, 'workers');
+  const planMasterStatus = data.benefitPlans?.status || (data.__errors?.benefitPlans ? 'unavailable' : 'missing');
+  const enrollmentPeriodStatus = data.enrollmentPeriods?.status || (data.__errors?.enrollmentPeriods ? 'unavailable' : 'missing');
+  const employeeEnrollmentStatus = data.employeeEnrollments?.status || (data.__errors?.employeeEnrollments ? 'unavailable' : 'missing');
+  const lifeEventStatus = data.lifeEvents?.status || (data.__errors?.lifeEvents ? 'unavailable' : 'missing');
+  const usingPlanMaster = benefitPlanRows.length > 0;
+  const usingEmployeeEnrollmentTable = employeeEnrollmentRows.length > 0;
   const eligibleCount = workers.length || new Set(benefitRows.map((row) => row.worker_id)).size;
-  const plans = buildBenefitPlans(benefitRows, eligibleCount);
+  const plans = usingPlanMaster
+    ? buildBenefitPlanMasterCards(benefitPlanRows, benefitRows, eligibleCount)
+    : buildBenefitPlans(benefitRows, eligibleCount);
   const activeEnrollments = benefitRows.filter((row) => row.enrollment_status === 'active');
   const totalEmployerMonthly = activeEnrollments.reduce((total, row) => total + numberValue(row.employer_cost_per_pay) * 2, 0);
   const averageEnrollmentRate = plans.length ? plans.reduce((total, plan) => total + plan.enrollmentRate, 0) / plans.length : 0;
@@ -3028,12 +4466,21 @@ function Benefits({ data, readiness }) {
       <div className="page-count-line">
         Manage benefit plans and employee enrollment.
         {workerFallback && <span>Employee names use offline preview fallback</span>}
-        <span>Plan administration and open enrollment workflows are not enabled; source enrollment views are read-only.</span>
+        {usingPlanMaster ? (
+          <span>Plan master loaded from /api/benefits/plans.</span>
+        ) : data.__errors?.benefitPlans ? (
+          <span>Benefit plan master endpoint unavailable; plan cards are derived from enrollment rows.</span>
+        ) : (
+          <span>Benefit plan master is {planMasterStatus}; cards are derived from enrollment rows until plans are added.</span>
+        )}
+        <span>Enrollment periods are {enrollmentPeriodStatus}.</span>
+        <span>Employee enrollments are {employeeEnrollmentStatus}; life events are {lifeEventStatus}.</span>
       </div>
       <section className="workforce-summary-grid benefits-summary-grid">
         <WorkforceStatCard icon="benefits" label="Active Plans" value={formatNumber(plans.length)} note={`${formatNumber(activeEnrollments.length)} active enrollments`} />
-        <WorkforceStatCard icon="payroll" label="Employer Cost / Mo" value={formatMoney(totalEmployerMonthly)} note="Derived from per-pay cost" tone="green" />
-        <WorkforceStatCard icon="workers" label="Avg Enrollment Rate" value={`${Math.round(averageEnrollmentRate)}%`} note="Across loaded plans" tone="purple" />
+        <WorkforceStatCard icon="calendar" label="Enrollment Periods" value={formatNumber(enrollmentPeriodRows.length)} note="Open enrollment windows" tone="amber" />
+        <WorkforceStatCard icon="workers" label="Employee Elections" value={formatNumber(employeeEnrollmentRows.length || benefitRows.length)} note={usingEmployeeEnrollmentTable ? 'Workflow elections' : 'Source enrollment fallback'} tone="green" />
+        <WorkforceStatCard icon="hiring" label="Life Events" value={formatNumber(lifeEventRows.length)} note="Benefits qualifying events" tone="purple" />
       </section>
 
       {readiness.isLoading || data.__errors?.benefits || benefitsFallback ? (
@@ -3049,7 +4496,9 @@ function Benefits({ data, readiness }) {
         <>
           <div className="module-tabs" aria-label="Benefits views">
             <button type="button" className={activeTab === 'plans' ? 'active' : ''} onClick={() => setActiveTab('plans')}>Benefit Plans</button>
+            <button type="button" className={activeTab === 'periods' ? 'active' : ''} onClick={() => setActiveTab('periods')}>Enrollment Periods</button>
             <button type="button" className={activeTab === 'enrollment' ? 'active' : ''} onClick={() => setActiveTab('enrollment')}>Employee Enrollment</button>
+            <button type="button" className={activeTab === 'lifeEvents' ? 'active' : ''} onClick={() => setActiveTab('lifeEvents')}>Life Events</button>
           </div>
           {activeTab === 'plans' ? (
             <section className="benefit-plan-grid" aria-label="Benefit plan cards">
@@ -3057,49 +4506,141 @@ function Benefits({ data, readiness }) {
                 <article className="benefit-plan-card" key={plan.key}>
                   <div className="benefit-plan-heading">
                     <span className={`benefit-category ${statusToken(plan.category)}`}>{plan.category}</span>
-                    <StatusBadge status="active" />
+                    <StatusBadge status={plan.status || 'active'} />
                   </div>
                   <h2>{plan.planName}</h2>
+                  {plan.carrierName && <p>{plan.carrierName}</p>}
                   <dl>
                     <div><dt>Enrolled / Eligible</dt><dd>{formatNumber(plan.enrolledCount)} / {formatNumber(plan.eligibleCount)}</dd></div>
                     <div><dt>Employer / Mo</dt><dd>{formatMoney(plan.employerMonthlyAvg)}</dd></div>
                     <div><dt>Employee / Mo</dt><dd>{formatMoney(plan.employeeMonthlyAvg)}</dd></div>
                     <div><dt>Enrollment Rate</dt><dd>{Math.round(plan.enrollmentRate)}%</dd></div>
                   </dl>
+                  {plan.meta && <small className="table-note">{plan.meta}</small>}
                   <ProgressBar value={plan.enrolledCount} max={plan.eligibleCount || 1} label={`${plan.planName} enrollment`} />
                 </article>
               ))}
+              {!plans.length && <div className="empty-state">No benefit plans or enrollment-derived plans are available.</div>}
             </section>
+          ) : activeTab === 'periods' ? (
+            <article className="panel">
+              <PanelTitle title="Enrollment Periods" meta={`${formatNumber(enrollmentPeriodRows.length)} periods`} />
+              <div className="table-wrap">
+                <table className="hris-data-table">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Plan Year</th>
+                      <th>Enrollment Window</th>
+                      <th>Coverage Effective</th>
+                      <th>Eligible Plans</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {enrollmentPeriodRows.map((row) => (
+                      <tr key={row.enrollment_period_id}>
+                        <td><strong>{row.enrollment_period_name}</strong><small className="table-note">{row.enrollment_period_id}</small></td>
+                        <td>{valueOrDash(row.plan_year)}</td>
+                        <td>{valueOrDash(row.enrollment_start_date)} to {valueOrDash(row.enrollment_end_date)}</td>
+                        <td>{valueOrDash(row.coverage_effective_date)}</td>
+                        <td>{formatEligiblePlanIds(row.eligible_plan_ids)}</td>
+                        <td><StatusBadge status={row.status} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {!enrollmentPeriodRows.length && <div className="empty-state">No enrollment periods have been created yet.</div>}
+            </article>
+          ) : activeTab === 'enrollment' ? (
+            <article className="panel">
+              <PanelTitle title="Employee Enrollment" meta={`${formatNumber(employeeEnrollmentRows.length || benefitRows.length)} rows`} />
+              {!usingEmployeeEnrollmentTable && (
+                <div className="empty-state warning-state">employee_enrollments is empty; showing read-only adp_benefit_enrollments source fallback.</div>
+              )}
+              <div className="table-wrap">
+                <table className="hris-data-table">
+                  <thead>
+                    <tr>
+                      <th>Employee</th>
+                      <th>Plan</th>
+                      <th>Coverage</th>
+                      <th>Cost</th>
+                      <th>Effective</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {usingEmployeeEnrollmentTable ? employeeEnrollmentRows.map((row) => (
+                      <tr key={row.enrollment_id}>
+                        <td><EmployeeIdentity worker={workerLookup.get(row.worker_id) || { worker_id: row.worker_id }} /></td>
+                        <td><strong>{valueOrDash(row.plan_id)}</strong><small className="table-note">{row.enrollment_period_id}</small></td>
+                        <td>{valueOrDash(row.coverage_tier)}</td>
+                        <td>{formatMoney(row.per_paycheck_cost)} / pay</td>
+                        <td>{valueOrDash(row.effective_date)}</td>
+                        <td><StatusBadge status={row.election_status} /></td>
+                      </tr>
+                    )) : benefitRows.map((row) => (
+                      <tr key={row.benefit_enrollment_id}>
+                        <td><EmployeeIdentity worker={workerLookup.get(row.worker_id) || { worker_id: row.worker_id }} /></td>
+                        <td>{row.benefit_plan_name || row.benefit_plan_code}</td>
+                        <td>{displayFromCode(row.coverage_tier)}</td>
+                        <td>{formatMoney(row.employee_cost_per_pay)} / pay</td>
+                        <td>{valueOrDash(row.coverage_start_date)}</td>
+                        <td><StatusBadge status={row.enrollment_status} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {!employeeEnrollmentRows.length && !benefitRows.length && <div className="empty-state">No employee enrollments are available.</div>}
+            </article>
           ) : (
             <article className="panel">
-            <PanelTitle title="Employee Enrollment Matrix" meta={`${formatNumber(benefitRows.length)} rows`} />
-            <div className="table-wrap">
-              <table className="hris-data-table">
-                <thead>
-                  <tr>
-                    <th>Employee</th>
-                    <th>Plan</th>
-                    <th>Coverage</th>
-                    <th>Employee Cost</th>
-                    <th>Employer Cost</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {benefitRows.map((row) => (
-                    <tr key={row.benefit_enrollment_id}>
-                      <td><EmployeeIdentity worker={workerLookup.get(row.worker_id) || { worker_id: row.worker_id }} /></td>
-                      <td>{row.benefit_plan_name || row.benefit_plan_code}</td>
-                      <td>{displayFromCode(row.coverage_tier)}</td>
-                      <td>{formatMoney(row.employee_cost_per_pay)} / pay</td>
-                      <td>{formatMoney(row.employer_cost_per_pay)} / pay</td>
-                      <td><StatusBadge status={row.enrollment_status} /></td>
+              <PanelTitle title="Life Events" meta={`${formatNumber(lifeEventRows.length)} events`} />
+              <div className="table-wrap">
+                <table className="hris-data-table">
+                  <thead>
+                    <tr>
+                      <th>Employee</th>
+                      <th>Event</th>
+                      <th>Event Date</th>
+                      <th>Affected Plans</th>
+                      <th>Deadline</th>
+                      <th>Status</th>
+                      <th>Actions</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </article>
+                  </thead>
+                  <tbody>
+                    {lifeEventRows.map((row) => {
+                      const submitted = normalizeText(row.verification_status) === 'submitted';
+                      return (
+                        <tr key={row.event_id}>
+                          <td><EmployeeIdentity worker={workerLookup.get(row.worker_id) || { worker_id: row.worker_id }} /></td>
+                          <td><strong>{row.life_event_type}</strong><small className="table-note">{row.event_id}</small></td>
+                          <td>{valueOrDash(row.event_date)}</td>
+                          <td>{formatEligiblePlanIds(row.affected_plan_ids)}</td>
+                          <td>{valueOrDash(row.special_enrollment_deadline)}</td>
+                          <td><StatusBadge status={row.verification_status} /></td>
+                          <td className="action-cell">
+                            {submitted ? (
+                              <div className="row-action-stack">
+                                <button type="button" onClick={() => onOpenAction?.('benefits.approveLifeEvent', { event: row })}>Approve</button>
+                                <button type="button" onClick={() => onOpenAction?.('benefits.denyLifeEvent', { event: row })}>Deny</button>
+                              </div>
+                            ) : (
+                              <span className="table-note">Decision complete</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              {!lifeEventRows.length && <div className="empty-state">No life events have been reported yet.</div>}
+            </article>
           )}
         </>
       )}
@@ -3588,7 +5129,7 @@ function buildOpenRequisitionCards(openPositions, positions, departments) {
   });
 }
 
-function HiringTerminations({ data, readiness, lifecycleWorkflow }) {
+function HiringTerminations({ data, readiness, lifecycleWorkflow, onOpenAction }) {
   const [activeTab, setActiveTab] = useState('open');
   const [query, setQuery] = useState('');
   const [selectedTerminationWorkerId, setSelectedTerminationWorkerId] = useState('');
@@ -3623,7 +5164,7 @@ function HiringTerminations({ data, readiness, lifecycleWorkflow }) {
 
       <div className="module-tabs" aria-label="Hiring and termination views">
         <button type="button" className={activeTab === 'open' ? 'active' : ''} onClick={() => setActiveTab('open')}>Open Reqs</button>
-        <button type="button" disabled title="Read-only candidates tab">Candidates (read-only)</button>
+        <button type="button" disabled title="Candidate pipeline detail is read-only in this release">Candidates</button>
         <button type="button" className={activeTab === 'terminations' ? 'active' : ''} onClick={() => setActiveTab('terminations')}>Terminations</button>
       </div>
       <WorkforceToolbar searchValue={query} onSearchChange={setQuery} searchPlaceholder="Search talent pipeline...">
@@ -3652,7 +5193,17 @@ function HiringTerminations({ data, readiness, lifecycleWorkflow }) {
                   <span className={`benefit-category ${statusToken(card.priority)}`}>{card.priority}</span>
                   <StatusBadge status={card.stage} />
                   <strong>{formatNumber(card.candidateCount)} candidates</strong>
-                  <button type="button" disabled title="Read-only requisition detail">View (read-only)</button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenAction?.('hiring.viewRequisition', {
+                      defaultValues: {
+                        position_id: card.position.position_id,
+                        stage: card.stage,
+                      },
+                    })}
+                  >
+                    View
+                  </button>
                 </div>
               </div>
               <div className="pipeline-steps">
@@ -3768,7 +5319,7 @@ function buildCourseSummaries(trainingRows, workerCount) {
   })).sort((a, b) => a.courseName.localeCompare(b.courseName));
 }
 
-function TrainingCompliance({ data, readiness }) {
+function TrainingCompliance({ data, readiness, onOpenAction }) {
   const trainingRows = rowsOf(data.training);
   const workers = rowsOf(data.workers);
   const workerLookup = workersById(workers);
@@ -3800,7 +5351,7 @@ function TrainingCompliance({ data, readiness }) {
         <>
           <div className="module-tabs" aria-label="Training views">
             <button type="button" className="active">Course Catalog</button>
-            <button type="button" disabled title="Read-only completion matrix tab">Completion Matrix (read-only)</button>
+            <button type="button" disabled title="Completion matrix editing is not implemented">Completion Matrix</button>
           </div>
           <section className="course-card-grid">
             {courses.map((course) => (
@@ -3818,7 +5369,16 @@ function TrainingCompliance({ data, readiness }) {
                 <ProgressBar value={course.completedCount} max={course.eligibleCount || 1} label={`${course.courseName} completion`} />
                 <div className="course-footer">
                   <span>{formatNumber(course.completedCount)}/{formatNumber(course.eligibleCount)} completed</span>
-                  <button type="button" disabled title="Read-only reminder action">Send Reminder (read-only)</button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenAction?.('training.sendReminder', {
+                      defaultValues: {
+                        course: course.courseName,
+                      },
+                    })}
+                  >
+                    Send Reminder
+                  </button>
                 </div>
               </article>
             ))}
@@ -3928,7 +5488,7 @@ function HeadcountPlanning({ data, readiness }) {
         <>
           <div className="module-tabs" aria-label="Headcount planning views">
             <button type="button" className="active">Plan Table</button>
-            <button type="button" disabled title="Read-only chart view">Chart View (read-only)</button>
+            <button type="button" disabled title="Headcount chart editing is not implemented">Chart View</button>
           </div>
           <div className="table-wrap hris-table-wrap">
             <table className="hris-data-table">
@@ -4500,7 +6060,7 @@ function ExportActionPanel({ readiness, actionState, onExport }) {
   );
 }
 
-function ExportTemplateCard({ template }) {
+function ExportTemplateCard({ template, onOpenAction }) {
   return (
     <article className="export-template-card">
       <div className="export-template-topline">
@@ -4518,10 +6078,15 @@ function ExportTemplateCard({ template }) {
       <button
         type="button"
         className="primary"
-        disabled
-        title="Read-only template action; use Create fresh export for the supported guarded export workflow"
+        onClick={() => onOpenAction?.('exports.templateDownload', {
+          defaultValues: {
+            template_name: template.title,
+            source_table: template.source,
+            format: template.format,
+          },
+        })}
       >
-        Download (read-only)
+        Download
       </button>
     </article>
   );
@@ -4572,7 +6137,7 @@ function IntegrationCard({ title, status, detail, tone = 'ready' }) {
   );
 }
 
-function Exports({ data, readiness, actionState, onExport }) {
+function Exports({ data, readiness, actionState, onExport, onOpenAction }) {
   const [activeCategory, setActiveCategory] = useState('All');
   const batches = data.exports?.batches ?? [];
   const manifest = data.exportLatest?.extraction_batch_id ? data.exportLatest : data.exports?.latest_manifest || {};
@@ -4595,8 +6160,8 @@ function Exports({ data, readiness, actionState, onExport }) {
           <h2>Reports / Exports</h2>
           <p>Report templates and source export batches from the connected Evergen HRIS simulator data.</p>
         </div>
-        <button type="button" className="primary" disabled title="Read-only custom export shell; no generic export builder is implemented">
-          Custom Export (read-only)
+        <button type="button" className="primary" onClick={() => onOpenAction?.('exports.custom')}>
+          Custom Export
         </button>
       </div>
       <ExportActionPanel readiness={readiness} actionState={actionState} onExport={onExport} />
@@ -4624,7 +6189,7 @@ function Exports({ data, readiness, actionState, onExport }) {
         </div>
         <div className="export-template-grid">
           {templates.map((template) => (
-            <ExportTemplateCard template={template} key={`${template.category}-${template.title}`} />
+            <ExportTemplateCard template={template} key={`${template.category}-${template.title}`} onOpenAction={onOpenAction} />
           ))}
         </div>
       </article>
@@ -4643,7 +6208,7 @@ function Exports({ data, readiness, actionState, onExport }) {
   );
 }
 
-function Administration({ data, readiness, actionState, onAction, onContinuousStart, onContinuousStop }) {
+function Administration({ data, readiness, actionState, onAction, onContinuousStart, onContinuousStop, onOpenAction }) {
   const [activeAdminSection, setActiveAdminSection] = useState('General');
   const build = data.health?.build || {};
   const storage = data.health?.storage || {};
@@ -4726,7 +6291,7 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
                 </div>
                 <StatusBadge status="read-only" />
               </div>
-              <button type="button" disabled title="Read-only user management shell">Add User (read-only)</button>
+              <button type="button" onClick={() => onOpenAction?.('admin.addUser')}>Add User</button>
             </div>
           </article>
         </section>
@@ -4745,7 +6310,17 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
             <article className="panel admin-role-card" key={role}>
               <PanelTitle title={role} meta="read-only" />
               <p>{description}</p>
-              <button type="button" disabled title="Read-only roles shell">Edit Role (read-only)</button>
+              <button
+                type="button"
+                onClick={() => onOpenAction?.('admin.editRole', {
+                  defaultValues: {
+                    role_name: role,
+                    permissions: description,
+                  },
+                })}
+              >
+                Edit Role
+              </button>
             </article>
           ))}
         </section>
@@ -4803,7 +6378,9 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
               </label>
             ))}
           </div>
-          <button type="button" className="primary" disabled title="Read-only notification settings shell">Save Settings (read-only)</button>
+          <button type="button" className="primary" onClick={() => onOpenAction?.('admin.saveNotifications')}>
+            Save Settings
+          </button>
         </article>
       );
     }
@@ -4883,7 +6460,9 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
           </div>
           <div className="settings-footer">
             <span>Settings are sourced from readiness, health, config, and metadata endpoints. Editing requires a future approved settings plan.</span>
-            <button type="button" className="primary" disabled title="Read-only settings surface">Save Settings (read-only)</button>
+            <button type="button" className="primary" onClick={() => onOpenAction?.('admin.saveSettings')}>
+              Save Settings
+            </button>
           </div>
         </article>
         <ReadinessOverview readiness={readiness} />
@@ -4965,7 +6544,7 @@ function AppFooter({ data }) {
   );
 }
 
-function renderSection(activeSection, data, readiness, actionState, onAction, onContinuousStart, onContinuousStop, staffingWorkflow, lifecycleWorkflow, onRefresh) {
+function renderSection(activeSection, data, readiness, actionState, onAction, onContinuousStart, onContinuousStop, staffingWorkflow, lifecycleWorkflow, onRefresh, onOpenAction) {
   if (activeSection === 'Dashboard') {
     return (
       <Dashboard
@@ -4980,18 +6559,18 @@ function renderSection(activeSection, data, readiness, actionState, onAction, on
   }
   if (activeSection === 'Workers') return <Workers data={data} readiness={readiness} lifecycleWorkflow={lifecycleWorkflow} />;
   if (activeSection === 'Departments') return <Departments data={data} readiness={readiness} />;
-  if (activeSection === 'Payroll') return <Payroll data={data} readiness={readiness} />;
+  if (activeSection === 'Payroll') return <Payroll data={data} readiness={readiness} onOpenAction={onOpenAction} />;
   if (activeSection === 'Time & Attendance') return <TimeAttendance data={data} readiness={readiness} />;
-  if (activeSection === 'Benefits') return <Benefits data={data} readiness={readiness} />;
+  if (activeSection === 'Benefits') return <Benefits data={data} readiness={readiness} onOpenAction={onOpenAction} />;
   if (activeSection === 'PTO / Absence') return <PtoAbsence data={data} readiness={readiness} onRefresh={onRefresh} />;
-  if (activeSection === 'Hiring & Terminations') return <HiringTerminations data={data} readiness={readiness} lifecycleWorkflow={lifecycleWorkflow} />;
-  if (activeSection === 'Training / Compliance') return <TrainingCompliance data={data} readiness={readiness} />;
+  if (activeSection === 'Hiring & Terminations') return <HiringTerminations data={data} readiness={readiness} lifecycleWorkflow={lifecycleWorkflow} onOpenAction={onOpenAction} />;
+  if (activeSection === 'Training / Compliance') return <TrainingCompliance data={data} readiness={readiness} onOpenAction={onOpenAction} />;
   if (activeSection === 'Headcount Planning') return <HeadcountPlanning data={data} readiness={readiness} />;
   if (activeSection === 'Labor Budget') return <LaborBudget data={data} readiness={readiness} />;
   if (activeSection === 'Forecast Scenarios') return <ForecastScenarios data={data} readiness={readiness} />;
   if (activeSection === 'Plan vs Actual') return <PlanActual data={data} readiness={readiness} />;
-  if (activeSection === 'Positions') return <Positions data={data} readiness={readiness} workflow={staffingWorkflow} />;
-  if (activeSection === 'Reports / Exports') return <Exports data={data} readiness={readiness} actionState={actionState} onExport={() => onAction('export')} />;
+  if (activeSection === 'Positions') return <Positions data={data} readiness={readiness} workflow={staffingWorkflow} onOpenAction={onOpenAction} />;
+  if (activeSection === 'Reports / Exports') return <Exports data={data} readiness={readiness} actionState={actionState} onExport={() => onAction('export')} onOpenAction={onOpenAction} />;
   if (activeSection === 'Administration') {
     return (
       <Administration
@@ -5001,6 +6580,7 @@ function renderSection(activeSection, data, readiness, actionState, onAction, on
         onAction={onAction}
         onContinuousStart={onContinuousStart}
         onContinuousStop={onContinuousStop}
+        onOpenAction={onOpenAction}
       />
     );
   }
@@ -5027,8 +6607,14 @@ function App() {
   const [actionState, setActionState] = useState('');
   const [staffingState, setStaffingState] = useState(() => createDefaultStaffingState());
   const [lifecycleState, setLifecycleState] = useState(() => createDefaultLifecycleState());
+  const [benefitPlanState, setBenefitPlanState] = useState(() => createDefaultBenefitPlanState());
+  const [enrollmentPeriodState, setEnrollmentPeriodState] = useState(() => createDefaultEnrollmentPeriodState());
+  const [employeeEnrollmentState, setEmployeeEnrollmentState] = useState(() => createDefaultEmployeeEnrollmentState());
+  const [lifeEventState, setLifeEventState] = useState(() => createDefaultLifeEventState());
+  const [lifeEventDecisionState, setLifeEventDecisionState] = useState(() => createDefaultLifeEventDecisionState());
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [actionModal, setActionModal] = useState(null);
 
   useEffect(() => {
     const syncRoute = () => setActiveSection(sectionFromLocation());
@@ -5128,6 +6714,603 @@ function App() {
       setActionState('continuous stop requested');
     } catch (error) {
       setActionState('continuous stop failed');
+    }
+  }
+
+  function handleOpenAction(actionId, context = {}) {
+    if (actionId === 'benefits.openEnrollment') {
+      setEnrollmentPeriodState({
+        ...createDefaultEnrollmentPeriodState(rowsOf(data.benefitPlans)),
+        isOpen: true,
+      });
+      setActionModal(null);
+      setNotificationOpen(false);
+      setProfileOpen(false);
+      return;
+    }
+    if (actionId === 'benefits.addPlan') {
+      setBenefitPlanState({
+        ...createDefaultBenefitPlanState(),
+        isOpen: true,
+      });
+      setActionModal(null);
+      setNotificationOpen(false);
+      setProfileOpen(false);
+      return;
+    }
+    if (actionId === 'benefits.enrollEmployee') {
+      setEmployeeEnrollmentState({
+        ...createDefaultEmployeeEnrollmentState(rowsOf(data.workers), rowsOf(data.enrollmentPeriods), rowsOf(data.benefitPlans)),
+        isOpen: true,
+      });
+      setActionModal(null);
+      setNotificationOpen(false);
+      setProfileOpen(false);
+      return;
+    }
+    if (actionId === 'benefits.reportLifeEvent') {
+      setLifeEventState({
+        ...createDefaultLifeEventState(rowsOf(data.workers), rowsOf(data.benefitPlans)),
+        isOpen: true,
+      });
+      setActionModal(null);
+      setNotificationOpen(false);
+      setProfileOpen(false);
+      return;
+    }
+    if (actionId === 'benefits.approveLifeEvent' || actionId === 'benefits.denyLifeEvent') {
+      const decision = actionId === 'benefits.approveLifeEvent' ? 'approve' : 'deny';
+      setLifeEventDecisionState({
+        ...createDefaultLifeEventDecisionState(),
+        isOpen: true,
+        decision,
+        event: context.event || null,
+        form: {
+          decision_notes: '',
+          supporting_document_ref: context.event?.supporting_document_ref || '',
+        },
+      });
+      setActionModal(null);
+      setNotificationOpen(false);
+      setProfileOpen(false);
+      return;
+    }
+    setActionModal({ actionId, context });
+    setNotificationOpen(false);
+    setProfileOpen(false);
+  }
+
+  function handleCloseAction() {
+    setActionModal(null);
+  }
+
+  function handleCloseBenefitPlan() {
+    setBenefitPlanState(createDefaultBenefitPlanState());
+  }
+
+  function handleCloseEnrollmentPeriod() {
+    setEnrollmentPeriodState(createDefaultEnrollmentPeriodState(rowsOf(data.benefitPlans)));
+  }
+
+  function handleCloseEmployeeEnrollment() {
+    setEmployeeEnrollmentState(createDefaultEmployeeEnrollmentState(rowsOf(data.workers), rowsOf(data.enrollmentPeriods), rowsOf(data.benefitPlans)));
+  }
+
+  function handleCloseLifeEvent() {
+    setLifeEventState(createDefaultLifeEventState(rowsOf(data.workers), rowsOf(data.benefitPlans)));
+  }
+
+  function handleCloseLifeEventDecision() {
+    setLifeEventDecisionState(createDefaultLifeEventDecisionState());
+  }
+
+  function handleBenefitPlanFieldChange(field, value) {
+    setBenefitPlanState((current) => ({
+      ...current,
+      form: { ...current.form, [field]: value },
+      preview: null,
+      result: null,
+      message: '',
+      error: '',
+    }));
+  }
+
+  function handleEnrollmentPeriodFieldChange(field, value) {
+    setEnrollmentPeriodState((current) => ({
+      ...current,
+      form: { ...current.form, [field]: value },
+      preview: null,
+      result: null,
+      message: '',
+      error: '',
+    }));
+  }
+
+  function handleEmployeeEnrollmentFieldChange(field, value) {
+    setEmployeeEnrollmentState((current) => {
+      const planRows = rowsOf(data.benefitPlans);
+      const periodRows = rowsOf(data.enrollmentPeriods);
+      let nextForm = { ...current.form, [field]: value };
+
+      if (field === 'enrollment_period_id') {
+        const period = periodRows.find((row) => row.enrollment_period_id === value) || {};
+        const allowedPlanIds = new Set(planIdsFromPeriod(period));
+        const plan = activeOrPendingBenefitPlans(planRows).find((row) => allowedPlanIds.has(row.plan_id))
+          || activeOrPendingBenefitPlans(planRows)[0];
+        nextForm = {
+          ...nextForm,
+          plan_id: plan?.plan_id || '',
+          effective_date: period.coverage_effective_date || nextForm.effective_date,
+          election_status: normalizeText(period.status) === 'open' ? 'Submitted' : 'Draft',
+        };
+        nextForm.per_paycheck_cost = employeeEnrollmentCostForPlan(plan, nextForm.coverage_tier, nextForm.waiver_selected);
+      }
+
+      if (field === 'plan_id' || field === 'coverage_tier' || field === 'waiver_selected') {
+        const plan = planRows.find((row) => row.plan_id === nextForm.plan_id);
+        nextForm.per_paycheck_cost = employeeEnrollmentCostForPlan(plan, nextForm.coverage_tier, nextForm.waiver_selected);
+      }
+
+      return {
+        ...current,
+        form: nextForm,
+        preview: null,
+        result: null,
+        message: '',
+        error: '',
+      };
+    });
+  }
+
+  function handleLifeEventFieldChange(field, value) {
+    setLifeEventState((current) => ({
+      ...current,
+      form: { ...current.form, [field]: value },
+      preview: null,
+      result: null,
+      message: '',
+      error: '',
+    }));
+  }
+
+  function handleLifeEventDecisionFieldChange(field, value) {
+    setLifeEventDecisionState((current) => ({
+      ...current,
+      form: { ...current.form, [field]: value },
+      result: null,
+      message: '',
+      error: '',
+    }));
+  }
+
+  async function handleBenefitPlanPreview() {
+    if (readiness.isOffline || readiness.isLoading) {
+      setBenefitPlanState((current) => ({
+        ...current,
+        error: 'Connect to FastAPI real data before previewing a benefit plan.',
+      }));
+      return;
+    }
+    setBenefitPlanState((current) => ({
+      ...current,
+      isPreviewing: true,
+      preview: null,
+      result: null,
+      error: '',
+      message: 'Preview running',
+    }));
+    try {
+      const preview = await postBenefitPlanPreview(makeBenefitPlanPayload(benefitPlanState.form));
+      setBenefitPlanState((current) => ({
+        ...current,
+        preview,
+        result: null,
+        isPreviewing: false,
+        message: preview.can_commit ? 'Preview ready to save.' : 'Preview blocked by validation.',
+        error: '',
+      }));
+    } catch (error) {
+      setBenefitPlanState((current) => ({
+        ...current,
+        isPreviewing: false,
+        message: '',
+        error: `Preview failed: ${error?.message || 'request failed'}`,
+      }));
+    }
+  }
+
+  async function handleEnrollmentPeriodPreview() {
+    if (readiness.isOffline || readiness.isLoading || fallbackFor(data, 'benefitPlans') || data.__errors?.benefitPlans) {
+      setEnrollmentPeriodState((current) => ({
+        ...current,
+        error: 'Connect to FastAPI real benefit plan data before previewing open enrollment.',
+      }));
+      return;
+    }
+    setEnrollmentPeriodState((current) => ({
+      ...current,
+      isPreviewing: true,
+      preview: null,
+      result: null,
+      error: '',
+      message: 'Preview running',
+    }));
+    try {
+      const preview = await postEnrollmentPeriodPreview(makeEnrollmentPeriodPayload(enrollmentPeriodState.form));
+      setEnrollmentPeriodState((current) => ({
+        ...current,
+        preview,
+        result: null,
+        isPreviewing: false,
+        message: preview.can_commit ? 'Preview ready to save.' : 'Preview blocked by validation.',
+        error: '',
+      }));
+    } catch (error) {
+      setEnrollmentPeriodState((current) => ({
+        ...current,
+        isPreviewing: false,
+        message: '',
+        error: `Preview failed: ${error?.message || 'request failed'}`,
+      }));
+    }
+  }
+
+  async function handleEmployeeEnrollmentPreview() {
+    const dependenciesUnavailable = Boolean(
+      fallbackFor(data, 'benefitPlans')
+      || fallbackFor(data, 'enrollmentPeriods')
+      || fallbackFor(data, 'workers')
+      || data.__errors?.benefitPlans
+      || data.__errors?.enrollmentPeriods
+      || data.__errors?.workers
+    );
+    if (readiness.isOffline || readiness.isLoading || dependenciesUnavailable) {
+      setEmployeeEnrollmentState((current) => ({
+        ...current,
+        error: 'Connect to FastAPI real workers, benefit plans, and enrollment periods before previewing employee enrollment.',
+      }));
+      return;
+    }
+    setEmployeeEnrollmentState((current) => ({
+      ...current,
+      isPreviewing: true,
+      preview: null,
+      result: null,
+      error: '',
+      message: 'Preview running',
+    }));
+    try {
+      const preview = await postEmployeeEnrollmentPreview(makeEmployeeEnrollmentPayload(employeeEnrollmentState.form));
+      setEmployeeEnrollmentState((current) => ({
+        ...current,
+        preview,
+        result: null,
+        isPreviewing: false,
+        message: preview.can_commit ? 'Preview ready to save.' : 'Preview blocked by validation.',
+        error: '',
+      }));
+    } catch (error) {
+      setEmployeeEnrollmentState((current) => ({
+        ...current,
+        isPreviewing: false,
+        message: '',
+        error: `Preview failed: ${error?.message || 'request failed'}`,
+      }));
+    }
+  }
+
+  async function handleLifeEventPreview() {
+    const dependenciesUnavailable = Boolean(
+      fallbackFor(data, 'benefitPlans')
+      || fallbackFor(data, 'workers')
+      || data.__errors?.benefitPlans
+      || data.__errors?.workers
+    );
+    if (readiness.isOffline || readiness.isLoading || dependenciesUnavailable) {
+      setLifeEventState((current) => ({
+        ...current,
+        error: 'Connect to FastAPI real workers and benefit plans before previewing a life event.',
+      }));
+      return;
+    }
+    setLifeEventState((current) => ({
+      ...current,
+      isPreviewing: true,
+      preview: null,
+      result: null,
+      error: '',
+      message: 'Preview running',
+    }));
+    try {
+      const preview = await postLifeEventPreview(makeLifeEventPayload(lifeEventState.form));
+      setLifeEventState((current) => ({
+        ...current,
+        preview,
+        result: null,
+        isPreviewing: false,
+        message: preview.can_commit ? 'Preview ready to save.' : 'Preview blocked by validation.',
+        error: '',
+      }));
+    } catch (error) {
+      setLifeEventState((current) => ({
+        ...current,
+        isPreviewing: false,
+        message: '',
+        error: `Preview failed: ${error?.message || 'request failed'}`,
+      }));
+    }
+  }
+
+  async function handleBenefitPlanCommit() {
+    if (readiness.isOffline || readiness.isLoading) {
+      setBenefitPlanState((current) => ({
+        ...current,
+        error: 'Offline preview cannot save Benefit Plan Master rows.',
+      }));
+      return;
+    }
+    if (!benefitPlanState.preview?.can_commit) return;
+    const confirmed = window.confirm(`Save benefit plan ${benefitPlanState.form.plan_name || benefitPlanState.preview.plan_id}? This writes benefit_plans and operation audit metadata.`);
+    if (!confirmed) return;
+
+    setBenefitPlanState((current) => ({
+      ...current,
+      isCommitting: true,
+      error: '',
+      message: 'Save running',
+    }));
+    try {
+      const result = await postBenefitPlanCommit(makeBenefitPlanPayload(benefitPlanState.form));
+      let refreshMessage = '';
+      try {
+        await refreshCurrentView();
+      } catch (refreshError) {
+        refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
+      }
+      const completed = result.status === 'completed';
+      const message = completed
+        ? `Benefit plan saved: ${result.plan_id}.${refreshMessage}`
+        : `Save blocked by backend validation.${refreshMessage}`;
+      setBenefitPlanState((current) => ({
+        ...current,
+        preview: completed ? current.preview : { ...(current.preview || {}), can_commit: false, blocking_errors: result.blocking_errors || [] },
+        result,
+        isCommitting: false,
+        message,
+        error: completed ? '' : message,
+      }));
+      setActionState(`${message} Validation ${result.validation_status || 'not_run'}; readiness refreshed for export freshness.`);
+    } catch (error) {
+      setBenefitPlanState((current) => ({
+        ...current,
+        isCommitting: false,
+        message: '',
+        error: `Save failed: ${error?.message || 'request failed'}`,
+      }));
+    }
+  }
+
+  async function handleEnrollmentPeriodCommit() {
+    if (readiness.isOffline || readiness.isLoading || fallbackFor(data, 'benefitPlans') || data.__errors?.benefitPlans) {
+      setEnrollmentPeriodState((current) => ({
+        ...current,
+        error: 'Offline preview cannot save Enrollment Period rows.',
+      }));
+      return;
+    }
+    if (!enrollmentPeriodState.preview?.can_commit) return;
+    const confirmed = window.confirm(`Save open enrollment period ${enrollmentPeriodState.form.enrollment_period_name || enrollmentPeriodState.preview.enrollment_period_id}? This writes enrollment_periods and operation audit metadata.`);
+    if (!confirmed) return;
+
+    setEnrollmentPeriodState((current) => ({
+      ...current,
+      isCommitting: true,
+      error: '',
+      message: 'Save running',
+    }));
+    try {
+      const result = await postEnrollmentPeriodCommit(makeEnrollmentPeriodPayload(enrollmentPeriodState.form));
+      let refreshMessage = '';
+      try {
+        await refreshCurrentView();
+      } catch (refreshError) {
+        refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
+      }
+      const completed = result.status === 'completed';
+      const message = completed
+        ? `Enrollment period saved: ${result.enrollment_period_id}.${refreshMessage}`
+        : `Save blocked by backend validation.${refreshMessage}`;
+      setEnrollmentPeriodState((current) => ({
+        ...current,
+        preview: completed ? current.preview : { ...(current.preview || {}), can_commit: false, blocking_errors: result.blocking_errors || [] },
+        result,
+        isCommitting: false,
+        message,
+        error: completed ? '' : message,
+      }));
+      setActionState(`${message} Validation ${result.validation_status || 'not_run'}; readiness refreshed for export freshness.`);
+    } catch (error) {
+      setEnrollmentPeriodState((current) => ({
+        ...current,
+        isCommitting: false,
+        message: '',
+        error: `Save failed: ${error?.message || 'request failed'}`,
+      }));
+    }
+  }
+
+  async function handleEmployeeEnrollmentCommit() {
+    const dependenciesUnavailable = Boolean(
+      fallbackFor(data, 'benefitPlans')
+      || fallbackFor(data, 'enrollmentPeriods')
+      || fallbackFor(data, 'workers')
+      || data.__errors?.benefitPlans
+      || data.__errors?.enrollmentPeriods
+      || data.__errors?.workers
+    );
+    if (readiness.isOffline || readiness.isLoading || dependenciesUnavailable) {
+      setEmployeeEnrollmentState((current) => ({
+        ...current,
+        error: 'Offline preview cannot save Employee Enrollment rows.',
+      }));
+      return;
+    }
+    if (!employeeEnrollmentState.preview?.can_commit) return;
+    const confirmed = window.confirm(`Save employee enrollment for ${employeeEnrollmentState.form.worker_id || employeeEnrollmentState.preview.enrollment_id}? This writes employee_enrollments and operation audit metadata.`);
+    if (!confirmed) return;
+
+    setEmployeeEnrollmentState((current) => ({
+      ...current,
+      isCommitting: true,
+      error: '',
+      message: 'Save running',
+    }));
+    try {
+      const result = await postEmployeeEnrollmentCommit(makeEmployeeEnrollmentPayload(employeeEnrollmentState.form));
+      let refreshMessage = '';
+      try {
+        await refreshCurrentView();
+      } catch (refreshError) {
+        refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
+      }
+      const completed = result.status === 'completed';
+      const message = completed
+        ? `Employee enrollment saved: ${result.enrollment_id}.${refreshMessage}`
+        : `Save blocked by backend validation.${refreshMessage}`;
+      setEmployeeEnrollmentState((current) => ({
+        ...current,
+        preview: completed ? current.preview : { ...(current.preview || {}), can_commit: false, blocking_errors: result.blocking_errors || [] },
+        result,
+        isCommitting: false,
+        message,
+        error: completed ? '' : message,
+      }));
+      setActionState(`${message} Validation ${result.validation_status || 'not_run'}; readiness refreshed for export freshness.`);
+    } catch (error) {
+      setEmployeeEnrollmentState((current) => ({
+        ...current,
+        isCommitting: false,
+        message: '',
+        error: `Save failed: ${error?.message || 'request failed'}`,
+      }));
+    }
+  }
+
+  async function handleLifeEventCommit() {
+    const dependenciesUnavailable = Boolean(
+      fallbackFor(data, 'benefitPlans')
+      || fallbackFor(data, 'workers')
+      || data.__errors?.benefitPlans
+      || data.__errors?.workers
+    );
+    if (readiness.isOffline || readiness.isLoading || dependenciesUnavailable) {
+      setLifeEventState((current) => ({
+        ...current,
+        error: 'Offline preview cannot save Life Event rows.',
+      }));
+      return;
+    }
+    if (!lifeEventState.preview?.can_commit) return;
+    const confirmed = window.confirm(`Report life event for ${lifeEventState.form.worker_id || lifeEventState.preview.event_id}? This writes benefit_life_events and operation audit metadata.`);
+    if (!confirmed) return;
+
+    setLifeEventState((current) => ({
+      ...current,
+      isCommitting: true,
+      error: '',
+      message: 'Save running',
+    }));
+    try {
+      const result = await postLifeEventCommit(makeLifeEventPayload(lifeEventState.form));
+      let refreshMessage = '';
+      try {
+        await refreshCurrentView();
+      } catch (refreshError) {
+        refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
+      }
+      const completed = result.status === 'completed';
+      const message = completed
+        ? `Life event saved: ${result.event_id}.${refreshMessage}`
+        : `Save blocked by backend validation.${refreshMessage}`;
+      setLifeEventState((current) => ({
+        ...current,
+        preview: completed ? current.preview : { ...(current.preview || {}), can_commit: false, blocking_errors: result.blocking_errors || [] },
+        result,
+        isCommitting: false,
+        message,
+        error: completed ? '' : message,
+      }));
+      setActionState(`${message} Validation ${result.validation_status || 'not_run'}; readiness refreshed for export freshness.`);
+    } catch (error) {
+      setLifeEventState((current) => ({
+        ...current,
+        isCommitting: false,
+        message: '',
+        error: `Save failed: ${error?.message || 'request failed'}`,
+      }));
+    }
+  }
+
+  async function handleLifeEventDecisionSave() {
+    if (readiness.isOffline || readiness.isLoading) {
+      setLifeEventDecisionState((current) => ({
+        ...current,
+        error: 'Offline preview cannot save life event decisions.',
+      }));
+      return;
+    }
+    const eventId = lifeEventDecisionState.event?.event_id;
+    if (!eventId) {
+      setLifeEventDecisionState((current) => ({
+        ...current,
+        error: 'Life event id is missing.',
+      }));
+      return;
+    }
+    const decisionLabel = lifeEventDecisionState.decision === 'approve' ? 'Approve' : 'Deny';
+    const confirmed = window.confirm(`${decisionLabel} life event ${eventId}? This updates benefit_life_events and operation audit metadata.`);
+    if (!confirmed) return;
+
+    setLifeEventDecisionState((current) => ({
+      ...current,
+      isSaving: true,
+      error: '',
+      message: 'Decision save running',
+    }));
+    const payload = {
+      ...lifeEventDecisionState.form,
+      trigger: 'human_admin',
+      source: 'frontend',
+      actor_label: 'local reviewer',
+    };
+    const submitDecision = lifeEventDecisionState.decision === 'approve' ? postLifeEventApprove : postLifeEventDeny;
+    try {
+      const result = await submitDecision(eventId, payload);
+      let refreshMessage = '';
+      try {
+        await refreshCurrentView();
+      } catch (refreshError) {
+        refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
+      }
+      const completed = result.status === 'completed';
+      const message = completed
+        ? `${decisionLabel} saved for ${result.event_id}.${refreshMessage}`
+        : `${decisionLabel} blocked by backend validation.${refreshMessage}`;
+      setLifeEventDecisionState((current) => ({
+        ...current,
+        result,
+        isSaving: false,
+        message,
+        error: completed ? '' : message,
+      }));
+      setActionState(`${message} Validation ${result.validation_status || 'not_run'}; readiness refreshed for export freshness.`);
+    } catch (error) {
+      setLifeEventDecisionState((current) => ({
+        ...current,
+        isSaving: false,
+        message: '',
+        error: `Decision save failed: ${error?.message || 'request failed'}`,
+      }));
     }
   }
 
@@ -5427,6 +7610,24 @@ function App() {
     onCommit: handleLifecycleCommit,
   };
 
+  const benefitPlanRows = rowsOf(data.benefitPlans);
+  const enrollmentPeriodRows = rowsOf(data.enrollmentPeriods);
+  const benefitsWorkers = rowsOf(data.workers);
+  const employeeEnrollmentDependenciesUnavailable = Boolean(
+    data.__errors?.benefitPlans
+    || data.__errors?.enrollmentPeriods
+    || data.__errors?.workers
+    || fallbackFor(data, 'benefitPlans')
+    || fallbackFor(data, 'enrollmentPeriods')
+    || fallbackFor(data, 'workers')
+  );
+  const lifeEventDependenciesUnavailable = Boolean(
+    data.__errors?.benefitPlans
+    || data.__errors?.workers
+    || fallbackFor(data, 'benefitPlans')
+    || fallbackFor(data, 'workers')
+  );
+
   return (
     <main className="app-shell">
       <AppSidebar activeSection={activeSection} onNavigate={navigateToSection} />
@@ -5447,11 +7648,68 @@ function App() {
             setProfileOpen((current) => !current);
             setNotificationOpen(false);
           }}
+          onOpenAction={handleOpenAction}
         />
 
-        <PageHeading activeSection={activeSection} onNavigate={navigateToSection} />
+        <PageHeading activeSection={activeSection} onNavigate={navigateToSection} onOpenAction={handleOpenAction} />
         <StatusBanner readiness={readiness} actionState={actionState} />
-        {renderSection(activeSection, data, readiness, actionState, handleAction, handleContinuousStart, handleContinuousStop, staffingWorkflow, lifecycleWorkflow, refreshCurrentView)}
+        {renderSection(activeSection, data, readiness, actionState, handleAction, handleContinuousStart, handleContinuousStop, staffingWorkflow, lifecycleWorkflow, refreshCurrentView, handleOpenAction)}
+        {actionModal && (
+          <ActionFormModal
+            key={`${actionModal.actionId}-${JSON.stringify(actionModal.context?.defaultValues || {})}`}
+            action={actionModal}
+            readiness={readiness}
+            onClose={handleCloseAction}
+          />
+        )}
+        <EnrollmentPeriodModal
+          state={enrollmentPeriodState}
+          readiness={readiness}
+          planRows={benefitPlanRows}
+          planEndpointError={Boolean(data.__errors?.benefitPlans || fallbackFor(data, 'benefitPlans'))}
+          onClose={handleCloseEnrollmentPeriod}
+          onFieldChange={handleEnrollmentPeriodFieldChange}
+          onPreview={handleEnrollmentPeriodPreview}
+          onCommit={handleEnrollmentPeriodCommit}
+        />
+        <EmployeeEnrollmentModal
+          state={employeeEnrollmentState}
+          readiness={readiness}
+          workers={benefitsWorkers}
+          periodRows={enrollmentPeriodRows}
+          planRows={benefitPlanRows}
+          dependenciesUnavailable={employeeEnrollmentDependenciesUnavailable}
+          onClose={handleCloseEmployeeEnrollment}
+          onFieldChange={handleEmployeeEnrollmentFieldChange}
+          onPreview={handleEmployeeEnrollmentPreview}
+          onCommit={handleEmployeeEnrollmentCommit}
+        />
+        <LifeEventModal
+          state={lifeEventState}
+          readiness={readiness}
+          workers={benefitsWorkers}
+          planRows={benefitPlanRows}
+          dependenciesUnavailable={lifeEventDependenciesUnavailable}
+          onClose={handleCloseLifeEvent}
+          onFieldChange={handleLifeEventFieldChange}
+          onPreview={handleLifeEventPreview}
+          onCommit={handleLifeEventCommit}
+        />
+        <LifeEventDecisionModal
+          state={lifeEventDecisionState}
+          readiness={readiness}
+          onClose={handleCloseLifeEventDecision}
+          onFieldChange={handleLifeEventDecisionFieldChange}
+          onSave={handleLifeEventDecisionSave}
+        />
+        <BenefitPlanModal
+          state={benefitPlanState}
+          readiness={readiness}
+          onClose={handleCloseBenefitPlan}
+          onFieldChange={handleBenefitPlanFieldChange}
+          onPreview={handleBenefitPlanPreview}
+          onCommit={handleBenefitPlanCommit}
+        />
         <AppFooter data={data} />
       </section>
     </main>

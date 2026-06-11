@@ -24,6 +24,10 @@ WORKFORCE_TABLES = frozenset(
         "adp_pto_balances",
         "adp_termination_events",
         "adp_transfer_events",
+        "benefit_plans",
+        "enrollment_periods",
+        "employee_enrollments",
+        "benefit_life_events",
     }
 )
 
@@ -103,9 +107,111 @@ class WorkforceCsvRepository:
     def find_absence_request(self, absence_request_id: str) -> dict[str, str] | None:
         return self._find_by_id("adp_absence_requests", "absence_request_id", absence_request_id)
 
+    def find_benefit_plan(self, plan_id: str) -> dict[str, str] | None:
+        return self._find_by_id("benefit_plans", "plan_id", plan_id)
+
+    def find_enrollment_period(self, enrollment_period_id: str) -> dict[str, str] | None:
+        return self._find_by_id("enrollment_periods", "enrollment_period_id", enrollment_period_id)
+
+    def find_life_event(self, event_id: str) -> dict[str, str] | None:
+        return self._find_by_id("benefit_life_events", "event_id", event_id)
+
     def find_pto_balance_by_worker(self, worker_id: str) -> dict[str, str] | None:
         for row in self.read_rows("adp_pto_balances"):
             if row.get("worker_id") == worker_id and row.get("record_status", "active") == "active":
+                return row
+        return None
+
+    def find_duplicate_active_benefit_plan(
+        self,
+        *,
+        plan_name: str,
+        plan_type: str,
+        plan_year_start: str,
+        plan_year_end: str,
+    ) -> dict[str, str] | None:
+        target = (
+            self._normalized_key(plan_name),
+            self._normalized_key(plan_type),
+            str(plan_year_start or "").strip(),
+            str(plan_year_end or "").strip(),
+        )
+        for row in self.read_rows("benefit_plans"):
+            candidate = (
+                self._normalized_key(row.get("plan_name")),
+                self._normalized_key(row.get("plan_type")),
+                str(row.get("plan_year_start") or "").strip(),
+                str(row.get("plan_year_end") or "").strip(),
+            )
+            if (
+                candidate == target
+                and self._normalized_key(row.get("status")) == "active"
+                and self._normalized_key(row.get("record_status", "active")) == "active"
+            ):
+                return row
+        return None
+
+    def find_duplicate_enrollment_period(
+        self,
+        *,
+        enrollment_period_name: str,
+        plan_year: str,
+    ) -> dict[str, str] | None:
+        target = (
+            self._normalized_key(enrollment_period_name),
+            str(plan_year or "").strip(),
+        )
+        for row in self.read_rows("enrollment_periods"):
+            candidate = (
+                self._normalized_key(row.get("enrollment_period_name")),
+                str(row.get("plan_year") or "").strip(),
+            )
+            if candidate == target and self._normalized_key(row.get("record_status", "active")) == "active":
+                return row
+        return None
+
+    def find_duplicate_employee_enrollment(
+        self,
+        *,
+        worker_id: str,
+        enrollment_period_id: str,
+        plan_id: str,
+    ) -> dict[str, str] | None:
+        blocked_statuses = {"draft", "submitted", "finalized"}
+        for row in self.read_rows("employee_enrollments"):
+            if (
+                row.get("worker_id") == worker_id
+                and row.get("enrollment_period_id") == enrollment_period_id
+                and row.get("plan_id") == plan_id
+                and self._normalized_key(row.get("record_status", "active")) == "active"
+                and self._normalized_key(row.get("election_status")) in blocked_statuses
+            ):
+                return row
+        return None
+
+    def find_duplicate_submitted_life_event(
+        self,
+        *,
+        worker_id: str,
+        life_event_type: str,
+        event_date: str,
+    ) -> dict[str, str] | None:
+        target = (
+            worker_id,
+            self._normalized_key(life_event_type),
+            str(event_date or "").strip(),
+        )
+        for row in self.read_rows("benefit_life_events"):
+            candidate = (
+                row.get("worker_id", ""),
+                self._normalized_key(row.get("life_event_type")),
+                str(row.get("event_date") or "").strip(),
+            )
+            if (
+                candidate == target
+                and self._normalized_key(row.get("record_status", "active")) == "active"
+                and self._normalized_key(row.get("verification_status")) == "submitted"
+            ):
                 return row
         return None
 
@@ -142,6 +248,18 @@ class WorkforceCsvRepository:
 
     def generate_next_absence_request_id(self) -> str:
         return self._next_prefixed_id("adp_absence_requests", "absence_request_id", "ABS", 6)
+
+    def generate_next_benefit_plan_id(self) -> str:
+        return self._next_prefixed_id("benefit_plans", "plan_id", "BPL", 6)
+
+    def generate_next_enrollment_period_id(self) -> str:
+        return self._next_prefixed_id("enrollment_periods", "enrollment_period_id", "ENR", 6)
+
+    def generate_next_employee_enrollment_id(self) -> str:
+        return self._next_prefixed_id("employee_enrollments", "enrollment_id", "ELE", 6)
+
+    def generate_next_life_event_id(self) -> str:
+        return self._next_prefixed_id("benefit_life_events", "event_id", "LFE", 6)
 
     def read_workforce_operation_audits(self) -> list[dict[str, Any]]:
         if not self.audit_path.exists():
@@ -203,6 +321,10 @@ class WorkforceCsvRepository:
             return None
         suffix = text[len(prefix) :]
         return int(suffix) if suffix.isdigit() else None
+
+    @staticmethod
+    def _normalized_key(value: str | None) -> str:
+        return " ".join(str(value or "").strip().lower().split())
 
     @staticmethod
     def _fieldnames_for_write(path: Path, rows: list[dict[str, Any]]) -> list[str]:

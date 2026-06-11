@@ -23,7 +23,21 @@ from .accepted_output import load_accepted_output_state
 from .adls_smoke import CONFIRMATION_PHRASE, run_adls_smoke_upload
 from .config import settings
 from .services import (
+    BenefitLifeEventDecisionRequest,
+    BenefitLifeEventPreview,
+    BenefitLifeEventRequest,
+    BenefitLifeEventResult,
+    BenefitPlanPreview,
+    BenefitPlanRequest,
+    BenefitPlanResult,
+    BenefitsWorkflowService,
     ContinuousOptions,
+    EmployeeEnrollmentPreview,
+    EmployeeEnrollmentRequest,
+    EmployeeEnrollmentResult,
+    EnrollmentPeriodPreview,
+    EnrollmentPeriodRequest,
+    EnrollmentPeriodResult,
     OperationContext,
     PositionStaffingPreview,
     PositionStaffingRequest,
@@ -194,6 +208,10 @@ def _workforce_workflow_service() -> WorkforceWorkflowService:
     return WorkforceWorkflowService(WorkforceCsvRepository(settings.data_root))
 
 
+def _benefits_workflow_service() -> BenefitsWorkflowService:
+    return BenefitsWorkflowService(WorkforceCsvRepository(settings.data_root))
+
+
 def _position_staffing_preview_payload(preview: PositionStaffingPreview) -> dict[str, Any]:
     return {
         "operation_id": preview.operation_id,
@@ -298,6 +316,168 @@ def _pto_absence_result_payload(result: PtoAbsenceResult) -> dict[str, Any]:
         if key not in payload:
             payload[key] = value
     return payload
+
+
+def _benefit_plan_preview_payload(preview: BenefitPlanPreview) -> dict[str, Any]:
+    return {
+        "operation_id": preview.operation_id,
+        "operation_type": preview.metadata.get("operation_type", "benefit_plan_created"),
+        "status": preview.status,
+        "can_commit": bool(preview.metadata.get("can_commit")),
+        "blocking_errors": preview.metadata.get("blocking_errors", []),
+        "warnings": list(preview.warnings),
+        "affected_entities": [asdict(ref) for ref in preview.affected_entities],
+        "before_refs": [asdict(ref) for ref in preview.before_refs],
+        "after_refs": [asdict(ref) for ref in preview.after_refs],
+        "plan_id": preview.metadata.get("plan_id"),
+        "proposed_plan": preview.metadata.get("proposed_plan"),
+        "validation_status": preview.metadata.get("validation_status", "not_run"),
+        "request": asdict(preview.request),
+    }
+
+
+def _benefit_plan_result_payload(result: BenefitPlanResult) -> dict[str, Any]:
+    return {
+        "operation_id": result.operation_id,
+        "operation_type": result.metadata.get("operation_type", "benefit_plan_created"),
+        "status": result.status,
+        "can_commit": bool(result.metadata.get("can_commit")),
+        "blocking_errors": result.metadata.get("blocking_errors", []),
+        "warnings": list(result.warnings),
+        "affected_entities": [asdict(ref) for ref in result.affected_entities],
+        "before_refs": [asdict(ref) for ref in result.before_refs],
+        "after_refs": [asdict(ref) for ref in result.after_refs],
+        "plan_id": result.metadata.get("plan_id"),
+        "created_plan": result.metadata.get("created_plan"),
+        "proposed_plan": result.metadata.get("proposed_plan"),
+        "audit_metadata_ref": asdict(result.audit_ref) if result.audit_ref else None,
+        "audit_metadata_path": result.metadata.get("audit_metadata_path"),
+        "validation_status": result.metadata.get("validation_status", "not_run"),
+    }
+
+
+def _enrollment_period_preview_payload(preview: EnrollmentPeriodPreview) -> dict[str, Any]:
+    return {
+        "operation_id": preview.operation_id,
+        "operation_type": preview.metadata.get("operation_type", "enrollment_period_created"),
+        "status": preview.status,
+        "can_commit": bool(preview.metadata.get("can_commit")),
+        "blocking_errors": preview.metadata.get("blocking_errors", []),
+        "warnings": list(preview.warnings),
+        "affected_entities": [asdict(ref) for ref in preview.affected_entities],
+        "before_refs": [asdict(ref) for ref in preview.before_refs],
+        "after_refs": [asdict(ref) for ref in preview.after_refs],
+        "enrollment_period_id": preview.metadata.get("enrollment_period_id"),
+        "proposed_enrollment_period": preview.metadata.get("proposed_enrollment_period"),
+        "eligible_plans": preview.metadata.get("eligible_plans", []),
+        "validation_status": preview.metadata.get("validation_status", "not_run"),
+        "request": asdict(preview.request),
+    }
+
+
+def _enrollment_period_result_payload(result: EnrollmentPeriodResult) -> dict[str, Any]:
+    return {
+        "operation_id": result.operation_id,
+        "operation_type": result.metadata.get("operation_type", "enrollment_period_created"),
+        "status": result.status,
+        "can_commit": bool(result.metadata.get("can_commit")),
+        "blocking_errors": result.metadata.get("blocking_errors", []),
+        "warnings": list(result.warnings),
+        "affected_entities": [asdict(ref) for ref in result.affected_entities],
+        "before_refs": [asdict(ref) for ref in result.before_refs],
+        "after_refs": [asdict(ref) for ref in result.after_refs],
+        "enrollment_period_id": result.metadata.get("enrollment_period_id"),
+        "created_enrollment_period": result.metadata.get("created_enrollment_period"),
+        "proposed_enrollment_period": result.metadata.get("proposed_enrollment_period"),
+        "eligible_plans": result.metadata.get("eligible_plans", []),
+        "audit_metadata_ref": asdict(result.audit_ref) if result.audit_ref else None,
+        "audit_metadata_path": result.metadata.get("audit_metadata_path"),
+        "validation_status": result.metadata.get("validation_status", "not_run"),
+    }
+
+
+def _employee_enrollment_preview_payload(preview: EmployeeEnrollmentPreview) -> dict[str, Any]:
+    return {
+        "operation_id": preview.operation_id,
+        "operation_type": preview.metadata.get("operation_type", "employee_enrollment_created"),
+        "status": preview.status,
+        "can_commit": bool(preview.metadata.get("can_commit")),
+        "blocking_errors": preview.metadata.get("blocking_errors", []),
+        "warnings": list(preview.warnings),
+        "affected_entities": [asdict(ref) for ref in preview.affected_entities],
+        "before_refs": [asdict(ref) for ref in preview.before_refs],
+        "after_refs": [asdict(ref) for ref in preview.after_refs],
+        "enrollment_id": preview.metadata.get("enrollment_id"),
+        "proposed_enrollment": preview.metadata.get("proposed_enrollment"),
+        "worker": preview.metadata.get("worker"),
+        "enrollment_period": preview.metadata.get("enrollment_period"),
+        "benefit_plan": preview.metadata.get("benefit_plan"),
+        "validation_status": preview.metadata.get("validation_status", "not_run"),
+        "request": asdict(preview.request),
+    }
+
+
+def _employee_enrollment_result_payload(result: EmployeeEnrollmentResult) -> dict[str, Any]:
+    return {
+        "operation_id": result.operation_id,
+        "operation_type": result.metadata.get("operation_type", "employee_enrollment_created"),
+        "status": result.status,
+        "can_commit": bool(result.metadata.get("can_commit")),
+        "blocking_errors": result.metadata.get("blocking_errors", []),
+        "warnings": list(result.warnings),
+        "affected_entities": [asdict(ref) for ref in result.affected_entities],
+        "before_refs": [asdict(ref) for ref in result.before_refs],
+        "after_refs": [asdict(ref) for ref in result.after_refs],
+        "enrollment_id": result.metadata.get("enrollment_id"),
+        "created_enrollment": result.metadata.get("created_enrollment"),
+        "proposed_enrollment": result.metadata.get("proposed_enrollment"),
+        "audit_metadata_ref": asdict(result.audit_ref) if result.audit_ref else None,
+        "audit_metadata_path": result.metadata.get("audit_metadata_path"),
+        "audit_event_type": result.metadata.get("audit_event_type"),
+        "validation_status": result.metadata.get("validation_status", "not_run"),
+    }
+
+
+def _life_event_preview_payload(preview: BenefitLifeEventPreview) -> dict[str, Any]:
+    return {
+        "operation_id": preview.operation_id,
+        "operation_type": preview.metadata.get("operation_type", "benefit_life_event_reported"),
+        "status": preview.status,
+        "can_commit": bool(preview.metadata.get("can_commit")),
+        "blocking_errors": preview.metadata.get("blocking_errors", []),
+        "warnings": list(preview.warnings),
+        "affected_entities": [asdict(ref) for ref in preview.affected_entities],
+        "before_refs": [asdict(ref) for ref in preview.before_refs],
+        "after_refs": [asdict(ref) for ref in preview.after_refs],
+        "event_id": preview.metadata.get("event_id"),
+        "proposed_life_event": preview.metadata.get("proposed_life_event"),
+        "worker": preview.metadata.get("worker"),
+        "affected_plans": preview.metadata.get("affected_plans", []),
+        "validation_status": preview.metadata.get("validation_status", "not_run"),
+        "request": asdict(preview.request),
+    }
+
+
+def _life_event_result_payload(result: BenefitLifeEventResult) -> dict[str, Any]:
+    return {
+        "operation_id": result.operation_id,
+        "operation_type": result.metadata.get("operation_type", "benefit_life_event"),
+        "status": result.status,
+        "can_commit": bool(result.metadata.get("can_commit")),
+        "blocking_errors": result.metadata.get("blocking_errors", []),
+        "warnings": list(result.warnings),
+        "affected_entities": [asdict(ref) for ref in result.affected_entities],
+        "before_refs": [asdict(ref) for ref in result.before_refs],
+        "after_refs": [asdict(ref) for ref in result.after_refs],
+        "event_id": result.metadata.get("event_id"),
+        "created_life_event": result.metadata.get("created_life_event"),
+        "updated_life_event": result.metadata.get("updated_life_event"),
+        "proposed_life_event": result.metadata.get("proposed_life_event"),
+        "audit_metadata_ref": asdict(result.audit_ref) if result.audit_ref else None,
+        "audit_metadata_path": result.metadata.get("audit_metadata_path"),
+        "audit_event_type": result.metadata.get("audit_event_type"),
+        "validation_status": result.metadata.get("validation_status", "not_run"),
+    }
 
 
 def _dashboard_metrics() -> dict[str, Any]:
@@ -626,6 +806,130 @@ def workforce_pto_absence_decision(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     _invalidate_dashboard_summary_cache()
     return _pto_absence_result_payload(result)
+
+
+@app.get("/api/benefits/plans")
+def benefits_plans(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _benefits_workflow_service().list_benefit_plans(limit=limit, offset=offset)
+
+
+@app.post("/api/benefits/plans/preview")
+def benefits_plan_preview(request: BenefitPlanRequest) -> dict[str, Any]:
+    preview = _benefits_workflow_service().preview_benefit_plan(request)
+    return _benefit_plan_preview_payload(preview)
+
+
+@app.post("/api/benefits/plans/commit")
+def benefits_plan_commit(
+    request: BenefitPlanRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _benefits_workflow_service().commit_benefit_plan(request)
+    _invalidate_dashboard_summary_cache()
+    return _benefit_plan_result_payload(result)
+
+
+@app.get("/api/benefits/enrollment-periods")
+def benefits_enrollment_periods(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _benefits_workflow_service().list_enrollment_periods(limit=limit, offset=offset)
+
+
+@app.post("/api/benefits/enrollment-periods/preview")
+def benefits_enrollment_period_preview(request: EnrollmentPeriodRequest) -> dict[str, Any]:
+    preview = _benefits_workflow_service().preview_enrollment_period(request)
+    return _enrollment_period_preview_payload(preview)
+
+
+@app.post("/api/benefits/enrollment-periods/commit")
+def benefits_enrollment_period_commit(
+    request: EnrollmentPeriodRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _benefits_workflow_service().commit_enrollment_period(request)
+    _invalidate_dashboard_summary_cache()
+    return _enrollment_period_result_payload(result)
+
+
+@app.get("/api/benefits/employee-enrollments")
+def benefits_employee_enrollments(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _benefits_workflow_service().list_employee_enrollments(limit=limit, offset=offset)
+
+
+@app.post("/api/benefits/employee-enrollments/preview")
+def benefits_employee_enrollment_preview(request: EmployeeEnrollmentRequest) -> dict[str, Any]:
+    preview = _benefits_workflow_service().preview_employee_enrollment(request)
+    return _employee_enrollment_preview_payload(preview)
+
+
+@app.post("/api/benefits/employee-enrollments/commit")
+def benefits_employee_enrollment_commit(
+    request: EmployeeEnrollmentRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _benefits_workflow_service().commit_employee_enrollment(request)
+    _invalidate_dashboard_summary_cache()
+    return _employee_enrollment_result_payload(result)
+
+
+@app.get("/api/benefits/life-events")
+def benefits_life_events(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _benefits_workflow_service().list_life_events(limit=limit, offset=offset)
+
+
+@app.post("/api/benefits/life-events/preview")
+def benefits_life_event_preview(request: BenefitLifeEventRequest) -> dict[str, Any]:
+    preview = _benefits_workflow_service().preview_life_event(request)
+    return _life_event_preview_payload(preview)
+
+
+@app.post("/api/benefits/life-events/commit")
+def benefits_life_event_commit(
+    request: BenefitLifeEventRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _benefits_workflow_service().commit_life_event(request)
+    _invalidate_dashboard_summary_cache()
+    return _life_event_result_payload(result)
+
+
+@app.post("/api/benefits/life-events/{event_id}/approve")
+def benefits_life_event_approve(
+    event_id: str,
+    request: BenefitLifeEventDecisionRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _benefits_workflow_service().approve_life_event(event_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _life_event_result_payload(result)
+
+
+@app.post("/api/benefits/life-events/{event_id}/deny")
+def benefits_life_event_deny(
+    event_id: str,
+    request: BenefitLifeEventDecisionRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _benefits_workflow_service().deny_life_event(event_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _life_event_result_payload(result)
 
 
 @app.get("/api/monitoring/health")
