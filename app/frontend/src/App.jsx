@@ -29,6 +29,15 @@ import {
   postOvertimeRequestCommit,
   postOvertimeRequestDeny,
   postOvertimeRequestPreview,
+  postPayrollAdjustmentCommit,
+  postPayrollAdjustmentPreview,
+  postPayrollRunApprove,
+  postPayrollRunCalculate,
+  postPayrollRunCommit,
+  postPayrollRunPreview,
+  postPayrollRunProcess,
+  postPayrollRunReject,
+  postPayrollRunSubmit,
   postScheduleAssignmentCommit,
   postTalentCandidateAdvance,
   postTalentCandidateCommit,
@@ -227,8 +236,9 @@ const actionFormSpecs = {
     page: 'Payroll',
     buttonLabel: 'Export Payroll',
     modalTitle: 'Export Payroll',
-    missingReason: 'No payroll-only export workflow exists. Use Reports / Exports > Create fresh export for the supported full source-data batch.',
+    missingReason: 'Scoped payroll export requests are not implemented yet. Use Reports / Exports > Create fresh export for the supported guarded full source-data batch.',
     fields: [
+      ['report_type', 'Report type', 'text', true, [], 'payroll_report_requests.report_type', 'Scoped payroll report request table is not implemented.'],
       ['pay_period', 'Pay period', 'month', true, [], 'adp_payroll_runs.period_end_date', 'Requires scoped payroll export.'],
       ['format', 'Format', 'select', true, ['CSV', 'XLSX'], 'export template.format', 'Requires scoped payroll template support.'],
       ['include_lines', 'Include pay lines', 'checkbox', false, [], 'adp_pay_statement_lines', 'Requires scoped export file selection.'],
@@ -244,6 +254,41 @@ const actionFormSpecs = {
       ['pay_period', 'Pay period', 'text', true, [], 'adp_payroll_runs.period_start_date / period_end_date', 'Read-only source period.'],
       ['run_status', 'Run status', 'text', false, [], 'adp_payroll_runs.run_status', 'Read-only source status.'],
       ['notes', 'Action notes', 'textarea', false, [], 'missing payroll_actions.notes', 'Requires approved payroll action workflow.'],
+    ],
+  },
+  'payroll.statementView': {
+    page: 'Payroll',
+    buttonLabel: 'View Pay Statement',
+    modalTitle: 'View Pay Statement',
+    missingReason: 'Pay statement detail is read-only from generated source data. No mutation is performed.',
+    fields: [
+      ['pay_statement_id', 'Pay statement ID', 'text', true, [], 'adp_pay_statements.pay_statement_id', 'Read-only statement ID.'],
+      ['worker_id', 'Worker ID', 'text', true, [], 'adp_pay_statements.worker_id', 'Read-only worker reference.'],
+      ['payroll_run_id', 'Payroll run ID', 'text', true, [], 'adp_pay_statements.payroll_run_id', 'Read-only run reference.'],
+      ['gross_pay', 'Gross pay', 'number', false, [], 'adp_pay_statements.gross_pay', 'Read-only source amount.'],
+      ['net_pay', 'Net pay', 'number', false, [], 'adp_pay_statements.net_pay', 'Read-only source amount.'],
+    ],
+  },
+  'payroll.statementDownload': {
+    page: 'Payroll',
+    buttonLabel: 'Download Pay Statement',
+    modalTitle: 'Download Pay Statement',
+    missingReason: 'PDF pay statement generation is not implemented. This simulator can show source pay statement rows but does not materialize employee PDF documents.',
+    fields: [
+      ['pay_statement_id', 'Pay statement ID', 'text', true, [], 'adp_pay_statements.pay_statement_id', 'Required once PDF generation exists.'],
+      ['format', 'Format', 'select', true, ['PDF'], 'pay_statement_exports.format', 'Requires PDF rendering workflow.'],
+      ['notes', 'Notes', 'textarea', false, [], 'pay_statement_exports.notes', 'Requires pay statement export request metadata.'],
+    ],
+  },
+  'payroll.statementEmail': {
+    page: 'Payroll',
+    buttonLabel: 'Email Pay Statement',
+    modalTitle: 'Email Pay Statement',
+    missingReason: 'Email delivery is not implemented. No notification provider or pay statement email workflow exists in the approved scope.',
+    fields: [
+      ['pay_statement_id', 'Pay statement ID', 'text', true, [], 'adp_pay_statements.pay_statement_id', 'Required once email delivery exists.'],
+      ['worker_id', 'Worker ID', 'text', true, [], 'adp_workers.worker_id', 'Required for worker email lookup.'],
+      ['message', 'Message', 'textarea', false, [], 'pay_statement_email_requests.message', 'Requires notification request table.'],
     ],
   },
   'time.calendar': {
@@ -1388,6 +1433,69 @@ function createDefaultTimeState(mode = 'overtime', data = {}, context = {}) {
   };
 }
 
+function createDefaultPayrollForm(mode = 'run', data = {}, context = {}) {
+  const payrollRuns = rowsOf(data.payrollRuns);
+  const workers = activeWorkersFromData(data);
+  const latestRun = payrollRuns[0] || data.payroll?.payroll_runs?.[0] || {};
+  const latestEnd = latestRun.pay_period_end || latestRun.period_end_date || todayIsoDate();
+  const periodStart = addDaysIsoDate(latestEnd, 1);
+  const periodEnd = addDaysIsoDate(periodStart, 13);
+  const payDate = addDaysIsoDate(periodEnd, 5);
+  const row = context.row || context.payrollRun || context.adjustment || {};
+  if (mode === 'run') {
+    return {
+      payroll_group: row.payroll_group || latestRun.payroll_group || latestRun.pay_group || 'biweekly',
+      pay_period_start: row.pay_period_start || periodStart,
+      pay_period_end: row.pay_period_end || periodEnd,
+      pay_date: row.pay_date || payDate,
+      include_salaried: row.include_salaried !== 'false',
+      include_hourly: row.include_hourly !== 'false',
+      off_cycle_run: row.off_cycle_run === 'true' || false,
+      notes: row.notes || '',
+      status: row.status || 'Draft',
+    };
+  }
+  if (mode === 'adjustment') {
+    const targetRun = payrollRuns.find((run) => ['Draft', 'Calculated', 'Pending Approval', 'Rejected'].includes(run.run_status || run.status)) || payrollRuns[0] || {};
+    return {
+      worker_id: row.worker_id || context.worker_id || workers[0]?.worker_id || '',
+      adjustment_type: row.adjustment_type || 'Bonus',
+      amount: row.amount || '',
+      tax_treatment: row.tax_treatment || 'Taxable',
+      apply_to_run_id: row.apply_to_run_id || context.payroll_run_id || targetRun.payroll_run_id || '',
+      justification: row.justification || '',
+      status: row.status || 'Draft',
+    };
+  }
+  if (mode === 'detail') {
+    return {
+      payroll_run_id: row.payroll_run_id || '',
+      notes: '',
+      rejection_reason: '',
+    };
+  }
+  return {
+    payroll_run_id: row.payroll_run_id || context.payroll_run_id || '',
+    notes: '',
+    rejection_reason: '',
+  };
+}
+
+function createDefaultPayrollState(mode = 'run', data = {}, context = {}) {
+  return {
+    isOpen: false,
+    mode,
+    row: context.row || context.payrollRun || context.adjustment || null,
+    form: createDefaultPayrollForm(mode, data, context),
+    preview: null,
+    result: null,
+    message: '',
+    error: '',
+    isPreviewing: false,
+    isCommitting: false,
+  };
+}
+
 function makePtoAbsenceRequestPayload(form) {
   return {
     worker_id: form.worker_id,
@@ -1413,6 +1521,61 @@ function makePtoAbsenceDecisionPayload(absenceRequest, form, decision) {
     source: 'frontend',
     actor_label: 'local reviewer',
   };
+}
+
+function makePayrollRunPayload(form) {
+  return {
+    payroll_group: form.payroll_group,
+    pay_period_start: form.pay_period_start,
+    pay_period_end: form.pay_period_end,
+    pay_date: form.pay_date,
+    include_salaried: Boolean(form.include_salaried),
+    include_hourly: Boolean(form.include_hourly),
+    off_cycle_run: Boolean(form.off_cycle_run),
+    notes: form.notes,
+    status: form.status,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makePayrollRunActionPayload(form) {
+  return {
+    notes: form.notes || '',
+    rejection_reason: form.rejection_reason || '',
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makePayrollAdjustmentPayload(form) {
+  return {
+    worker_id: form.worker_id,
+    adjustment_type: form.adjustment_type,
+    amount: form.amount,
+    tax_treatment: form.tax_treatment,
+    apply_to_run_id: form.apply_to_run_id,
+    justification: form.justification,
+    status: form.status,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function payrollOperationMatchesMode(mode, operationType) {
+  const expectedByMode = {
+    run: 'payroll_run_created',
+    adjustment: 'payroll_adjustment_created',
+    calculate: 'payroll_run_calculated',
+    submit: 'payroll_submitted_for_approval',
+    approve: 'payroll_run_approved',
+    reject: 'payroll_run_rejected',
+    process: 'payroll_run_processed',
+  };
+  return expectedByMode[mode] === operationType;
 }
 
 function makeBenefitPlanPayload(form) {
@@ -3723,6 +3886,211 @@ function TimeWorkflowModal({ state, data, readiness, onClose, onFieldChange, onP
   );
 }
 
+function PayrollWorkflowModal({ state, data, readiness, onClose, onFieldChange, onPreview, onCommit }) {
+  if (!state.isOpen) return null;
+  const mode = state.mode;
+  const form = state.form || {};
+  const row = state.row || {};
+  const activePreview = payrollOperationMatchesMode(mode, state.preview?.operation_type) ? state.preview : null;
+  const activeResult = payrollOperationMatchesMode(mode, state.result?.operation_type) ? state.result : null;
+  const isCompleted = activeResult?.status === 'completed';
+  const activeMessage = state.result && !activeResult ? '' : state.message;
+  const usesPreview = ['run', 'adjustment'].includes(mode);
+  const isDetail = mode === 'detail';
+  const canPreview = usesPreview && !state.isPreviewing && !state.isCommitting && !isCompleted && !readiness?.isOffline && !readiness?.isLoading;
+  const canCommit = !isDetail
+    && !state.isCommitting
+    && !isCompleted
+    && !readiness?.isOffline
+    && !readiness?.isLoading
+    && (usesPreview ? activePreview?.can_commit : true);
+  const workers = activeWorkersFromData(data);
+  const payrollRuns = rowsOf(data.payrollRuns);
+  const titleByMode = {
+    run: 'Create Payroll Run',
+    adjustment: 'New Payroll Adjustment',
+    calculate: 'Calculate Payroll Run',
+    submit: 'Submit Payroll Run',
+    approve: 'Approve Payroll Run',
+    reject: 'Reject Payroll Run',
+    process: 'Process Payroll Run',
+    detail: 'Payroll Run Detail',
+  };
+  const metaByMode = {
+    run: 'writes payroll_run_workflow_events',
+    adjustment: 'writes payroll_adjustments',
+    calculate: 'updates payroll_run_workflow_events with estimated totals',
+    submit: 'moves Calculated run to Pending Approval',
+    approve: 'moves Pending Approval run to Approved',
+    reject: 'moves Pending Approval run to Rejected',
+    process: 'moves Approved run to Processed without ACH generation',
+    detail: 'read-only workflow run context',
+  };
+  const previewRow = activePreview?.proposed_run || activePreview?.proposed_adjustment;
+  const resultRow = activeResult?.created_run || activeResult?.updated_run || activeResult?.created_adjustment;
+  const blockingErrors = activePreview?.blocking_errors || activeResult?.blocking_errors || [];
+  const warnings = activePreview?.warnings || activeResult?.warnings || [];
+  const resultId = activeResult?.payroll_run_id
+    || activeResult?.adjustment_id
+    || activePreview?.payroll_run_id
+    || activePreview?.adjustment_id
+    || row.payroll_run_id
+    || activeResult?.operation_id;
+
+  function renderInput(field, label, options = {}) {
+    const className = options.wide ? 'wide' : '';
+    if (options.checkbox) {
+      return (
+        <label className="checkbox-field" key={field}>
+          <input type="checkbox" checked={Boolean(form[field])} onChange={(event) => onFieldChange(field, event.target.checked)} />
+          <span>{label}</span>
+        </label>
+      );
+    }
+    if (options.type === 'textarea') {
+      return (
+        <label className={className} key={field}>
+          <span>{label}</span>
+          <textarea value={form[field] || ''} onChange={(event) => onFieldChange(field, event.target.value)} rows={options.rows || 3} />
+          {options.note && <small>{options.note}</small>}
+        </label>
+      );
+    }
+    if (options.type === 'select') {
+      return (
+        <label className={className} key={field}>
+          <span>{label}</span>
+          <select value={form[field] || ''} onChange={(event) => onFieldChange(field, event.target.value)}>
+            {options.placeholder !== false && <option value="">{options.placeholder || 'Select...'}</option>}
+            {(options.values || []).map((option) => (
+              <option value={option.value ?? option} key={option.value ?? option}>{option.label ?? displayFromCode(option)}</option>
+            ))}
+          </select>
+          {options.note && <small>{options.note}</small>}
+        </label>
+      );
+    }
+    return (
+      <label className={className} key={field}>
+        <span>{label}</span>
+        <input
+          type={options.type || 'text'}
+          min={options.min}
+          step={options.step}
+          value={form[field] || ''}
+          onChange={(event) => onFieldChange(field, event.target.value)}
+        />
+        {options.note && <small>{options.note}</small>}
+      </label>
+    );
+  }
+
+  function renderFields() {
+    if (mode === 'run') {
+      return (
+        <>
+          {renderInput('payroll_group', 'Payroll group *')}
+          {renderInput('status', 'Initial status *', { type: 'select', values: ['Draft', 'Calculated', 'Pending Approval', 'Approved', 'Processed', 'Rejected', 'Voided'] })}
+          {renderInput('pay_period_start', 'Pay period start *', { type: 'date' })}
+          {renderInput('pay_period_end', 'Pay period end *', { type: 'date' })}
+          {renderInput('pay_date', 'Pay date *', { type: 'date' })}
+          {renderInput('include_salaried', 'Include salaried workers', { checkbox: true })}
+          {renderInput('include_hourly', 'Include hourly workers', { checkbox: true })}
+          {renderInput('off_cycle_run', 'Off-cycle run', { checkbox: true })}
+          {renderInput('notes', 'Notes', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    if (mode === 'adjustment') {
+      return (
+        <>
+          {renderInput('worker_id', 'Worker *', { type: 'select', values: workers.map((worker) => ({ value: worker.worker_id, label: `${workerName(worker)} / ${worker.worker_id}` })) })}
+          {renderInput('apply_to_run_id', 'Apply to run', { type: 'select', values: payrollRuns.map((run) => ({ value: run.payroll_run_id, label: `${run.payroll_run_id} / ${run.run_status || run.status}` })), placeholder: 'Optional...' })}
+          {renderInput('adjustment_type', 'Adjustment type *', { type: 'select', values: ['Bonus', 'Commission', 'Retro Pay', 'Correction', 'Deduction Correction', 'Tax Correction', 'Reimbursement', 'Reversal'] })}
+          {renderInput('amount', 'Amount *', { type: 'number', step: '0.01' })}
+          {renderInput('tax_treatment', 'Tax treatment *', { type: 'select', values: ['Taxable', 'Pre-Tax', 'Post-Tax', 'Non-Taxable'] })}
+          {renderInput('status', 'Status *', { type: 'select', values: ['Draft', 'Pending Approval', 'Approved', 'Rejected', 'Voided'] })}
+          {renderInput('justification', 'Justification *', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    if (mode === 'detail') {
+      return (
+        <dl className="workflow-proposed-grid wide">
+          <div><dt>Run</dt><dd>{row.payroll_run_id}</dd></div>
+          <div><dt>Group</dt><dd>{row.payroll_group}</dd></div>
+          <div><dt>Period</dt><dd>{fullDate(row.pay_period_start)} to {fullDate(row.pay_period_end)}</dd></div>
+          <div><dt>Pay date</dt><dd>{fullDate(row.pay_date)}</dd></div>
+          <div><dt>Status</dt><dd><StatusBadge status={row.run_status} /></dd></div>
+          <div><dt>Gross</dt><dd>{formatMoney(row.grossPay)}</dd></div>
+          <div><dt>Net</dt><dd>{formatMoney(row.netPay)}</dd></div>
+          <div><dt>Basis</dt><dd>{valueOrDash(row.payroll_calculation_basis || row.source_kind)}</dd></div>
+        </dl>
+      );
+    }
+    return (
+      <>
+        <div className="wide empty-state">
+          Payroll run {row.payroll_run_id} / {row.payroll_group} / {row.run_status}
+        </div>
+        {mode === 'reject' && renderInput('rejection_reason', 'Rejection reason *', { type: 'textarea', wide: true })}
+        {renderInput('notes', 'Notes', { type: 'textarea', wide: true })}
+        {mode === 'calculate' && <div className="wide empty-state warning-state">Calculation records estimated totals from generated source data and approved workflow adjustments; pay statement line recalculation is not implemented.</div>}
+        {mode === 'process' && <div className="wide empty-state warning-state">Processing records status only. ACH and real bank file generation are not implemented.</div>}
+      </>
+    );
+  }
+
+  return (
+    <div className="workflow-modal-backdrop" role="presentation">
+      <article className="panel workflow-modal enrollment-period-modal" role="dialog" aria-modal="true">
+        <PanelTitle title={titleByMode[mode] || 'Payroll Workflow'} meta={metaByMode[mode] || 'payroll workflow'} />
+        <div className="workflow-body">
+          {state.error && <div className="empty-state error-state">{state.error}</div>}
+          {activeMessage && <div className={`empty-state ${isCompleted ? 'success-state' : ''}`}>{activeMessage}</div>}
+          {readiness?.isOffline && <div className="empty-state warning-state">Offline preview mode cannot save Payroll workflow rows.</div>}
+          <div className="workflow-form enrollment-period-form">{renderFields()}</div>
+          {(activePreview || activeResult) && (
+            <div className={`workflow-result ${isCompleted ? 'success' : blockingErrors.length ? 'warning' : 'success'}`}>
+              <strong>{isCompleted ? 'Workflow saved' : blockingErrors.length ? 'Workflow blocked' : 'Preview ready'}</strong>
+              {blockingErrors.length ? (
+                <ul>{blockingErrors.map((error) => <li key={error}>{error}</li>)}</ul>
+              ) : (
+                <span>
+                  {resultId ? `ID ${resultId}` : activeResult?.status || 'Ready'}
+                  {activeResult?.audit_metadata_ref ? ` / Audit ${activeResult.audit_metadata_ref.entity_id}` : ''}
+                </span>
+              )}
+              {warnings.length ? <WorkflowMessages title="Warnings" items={warnings} /> : null}
+              {(resultRow || previewRow) && (
+                <dl className="workflow-proposed-grid">
+                  {Object.entries(resultRow || previewRow).slice(0, 10).map(([key, value]) => (
+                    <div key={key}><dt>{displayFromCode(key)}</dt><dd>{valueOrDash(value)}</dd></div>
+                  ))}
+                </dl>
+              )}
+              {activeResult?.message && <span>{activeResult.message}</span>}
+            </div>
+          )}
+          <div className="workflow-actions">
+            <button type="button" onClick={onClose}>Cancel</button>
+            {usesPreview && (
+              <button type="button" onClick={onPreview} disabled={!canPreview}>
+                {state.isPreviewing ? 'Previewing...' : 'Preview'}
+              </button>
+            )}
+            {!isDetail && (
+              <button type="button" className="primary" onClick={onCommit} disabled={!canCommit} title={canCommit ? 'Save Payroll workflow' : 'Run a successful preview before saving or connect to real data.'}>
+                {state.isCommitting ? 'Saving...' : 'Save'}
+              </button>
+            )}
+          </div>
+        </div>
+      </article>
+    </div>
+  );
+}
+
 function PageHeading({ activeSection, onNavigate, onOpenAction }) {
   const isDashboard = activeSection === 'Dashboard';
   const pageActions = {
@@ -3737,7 +4105,8 @@ function PageHeading({ activeSection, onNavigate, onOpenAction }) {
     ],
     Payroll: [
       { label: 'Export Payroll', actionId: 'payroll.export' },
-      { label: 'Run Payroll', actionId: 'payroll.run', primary: true },
+      { label: 'New Adjustment', actionId: 'payroll.newAdjustment' },
+      { label: 'Create Payroll Run', actionId: 'payroll.createRun', primary: true },
     ],
     'Time & Attendance': [
       { label: 'Submit Timecard', actionId: 'time.submitTimecard' },
@@ -5042,24 +5411,50 @@ function Dashboard({ data, readiness }) {
   );
 }
 
+function normalizePayrollRun(row) {
+  const payrollGroup = row.payroll_group || row.pay_group || 'source pay group';
+  const periodStart = row.pay_period_start || row.period_start_date || '';
+  const periodEnd = row.pay_period_end || row.period_end_date || '';
+  const payDate = row.pay_date || row.check_date || '';
+  const status = row.run_status || row.status || 'derived';
+  return {
+    ...row,
+    payroll_group: payrollGroup,
+    pay_period_start: periodStart,
+    pay_period_end: periodEnd,
+    pay_date: payDate,
+    check_date: payDate,
+    period_start_date: periodStart,
+    period_end_date: periodEnd,
+    run_status: status,
+    status,
+    employeeCount: numberValue(row.estimated_employee_count || row.employeeCount),
+    grossPay: numberValue(row.estimated_gross_pay || row.grossPay),
+    netPay: numberValue(row.estimated_net_pay || row.netPay),
+    taxAmount: numberValue(row.estimated_tax_amount),
+    deductionAmount: numberValue(row.estimated_deduction_amount),
+    pendingAdjustmentCount: numberValue(row.pending_adjustment_count),
+  };
+}
+
 function buildPayrollRunRows(payStatements, payrollRuns) {
-  const runMap = new Map((payrollRuns || []).map((run) => [run.payroll_run_id, {
-    ...run,
-    employeeIds: new Set(),
-    grossPay: 0,
-    netPay: 0,
-  }]));
+  if ((payrollRuns || []).length) {
+    return payrollRuns.map(normalizePayrollRun)
+      .sort((a, b) => (timestampMs(b.pay_date || b.pay_period_end) || 0) - (timestampMs(a.pay_date || a.pay_period_end) || 0));
+  }
+  const runMap = new Map();
 
   payStatements.forEach((statement) => {
     const runId = statement.payroll_run_id || 'unassigned';
     if (!runMap.has(runId)) {
       runMap.set(runId, {
         payroll_run_id: runId,
-        pay_group: statement.pay_group || 'source pay group',
-        period_start_date: statement.period_start_date,
-        period_end_date: statement.period_end_date,
-        check_date: statement.check_date,
+        payroll_group: statement.pay_group || 'source pay group',
+        pay_period_start: statement.period_start_date,
+        pay_period_end: statement.period_end_date,
+        pay_date: statement.check_date,
         run_status: 'derived',
+        source_kind: 'derived',
         employeeIds: new Set(),
         grossPay: 0,
         netPay: 0,
@@ -5072,11 +5467,22 @@ function buildPayrollRunRows(payStatements, payrollRuns) {
   });
 
   return Array.from(runMap.values())
-    .map((run) => ({
-      ...run,
-      employeeCount: run.employeeIds.size,
-    }))
-    .sort((a, b) => (timestampMs(b.check_date) || 0) - (timestampMs(a.check_date) || 0));
+    .map((run) => normalizePayrollRun({ ...run, estimated_employee_count: run.employeeIds.size }))
+    .sort((a, b) => (timestampMs(b.pay_date) || 0) - (timestampMs(a.pay_date) || 0));
+}
+
+function payrollRunActionItems(run) {
+  if (run.source_kind === 'generated') return [];
+  const status = normalizeText(run.run_status || run.status);
+  const actions = [];
+  if (status === 'draft' || status === 'rejected') actions.push(['Calculate', 'payroll.calculateRun']);
+  if (status === 'calculated') actions.push(['Submit', 'payroll.submitRun']);
+  if (status === 'pending approval') {
+    actions.push(['Approve', 'payroll.approveRun']);
+    actions.push(['Reject', 'payroll.rejectRun']);
+  }
+  if (status === 'approved') actions.push(['Process', 'payroll.processRun']);
+  return actions;
 }
 
 function buildPayrollMonthRows(payStatements) {
@@ -5094,40 +5500,72 @@ function buildPayrollMonthRows(payStatements) {
 function Payroll({ data, readiness, onOpenAction }) {
   const [activeTab, setActiveTab] = useState('runs');
   const payStatements = rowsOf(data.payroll);
-  const payrollRuns = data.payroll?.payroll_runs || [];
+  const payrollRuns = rowsOf(data.payrollRuns);
+  const generatedPayrollRuns = data.payroll?.payroll_runs || [];
+  const adjustments = rowsOf(data.payrollAdjustments);
   const workers = rowsOf(data.workers);
   const workerLookup = workersById(workers);
   const payrollFallback = fallbackFor(data, 'payroll');
+  const payrollRunsFallback = fallbackFor(data, 'payrollRuns');
+  const adjustmentsFallback = fallbackFor(data, 'payrollAdjustments');
   const workerFallback = fallbackFor(data, 'workers');
-  const runRows = buildPayrollRunRows(payStatements, payrollRuns);
+  const runRows = buildPayrollRunRows(payStatements, payrollRuns.length ? payrollRuns : generatedPayrollRuns);
   const monthlyRows = buildPayrollMonthRows(payStatements);
   const latestRun = runRows[0] || {};
   const uniquePaidWorkers = new Set(payStatements.map((row) => row.worker_id).filter(Boolean));
   const ytdGross = sumField(payStatements, 'gross_pay');
   const ytdNet = sumField(payStatements, 'net_pay');
   const maxMonthValue = Math.max(1, ...monthlyRows.flatMap((row) => [row.grossPay, row.netPay]));
+  const pendingAdjustments = adjustments.filter((row) => ['draft', 'pending approval'].includes(normalizeText(row.status)));
+  const workflowDisabled = readiness.isOffline || readiness.isLoading || payrollRunsFallback || workerFallback;
+  const reportTemplates = [
+    ['Payroll Register', 'Employee-level gross, deductions, taxes, net pay, and status by run.'],
+    ['Tax Liability Summary', 'Federal, state, and local tax liability by pay period.'],
+    ['Deduction Register', 'Benefit and other deductions by worker and pay run.'],
+    ['ACH / Bank File Request', 'Processing handoff placeholder. Bank file generation is not implemented.'],
+  ];
+
+  function renderRunActions(run) {
+    const actions = payrollRunActionItems(run);
+    return (
+      <div className="row-action-cluster">
+        <button type="button" onClick={() => onOpenAction?.('payroll.viewRun', { row: run })}>View</button>
+        {actions.map(([label, actionId]) => (
+          <button
+            type="button"
+            key={actionId}
+            onClick={() => onOpenAction?.(actionId, { row: run })}
+            disabled={workflowDisabled}
+            title={workflowDisabled ? 'Connect to real Payroll data before mutating runs.' : `${label} payroll run`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    );
+  }
 
   return (
     <section className="workforce-page compensation-page">
       <div className="page-count-line">
-        Manage pay runs, review compensation, and process payroll.
-        {workerFallback && <span>Employee names use offline preview fallback</span>}
+        Manage pay runs, adjustments, statements, and payroll reports.
+        {(workerFallback || payrollRunsFallback || adjustmentsFallback) && <span>Some payroll data is offline preview or degraded.</span>}
       </div>
       <section className="workforce-summary-grid payroll-summary-grid">
-        <WorkforceStatCard icon="payroll" label="YTD Gross Payroll" value={formatMoney(ytdGross)} note="Loaded source pay statements" />
-        <WorkforceStatCard icon="budget" label="Last Processed" value={formatMoney(latestRun.grossPay || 0)} note={fullDate(latestRun.check_date)} tone="green" />
-        <WorkforceStatCard icon="workers" label="Active Employees" value={formatNumber(uniquePaidWorkers.size)} note="Workers on loaded payroll" tone="purple" />
-        <WorkforceStatCard icon="calendar" label="Next Pay Date" value={addDaysLabel(latestRun.check_date, 14)} note="Derived from latest check date" tone="amber" />
+        <WorkforceStatCard icon="calendar" label="Next Pay Date" value={fullDate(latestRun.pay_date) || addDaysLabel(latestRun.check_date, 14)} note={latestRun.payroll_run_id || 'No run loaded'} />
+        <WorkforceStatCard icon="workers" label="Employees in Run" value={formatNumber(latestRun.employeeCount || uniquePaidWorkers.size)} note="Latest loaded run" tone="purple" />
+        <WorkforceStatCard icon="payroll" label="Estimated Gross" value={formatMoney(latestRun.grossPay || ytdGross)} note={latestRun.source_kind === 'workflow' ? 'Workflow estimate' : 'Source pay statements'} tone="green" />
+        <WorkforceStatCard icon="budget" label="Pending Adjustments" value={formatNumber(pendingAdjustments.length)} note="Draft or pending approval" tone="amber" />
       </section>
 
-      {readiness.isLoading || data.__errors?.payroll || payrollFallback ? (
+      {readiness.isLoading || data.__errors?.payroll || data.__errors?.payrollRuns || payrollFallback ? (
         <DataTable
           rows={payStatements}
           columns={tableColumns.payroll}
           label="payroll"
           isLoading={readiness.isLoading}
           isFallback={payrollFallback}
-          error={data.__errors?.payroll}
+          error={data.__errors?.payroll || data.__errors?.payrollRuns}
         />
       ) : (
         <>
@@ -5157,8 +5595,10 @@ function Payroll({ data, readiness, onOpenAction }) {
           </article>
 
           <div className="module-tabs" aria-label="Payroll views">
-            <button type="button" className={activeTab === 'runs' ? 'active' : ''} onClick={() => setActiveTab('runs')}>Pay Runs</button>
-            <button type="button" className={activeTab === 'employee' ? 'active' : ''} onClick={() => setActiveTab('employee')}>Employee Pay</button>
+            <button type="button" className={activeTab === 'runs' ? 'active' : ''} onClick={() => setActiveTab('runs')}>Payroll Runs</button>
+            <button type="button" className={activeTab === 'statements' ? 'active' : ''} onClick={() => setActiveTab('statements')}>Pay Statements</button>
+            <button type="button" className={activeTab === 'adjustments' ? 'active' : ''} onClick={() => setActiveTab('adjustments')}>Adjustments</button>
+            <button type="button" className={activeTab === 'reports' ? 'active' : ''} onClick={() => setActiveTab('reports')}>Payroll Reports</button>
           </div>
 
           {activeTab === 'runs' ? (
@@ -5171,40 +5611,32 @@ function Payroll({ data, readiness, onOpenAction }) {
                     <th>Gross Pay</th>
                     <th>Net Pay</th>
                     <th>Status</th>
-                    <th>Processed Date</th>
-                    <th aria-label="Actions" />
+                    <th>Pay Date</th>
+                    <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {runRows.map((run) => (
                     <tr key={run.payroll_run_id}>
                       <td>
-                        <strong>{fullDate(run.period_start_date)} - {fullDate(run.period_end_date)}</strong>
-                        <small className="table-note">{run.payroll_run_id}</small>
+                        <strong>{fullDate(run.pay_period_start)} - {fullDate(run.pay_period_end)}</strong>
+                        <small className="table-note">{run.payroll_run_id} / {run.payroll_group}</small>
                       </td>
                       <td>{formatNumber(run.employeeCount)}</td>
                       <td>{formatMoney(run.grossPay)}</td>
                       <td>{formatMoney(run.netPay)}</td>
                       <td><StatusBadge status={run.run_status || 'derived'} /></td>
-                      <td>{fullDate(run.check_date)}</td>
-                      <td>
-                        <VisualRowAction
-                          label="View payroll run action"
-                          onClick={() => onOpenAction?.('payroll.rowAction', {
-                            defaultValues: {
-                              payroll_run_id: run.payroll_run_id,
-                              pay_period: `${fullDate(run.period_start_date)} - ${fullDate(run.period_end_date)}`,
-                              run_status: run.run_status || 'derived',
-                            },
-                          })}
-                        />
-                      </td>
+                      <td>{fullDate(run.pay_date)}</td>
+                      <td>{renderRunActions(run)}</td>
                     </tr>
                   ))}
+                  {!runRows.length && (
+                    <tr><td colSpan="7"><div className="empty-state">No payroll runs are available.</div></td></tr>
+                  )}
                 </tbody>
               </table>
             </div>
-          ) : (
+          ) : activeTab === 'statements' ? (
             <div className="table-wrap hris-table-wrap">
               <table className="hris-data-table">
                 <thead>
@@ -5216,6 +5648,7 @@ function Payroll({ data, readiness, onOpenAction }) {
                     <th>Regular Hours</th>
                     <th>Overtime</th>
                     <th>Check Date</th>
+                    <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -5228,11 +5661,82 @@ function Payroll({ data, readiness, onOpenAction }) {
                       <td>{formatNumber(statement.regular_hours)}</td>
                       <td>{formatNumber(statement.overtime_hours)}</td>
                       <td>{fullDate(statement.check_date)}</td>
+                      <td>
+                        <div className="row-action-cluster">
+                          <button type="button" onClick={() => onOpenAction?.('payroll.statementView', { defaultValues: statement })}>View</button>
+                          <button type="button" onClick={() => onOpenAction?.('payroll.statementDownload', { defaultValues: statement })}>Download</button>
+                          <button type="button" onClick={() => onOpenAction?.('payroll.statementEmail', { defaultValues: statement })}>Email</button>
+                        </div>
+                      </td>
                     </tr>
                   ))}
+                  {!payStatements.length && (
+                    <tr><td colSpan="8"><div className="empty-state">No pay statements are available.</div></td></tr>
+                  )}
                 </tbody>
               </table>
             </div>
+          ) : activeTab === 'adjustments' ? (
+            <article className="panel">
+              <PanelTitle title="Payroll Adjustments" meta={`${formatNumber(adjustments.length)} workflow rows`} />
+              <div className="table-wrap hris-table-wrap">
+                <table className="hris-data-table">
+                  <thead>
+                    <tr>
+                      <th>Adjustment</th>
+                      <th>Worker</th>
+                      <th>Run</th>
+                      <th>Type</th>
+                      <th>Amount</th>
+                      <th>Tax Treatment</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {adjustments.map((row) => (
+                      <tr key={row.adjustment_id}>
+                        <td>
+                          <strong>{row.adjustment_id}</strong>
+                          <small className="table-note">{row.justification || 'No justification text'}</small>
+                        </td>
+                        <td><EmployeeIdentity worker={workerLookup.get(row.worker_id) || { worker_id: row.worker_id }} /></td>
+                        <td>{row.apply_to_run_id || 'Unassigned'}</td>
+                        <td>{displayFromCode(row.adjustment_type)}</td>
+                        <td>{formatMoney(row.amount)}</td>
+                        <td>{row.tax_treatment}</td>
+                        <td><StatusBadge status={row.status} /></td>
+                      </tr>
+                    ))}
+                    {!adjustments.length && (
+                      <tr><td colSpan="7"><div className="empty-state">No payroll adjustments have been created yet.</div></td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </article>
+          ) : (
+            <section className="reports-grid">
+              {reportTemplates.map(([title, description]) => (
+                <article className="panel report-card" key={title}>
+                  <PanelTitle title={title} meta="Payroll Reports" />
+                  <p>{description}</p>
+                  <div className="workflow-actions compact-actions">
+                    <button
+                      type="button"
+                      onClick={() => onOpenAction?.('payroll.export', {
+                        defaultValues: {
+                          report_type: title,
+                          pay_period: monthKey(latestRun.pay_period_end || latestRun.pay_date),
+                          format: 'CSV',
+                        },
+                      })}
+                    >
+                      Configure
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </section>
           )}
         </>
       )}
@@ -7909,6 +8413,7 @@ function App() {
   const [lifeEventDecisionState, setLifeEventDecisionState] = useState(() => createDefaultLifeEventDecisionState());
   const [talentState, setTalentState] = useState(() => createDefaultTalentState());
   const [timeState, setTimeState] = useState(() => createDefaultTimeState());
+  const [payrollState, setPayrollState] = useState(() => createDefaultPayrollState());
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [actionModal, setActionModal] = useState(null);
@@ -8015,6 +8520,19 @@ function App() {
     return Object.keys(patch).length ? applyApiDataPatch(patch) : current;
   }
 
+  function applyPayrollWorkflowResult(result) {
+    if (!result || result.status !== 'completed') return latestDataRef.current || data;
+    const current = latestDataRef.current || data;
+    const patch = {};
+    if (result.created_run || result.updated_run) {
+      patch.payrollRuns = upsertWorkflowRow(current.payrollRuns, result.created_run || result.updated_run, 'payroll_run_id', 'payroll_runs');
+    }
+    if (result.created_adjustment) {
+      patch.payrollAdjustments = upsertWorkflowRow(current.payrollAdjustments, result.created_adjustment, 'adjustment_id', 'payroll_adjustments');
+    }
+    return Object.keys(patch).length ? applyApiDataPatch(patch) : current;
+  }
+
   useEffect(() => {
     const syncRoute = () => setActiveSection(sectionFromLocation());
     window.addEventListener('popstate', syncRoute);
@@ -8108,6 +8626,17 @@ function App() {
       loadSectionData('Time & Attendance'),
     ]);
     const refreshed = { ...critical, ...timeDetails };
+    const refreshedData = applyApiDataPatch(refreshed);
+    setLoadState(hasEndpointData(refreshed) ? 'connected' : 'offline');
+    return refreshedData;
+  }
+
+  async function refreshPayrollData() {
+    const [critical, payrollDetails] = await Promise.all([
+      loadCriticalSimulatorData(),
+      loadSectionData('Payroll'),
+    ]);
+    const refreshed = { ...critical, ...payrollDetails };
     const refreshedData = applyApiDataPatch(refreshed);
     setLoadState(hasEndpointData(refreshed) ? 'connected' : 'offline');
     return refreshedData;
@@ -8247,6 +8776,26 @@ function App() {
     if (timeActionModes[actionId]) {
       setTimeState({
         ...createDefaultTimeState(timeActionModes[actionId], latestData, context),
+        isOpen: true,
+      });
+      setActionModal(null);
+      setNotificationOpen(false);
+      setProfileOpen(false);
+      return;
+    }
+    const payrollActionModes = {
+      'payroll.createRun': 'run',
+      'payroll.newAdjustment': 'adjustment',
+      'payroll.calculateRun': 'calculate',
+      'payroll.submitRun': 'submit',
+      'payroll.approveRun': 'approve',
+      'payroll.rejectRun': 'reject',
+      'payroll.processRun': 'process',
+      'payroll.viewRun': 'detail',
+    };
+    if (payrollActionModes[actionId]) {
+      setPayrollState({
+        ...createDefaultPayrollState(payrollActionModes[actionId], latestData, context),
         isOpen: true,
       });
       setActionModal(null);
@@ -8707,6 +9256,140 @@ function App() {
       setActionState(`${message} Validation ${result?.validation_status || 'not_run'}; readiness refreshed for export freshness.`);
     } catch (error) {
       setTimeState((current) => ({
+        ...current,
+        isCommitting: false,
+        message: '',
+        error: `Save failed: ${error?.message || 'request failed'}`,
+      }));
+    }
+  }
+
+  function handleClosePayrollWorkflow() {
+    const latestData = latestDataRef.current || data;
+    setPayrollState(createDefaultPayrollState('run', latestData));
+  }
+
+  function handlePayrollFieldChange(field, value) {
+    setPayrollState((current) => ({
+      ...current,
+      form: { ...current.form, [field]: value },
+      preview: null,
+      result: null,
+      message: '',
+      error: '',
+    }));
+  }
+
+  async function handlePayrollPreview() {
+    if (readiness.isOffline || readiness.isLoading) {
+      setPayrollState((current) => ({
+        ...current,
+        error: 'Connect to FastAPI real Payroll data before previewing this workflow.',
+      }));
+      return;
+    }
+    setPayrollState((current) => ({
+      ...current,
+      isPreviewing: true,
+      preview: null,
+      result: null,
+      message: 'Preview running',
+      error: '',
+    }));
+    try {
+      const preview = payrollState.mode === 'adjustment'
+        ? await postPayrollAdjustmentPreview(makePayrollAdjustmentPayload(payrollState.form))
+        : await postPayrollRunPreview(makePayrollRunPayload(payrollState.form));
+      setPayrollState((current) => ({
+        ...current,
+        preview,
+        result: null,
+        isPreviewing: false,
+        message: preview.can_commit ? 'Preview ready to save.' : 'Preview blocked by validation.',
+        error: '',
+      }));
+    } catch (error) {
+      setPayrollState((current) => ({
+        ...current,
+        isPreviewing: false,
+        message: '',
+        error: `Preview failed: ${error?.message || 'request failed'}`,
+      }));
+    }
+  }
+
+  async function handlePayrollCommit() {
+    if (readiness.isOffline || readiness.isLoading) {
+      setPayrollState((current) => ({
+        ...current,
+        error: 'Offline preview cannot save Payroll workflow rows.',
+      }));
+      return;
+    }
+    const previewModes = new Set(['run', 'adjustment']);
+    const activePreview = payrollOperationMatchesMode(payrollState.mode, payrollState.preview?.operation_type)
+      ? payrollState.preview
+      : null;
+    if (previewModes.has(payrollState.mode) && !activePreview?.can_commit) return;
+    if (payrollState.mode === 'detail') return;
+    const labelByMode = {
+      run: 'create payroll run',
+      adjustment: 'create payroll adjustment',
+      calculate: 'calculate payroll run',
+      submit: 'submit payroll run',
+      approve: 'approve payroll run',
+      reject: 'reject payroll run',
+      process: 'process payroll run',
+    };
+    const confirmed = window.confirm(`Confirm ${labelByMode[payrollState.mode] || 'Payroll workflow'}? This writes Payroll workflow data and operation audit metadata.`);
+    if (!confirmed) return;
+    setPayrollState((current) => ({
+      ...current,
+      isCommitting: true,
+      error: '',
+      message: 'Save running',
+    }));
+    try {
+      let result;
+      const payrollRunId = payrollState.form.payroll_run_id || payrollState.row?.payroll_run_id || '';
+      if (payrollState.mode === 'run') {
+        result = await postPayrollRunCommit(makePayrollRunPayload(payrollState.form));
+      } else if (payrollState.mode === 'adjustment') {
+        result = await postPayrollAdjustmentCommit(makePayrollAdjustmentPayload(payrollState.form));
+      } else if (payrollState.mode === 'calculate') {
+        result = await postPayrollRunCalculate(payrollRunId, makePayrollRunActionPayload(payrollState.form));
+      } else if (payrollState.mode === 'submit') {
+        result = await postPayrollRunSubmit(payrollRunId, makePayrollRunActionPayload(payrollState.form));
+      } else if (payrollState.mode === 'approve') {
+        result = await postPayrollRunApprove(payrollRunId, makePayrollRunActionPayload(payrollState.form));
+      } else if (payrollState.mode === 'reject') {
+        result = await postPayrollRunReject(payrollRunId, makePayrollRunActionPayload(payrollState.form));
+      } else if (payrollState.mode === 'process') {
+        result = await postPayrollRunProcess(payrollRunId, makePayrollRunActionPayload(payrollState.form));
+      }
+      applyPayrollWorkflowResult(result);
+      let refreshMessage = '';
+      try {
+        await refreshPayrollData();
+      } catch (refreshError) {
+        refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
+      }
+      const completed = result?.status === 'completed';
+      const entityId = result?.payroll_run_id || result?.adjustment_id || result?.operation_id;
+      const message = completed
+        ? `Payroll workflow saved: ${entityId}.${refreshMessage}`
+        : `Payroll workflow blocked by backend validation.${refreshMessage}`;
+      setPayrollState((current) => ({
+        ...current,
+        result,
+        preview: completed ? current.preview : { ...(current.preview || {}), can_commit: false, blocking_errors: result?.blocking_errors || [] },
+        isCommitting: false,
+        message,
+        error: completed ? '' : message,
+      }));
+      setActionState(`${message} Validation ${result?.validation_status || 'not_run'}; readiness refreshed for export freshness.`);
+    } catch (error) {
+      setPayrollState((current) => ({
         ...current,
         isCommitting: false,
         message: '',
@@ -9556,6 +10239,15 @@ function App() {
           onFieldChange={handleTimeFieldChange}
           onPreview={handleTimePreview}
           onCommit={handleTimeCommit}
+        />
+        <PayrollWorkflowModal
+          state={payrollState}
+          data={data}
+          readiness={readiness}
+          onClose={handleClosePayrollWorkflow}
+          onFieldChange={handlePayrollFieldChange}
+          onPreview={handlePayrollPreview}
+          onCommit={handlePayrollCommit}
         />
         <BenefitPlanModal
           state={benefitPlanState}

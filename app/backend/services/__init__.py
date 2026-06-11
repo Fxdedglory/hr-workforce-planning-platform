@@ -26,6 +26,13 @@ from .models import (
     OnboardingTaskReminderRequest,
     OnboardingTaskRequest,
     OnboardingTaskResult,
+    PayrollAdjustmentPreview,
+    PayrollAdjustmentRequest,
+    PayrollAdjustmentResult,
+    PayrollRunActionRequest,
+    PayrollRunPreview,
+    PayrollRunRequest,
+    PayrollRunResult,
     OvertimeDecisionRequest,
     OvertimeDecisionResult,
     OvertimeRequestPreview,
@@ -74,6 +81,7 @@ from .models import (
     WorkScheduleRequest,
     WorkScheduleResult,
 )
+from .payroll_service import PayrollWorkflowService
 from .talent_service import TalentWorkflowService
 from .time_service import TimeWorkflowService
 from .readiness_service import ReadinessService
@@ -116,6 +124,14 @@ __all__ = [
     "OnboardingTaskReminderRequest",
     "OnboardingTaskRequest",
     "OnboardingTaskResult",
+    "PayrollAdjustmentPreview",
+    "PayrollAdjustmentRequest",
+    "PayrollAdjustmentResult",
+    "PayrollRunActionRequest",
+    "PayrollRunPreview",
+    "PayrollRunRequest",
+    "PayrollRunResult",
+    "PayrollWorkflowService",
     "OvertimeDecisionRequest",
     "OvertimeDecisionResult",
     "OvertimeRequestPreview",

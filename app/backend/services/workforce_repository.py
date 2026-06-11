@@ -27,6 +27,9 @@ WORKFORCE_TABLES = frozenset(
         "adp_attendance_events",
         "adp_shift_schedules",
         "adp_overtime_events",
+        "adp_payroll_runs",
+        "adp_pay_statements",
+        "adp_pay_statement_lines",
         "adp_termination_events",
         "adp_transfer_events",
         "benefit_plans",
@@ -41,6 +44,9 @@ WORKFORCE_TABLES = frozenset(
         "overtime_requests",
         "work_schedules",
         "schedule_assignments",
+        "payroll_run_workflow_events",
+        "payroll_adjustments",
+        "payroll_export_requests",
     }
 )
 
@@ -152,6 +158,15 @@ class WorkforceCsvRepository:
 
     def find_schedule_assignment(self, assignment_id: str) -> dict[str, str] | None:
         return self._find_by_id("schedule_assignments", "schedule_assignment_id", assignment_id)
+
+    def find_adp_payroll_run(self, payroll_run_id: str) -> dict[str, str] | None:
+        return self._find_by_id("adp_payroll_runs", "payroll_run_id", payroll_run_id)
+
+    def find_payroll_workflow_event(self, event_id: str) -> dict[str, str] | None:
+        return self._find_by_id("payroll_run_workflow_events", "event_id", event_id)
+
+    def find_payroll_adjustment(self, adjustment_id: str) -> dict[str, str] | None:
+        return self._find_by_id("payroll_adjustments", "adjustment_id", adjustment_id)
 
     def find_pto_balance_by_worker(self, worker_id: str) -> dict[str, str] | None:
         for row in self.read_rows("adp_pto_balances"):
@@ -340,6 +355,41 @@ class WorkforceCsvRepository:
                 return row
         return None
 
+    def find_duplicate_payroll_run(
+        self,
+        *,
+        payroll_group: str,
+        pay_period_start: str,
+        pay_period_end: str,
+    ) -> dict[str, str] | None:
+        target = (
+            self._normalized_key(payroll_group),
+            str(pay_period_start or "").strip(),
+            str(pay_period_end or "").strip(),
+        )
+        for row in self.read_rows("adp_payroll_runs"):
+            candidate = (
+                self._normalized_key(row.get("pay_group")),
+                str(row.get("period_start_date") or "").strip(),
+                str(row.get("period_end_date") or "").strip(),
+            )
+            if candidate == target and self._normalized_key(row.get("run_status")) != "voided":
+                return row
+        latest_by_run: dict[str, dict[str, str]] = {}
+        for row in self.read_rows("payroll_run_workflow_events"):
+            run_id = row.get("payroll_run_id", "")
+            if run_id:
+                latest_by_run[run_id] = row
+        for row in latest_by_run.values():
+            candidate = (
+                self._normalized_key(row.get("payroll_group")),
+                str(row.get("pay_period_start") or "").strip(),
+                str(row.get("pay_period_end") or "").strip(),
+            )
+            if candidate == target and self._normalized_key(row.get("run_status")) != "voided":
+                return row
+        return None
+
     def generate_next_worker_id(self) -> str:
         return self._next_prefixed_id("adp_workers", "worker_id", "WKR", 5)
 
@@ -409,6 +459,24 @@ class WorkforceCsvRepository:
 
     def generate_next_schedule_assignment_id(self) -> str:
         return self._next_prefixed_id("schedule_assignments", "schedule_assignment_id", "SCA", 6)
+
+    def generate_next_payroll_run_id(self) -> str:
+        max_number = 0
+        for table_name in ["adp_payroll_runs", "payroll_run_workflow_events"]:
+            for row in self.read_rows(table_name):
+                suffix = self._numeric_suffix(row.get("payroll_run_id", ""), "PAYRUN")
+                if suffix is not None:
+                    max_number = max(max_number, suffix)
+        return f"PAYRUN{max_number + 1:05d}"
+
+    def generate_next_payroll_run_event_id(self) -> str:
+        return self._next_prefixed_id("payroll_run_workflow_events", "event_id", "PWE", 6)
+
+    def generate_next_payroll_adjustment_id(self) -> str:
+        return self._next_prefixed_id("payroll_adjustments", "adjustment_id", "PAD", 6)
+
+    def generate_next_payroll_export_request_id(self) -> str:
+        return self._next_prefixed_id("payroll_export_requests", "export_request_id", "PER", 6)
 
     def read_workforce_operation_audits(self) -> list[dict[str, Any]]:
         if not self.audit_path.exists():

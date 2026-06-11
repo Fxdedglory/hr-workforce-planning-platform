@@ -912,6 +912,140 @@ class OnboardingTaskReminderRequest:
 
 
 @dataclass(frozen=True)
+class PayrollRunRequest:
+    """Request to create a Meridian payroll run workflow record."""
+
+    payroll_group: str
+    pay_period_start: str
+    pay_period_end: str
+    pay_date: str
+    include_salaried: bool
+    include_hourly: bool
+    off_cycle_run: bool = False
+    notes: str = ""
+    status: str = "Draft"
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class PayrollRunPreview:
+    """Dry-run response for creating a payroll run."""
+
+    operation_id: str
+    status: str
+    request: PayrollRunRequest
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class PayrollRunResult:
+    """Result envelope for payroll run lifecycle operations."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class PayrollRunActionRequest:
+    """Request body for payroll run lifecycle actions."""
+
+    notes: str = ""
+    rejection_reason: str = ""
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class PayrollAdjustmentRequest:
+    """Request to create a payroll adjustment workflow record."""
+
+    worker_id: str
+    adjustment_type: str
+    amount: str
+    tax_treatment: str
+    apply_to_run_id: str = ""
+    justification: str = ""
+    status: str = "Draft"
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class PayrollAdjustmentPreview:
+    """Dry-run response for a payroll adjustment."""
+
+    operation_id: str
+    status: str
+    request: PayrollAdjustmentRequest
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class PayrollAdjustmentResult:
+    """Result envelope for committed payroll adjustments."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class TimecardSubmitRequest:
     """Request to submit a timecard for approval."""
 

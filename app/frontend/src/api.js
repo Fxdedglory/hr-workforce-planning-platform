@@ -32,6 +32,8 @@ const endpoints = {
   workforceLookups: '/api/workforce/lookups',
   workforceOpenPositions: '/api/workforce/open-positions?limit=100',
   payroll: '/api/adp/payroll?limit=25',
+  payrollRuns: '/api/payroll/runs?limit=100',
+  payrollAdjustments: '/api/payroll/adjustments?limit=100',
   timecards: '/api/time/timecards?limit=100',
   attendanceEvents: '/api/time/attendance-events?limit=100',
   overtimeRequests: '/api/time/overtime-requests?limit=100',
@@ -111,7 +113,7 @@ const sectionEndpointKeys = {
   Workers: ['workers'],
   Departments: ['departments', 'positions', 'payroll', 'workforceLookups'],
   Positions: ['positions', 'workforceOpenPositions', 'workforceLookups'],
-  Payroll: ['payroll', 'workers'],
+  Payroll: ['payroll', 'payrollRuns', 'payrollAdjustments', 'workers'],
   'Time & Attendance': ['timecards', 'attendanceEvents', 'overtimeRequests', 'workSchedules', 'scheduleAssignments', 'workers'],
   Benefits: ['benefits', 'benefitPlans', 'enrollmentPeriods', 'employeeEnrollments', 'lifeEvents', 'workers'],
   'PTO / Absence': ['pto', 'absence', 'workers'],
@@ -426,6 +428,42 @@ export async function postWorkScheduleCommit(payload) {
 
 export async function postScheduleAssignmentCommit(payload) {
   return postWorkflowCommit('/api/time/schedule-assignments/commit', payload);
+}
+
+export async function postPayrollRunPreview(payload) {
+  return postWorkflowPreview('/api/payroll/runs/preview', payload);
+}
+
+export async function postPayrollRunCommit(payload) {
+  return postWorkflowCommit('/api/payroll/runs/commit', payload);
+}
+
+export async function postPayrollRunCalculate(payrollRunId, payload) {
+  return postWorkflowCommit(`/api/payroll/runs/${encodeURIComponent(payrollRunId)}/calculate`, payload);
+}
+
+export async function postPayrollRunSubmit(payrollRunId, payload) {
+  return postWorkflowCommit(`/api/payroll/runs/${encodeURIComponent(payrollRunId)}/submit`, payload);
+}
+
+export async function postPayrollRunApprove(payrollRunId, payload) {
+  return postWorkflowCommit(`/api/payroll/runs/${encodeURIComponent(payrollRunId)}/approve`, payload);
+}
+
+export async function postPayrollRunReject(payrollRunId, payload) {
+  return postWorkflowCommit(`/api/payroll/runs/${encodeURIComponent(payrollRunId)}/reject`, payload);
+}
+
+export async function postPayrollRunProcess(payrollRunId, payload) {
+  return postWorkflowCommit(`/api/payroll/runs/${encodeURIComponent(payrollRunId)}/process`, payload);
+}
+
+export async function postPayrollAdjustmentPreview(payload) {
+  return postWorkflowPreview('/api/payroll/adjustments/preview', payload);
+}
+
+export async function postPayrollAdjustmentCommit(payload) {
+  return postWorkflowCommit('/api/payroll/adjustments/commit', payload);
 }
 
 export async function getWorkerAssignmentContext(workerId) {

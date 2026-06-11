@@ -220,7 +220,7 @@ def test_repository_writes_target_tables_safely(tmp_path: Path) -> None:
 
     assert repository.find_position("POS00003")["position_status"] == "open"
     with pytest.raises(ValueError, match="Unsupported workforce table"):
-        repository.write_rows("adp_payroll_runs", [])
+        repository.write_rows("not_a_workflow_table", [])
 
 
 def test_repository_appends_and_reads_workforce_operation_audits(tmp_path: Path) -> None:

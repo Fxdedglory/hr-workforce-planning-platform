@@ -43,6 +43,14 @@ from .services import (
     OnboardingTaskReminderRequest,
     OnboardingTaskRequest,
     OnboardingTaskResult,
+    PayrollAdjustmentPreview,
+    PayrollAdjustmentRequest,
+    PayrollAdjustmentResult,
+    PayrollRunActionRequest,
+    PayrollRunPreview,
+    PayrollRunRequest,
+    PayrollRunResult,
+    PayrollWorkflowService,
     OvertimeDecisionRequest,
     OvertimeDecisionResult,
     OvertimeRequestPreview,
@@ -257,6 +265,10 @@ def _talent_workflow_service() -> TalentWorkflowService:
 
 def _time_workflow_service() -> TimeWorkflowService:
     return TimeWorkflowService(WorkforceCsvRepository(settings.data_root))
+
+
+def _payroll_workflow_service() -> PayrollWorkflowService:
+    return PayrollWorkflowService(WorkforceCsvRepository(settings.data_root))
 
 
 def _position_staffing_preview_payload(preview: PositionStaffingPreview) -> dict[str, Any]:
@@ -580,6 +592,40 @@ def _time_workflow_payload(
         | WorkSchedulePreview
         | WorkScheduleResult
         | ScheduleAssignmentResult
+    ),
+    *,
+    default_operation_type: str,
+) -> dict[str, Any]:
+    payload = {
+        "operation_id": result.operation_id,
+        "operation_type": result.metadata.get("operation_type", default_operation_type),
+        "status": result.status,
+        "can_commit": bool(result.metadata.get("can_commit")),
+        "blocking_errors": result.metadata.get("blocking_errors", []),
+        "warnings": list(result.warnings),
+        "affected_entities": [asdict(ref) for ref in result.affected_entities],
+        "before_refs": [asdict(ref) for ref in result.before_refs],
+        "after_refs": [asdict(ref) for ref in result.after_refs],
+        "audit_metadata_ref": asdict(result.audit_ref) if getattr(result, "audit_ref", None) else None,
+        "audit_metadata_path": result.metadata.get("audit_metadata_path"),
+        "audit_event_type": result.metadata.get("audit_event_type"),
+        "validation_status": result.metadata.get("validation_status", "not_run"),
+    }
+    request = getattr(result, "request", None)
+    if request is not None:
+        payload["request"] = asdict(request)
+    for key, value in result.metadata.items():
+        if key not in payload:
+            payload[key] = value
+    return payload
+
+
+def _payroll_workflow_payload(
+    result: (
+        PayrollRunPreview
+        | PayrollRunResult
+        | PayrollAdjustmentPreview
+        | PayrollAdjustmentResult
     ),
     *,
     default_operation_type: str,
@@ -1230,6 +1276,116 @@ def talent_onboarding_task_reminder(
     result = _talent_workflow_service().send_onboarding_reminder(task_id, request)
     _invalidate_dashboard_summary_cache()
     return _talent_workflow_payload(result, default_operation_type="onboarding_reminder_sent")
+
+
+@app.get("/api/payroll/runs")
+def payroll_runs(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _payroll_workflow_service().list_payroll_runs(limit=limit, offset=offset)
+
+
+@app.post("/api/payroll/runs/preview")
+def payroll_run_preview(request: PayrollRunRequest) -> dict[str, Any]:
+    preview = _payroll_workflow_service().preview_payroll_run(request)
+    return _payroll_workflow_payload(preview, default_operation_type="payroll_run_created")
+
+
+@app.post("/api/payroll/runs/commit")
+def payroll_run_commit(
+    request: PayrollRunRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _payroll_workflow_service().commit_payroll_run(request)
+    _invalidate_dashboard_summary_cache()
+    return _payroll_workflow_payload(result, default_operation_type="payroll_run_created")
+
+
+@app.post("/api/payroll/runs/{payroll_run_id}/calculate")
+def payroll_run_calculate(
+    payroll_run_id: str,
+    request: PayrollRunActionRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _payroll_workflow_service().calculate_payroll_run(payroll_run_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _payroll_workflow_payload(result, default_operation_type="payroll_run_calculated")
+
+
+@app.post("/api/payroll/runs/{payroll_run_id}/submit")
+def payroll_run_submit(
+    payroll_run_id: str,
+    request: PayrollRunActionRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _payroll_workflow_service().submit_payroll_run(payroll_run_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _payroll_workflow_payload(result, default_operation_type="payroll_submitted_for_approval")
+
+
+@app.post("/api/payroll/runs/{payroll_run_id}/approve")
+def payroll_run_approve(
+    payroll_run_id: str,
+    request: PayrollRunActionRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _payroll_workflow_service().approve_payroll_run(payroll_run_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _payroll_workflow_payload(result, default_operation_type="payroll_run_approved")
+
+
+@app.post("/api/payroll/runs/{payroll_run_id}/reject")
+def payroll_run_reject(
+    payroll_run_id: str,
+    request: PayrollRunActionRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _payroll_workflow_service().reject_payroll_run(payroll_run_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _payroll_workflow_payload(result, default_operation_type="payroll_run_rejected")
+
+
+@app.post("/api/payroll/runs/{payroll_run_id}/process")
+def payroll_run_process(
+    payroll_run_id: str,
+    request: PayrollRunActionRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _payroll_workflow_service().process_payroll_run(payroll_run_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _payroll_workflow_payload(result, default_operation_type="payroll_run_processed")
+
+
+@app.get("/api/payroll/adjustments")
+def payroll_adjustments(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _payroll_workflow_service().list_adjustments(limit=limit, offset=offset)
+
+
+@app.post("/api/payroll/adjustments/preview")
+def payroll_adjustment_preview(request: PayrollAdjustmentRequest) -> dict[str, Any]:
+    preview = _payroll_workflow_service().preview_adjustment(request)
+    return _payroll_workflow_payload(preview, default_operation_type="payroll_adjustment_created")
+
+
+@app.post("/api/payroll/adjustments/commit")
+def payroll_adjustment_commit(
+    request: PayrollAdjustmentRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _payroll_workflow_service().commit_adjustment(request)
+    _invalidate_dashboard_summary_cache()
+    return _payroll_workflow_payload(result, default_operation_type="payroll_adjustment_created")
 
 
 @app.get("/api/time/timecards")
