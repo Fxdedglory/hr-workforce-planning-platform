@@ -5,10 +5,9 @@ from __future__ import annotations
 import os
 import copy
 import logging
-import subprocess
-import sys
 import time
 import uuid
+from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
@@ -23,6 +22,24 @@ from pydantic import BaseModel, Field
 from .accepted_output import load_accepted_output_state
 from .adls_smoke import CONFIRMATION_PHRASE, run_adls_smoke_upload
 from .config import settings
+from .services import (
+    ContinuousOptions,
+    OperationContext,
+    PositionStaffingPreview,
+    PositionStaffingRequest,
+    PositionStaffingResult,
+    WorkforceContextNotFoundError,
+    WorkforceCsvRepository,
+    WorkforceService,
+    WorkforceWorkflowService,
+    WorkerTerminationPreview,
+    WorkerTerminationRequest,
+    WorkerTerminationResult,
+    WorkerTransferPreview,
+    WorkerTransferRequest,
+    WorkerTransferResult,
+)
+from .services.continuous_service import ContinuousStartError
 from .storage import SourceStorage
 from .version import build_metadata
 
@@ -152,6 +169,112 @@ def _sync_postgres_from_csv() -> None:
         replace=True,
         initialize=True,
     )
+
+
+def _operation_context() -> OperationContext:
+    return OperationContext(trigger="human_admin", source="fastapi")
+
+
+def _workforce_service() -> WorkforceService:
+    return WorkforceService(
+        data_root=settings.data_root,
+        export_root=settings.export_root,
+        default_seed=settings.random_seed,
+        storage_backend=storage.backend,
+        database_url=settings.database_url,
+        sync_after_write=_sync_postgres_from_csv,
+        on_mutation_complete=_invalidate_dashboard_summary_cache,
+    )
+
+
+def _workforce_workflow_service() -> WorkforceWorkflowService:
+    return WorkforceWorkflowService(WorkforceCsvRepository(settings.data_root))
+
+
+def _position_staffing_preview_payload(preview: PositionStaffingPreview) -> dict[str, Any]:
+    return {
+        "operation_id": preview.operation_id,
+        "operation_type": preview.metadata.get("operation_type", "position_staffing"),
+        "status": preview.status,
+        "can_commit": bool(preview.metadata.get("can_commit")),
+        "blocking_errors": preview.metadata.get("blocking_errors", []),
+        "warnings": list(preview.warnings),
+        "affected_entities": [asdict(ref) for ref in preview.affected_entities],
+        "before_refs": [asdict(ref) for ref in preview.before_refs],
+        "after_refs": [asdict(ref) for ref in preview.after_refs],
+        "proposed_worker": preview.metadata.get("proposed_worker"),
+        "proposed_assignment": preview.metadata.get("proposed_assignment"),
+        "position_context": preview.metadata.get("position_context"),
+        "request": asdict(preview.request),
+    }
+
+
+def _position_staffing_result_payload(result: PositionStaffingResult) -> dict[str, Any]:
+    return {
+        "operation_id": result.operation_id,
+        "operation_type": result.metadata.get("operation_type", "position_staffing"),
+        "status": result.status,
+        "blocking_errors": result.metadata.get("blocking_errors", []),
+        "warnings": list(result.warnings),
+        "affected_entities": [asdict(ref) for ref in result.affected_entities],
+        "before_refs": [asdict(ref) for ref in result.before_refs],
+        "after_refs": [asdict(ref) for ref in result.after_refs],
+        "worker_id": result.metadata.get("worker_id"),
+        "assignment_id": result.metadata.get("assignment_id"),
+        "position_id": result.metadata.get("position_id"),
+        "created_worker": result.metadata.get("created_worker"),
+        "created_assignment": result.metadata.get("created_assignment"),
+        "audit_metadata_ref": asdict(result.audit_ref) if result.audit_ref else None,
+        "audit_metadata_path": result.metadata.get("audit_metadata_path"),
+        "validation_status": result.metadata.get("validation_status", "not_run"),
+    }
+
+
+def _workflow_preview_payload(
+    preview: WorkerTransferPreview | WorkerTerminationPreview,
+    *,
+    default_operation_type: str,
+) -> dict[str, Any]:
+    payload = {
+        "operation_id": preview.operation_id,
+        "operation_type": preview.metadata.get("operation_type", default_operation_type),
+        "status": preview.status,
+        "can_commit": bool(preview.metadata.get("can_commit")),
+        "blocking_errors": preview.metadata.get("blocking_errors", []),
+        "warnings": list(preview.warnings),
+        "affected_entities": [asdict(ref) for ref in preview.affected_entities],
+        "before_refs": [asdict(ref) for ref in preview.before_refs],
+        "after_refs": [asdict(ref) for ref in preview.after_refs],
+        "request": asdict(preview.request),
+    }
+    for key, value in preview.metadata.items():
+        if key not in payload:
+            payload[key] = value
+    return payload
+
+
+def _workflow_result_payload(
+    result: WorkerTransferResult | WorkerTerminationResult,
+    *,
+    default_operation_type: str,
+) -> dict[str, Any]:
+    payload = {
+        "operation_id": result.operation_id,
+        "operation_type": result.metadata.get("operation_type", default_operation_type),
+        "status": result.status,
+        "blocking_errors": result.metadata.get("blocking_errors", []),
+        "warnings": list(result.warnings),
+        "affected_entities": [asdict(ref) for ref in result.affected_entities],
+        "before_refs": [asdict(ref) for ref in result.before_refs],
+        "after_refs": [asdict(ref) for ref in result.after_refs],
+        "audit_metadata_ref": asdict(result.audit_ref) if result.audit_ref else None,
+        "audit_metadata_path": result.metadata.get("audit_metadata_path"),
+        "validation_status": result.metadata.get("validation_status", "not_run"),
+    }
+    for key, value in result.metadata.items():
+        if key not in payload:
+            payload[key] = value
+    return payload
 
 
 def _dashboard_metrics() -> dict[str, Any]:
@@ -351,6 +474,109 @@ def health() -> dict[str, Any]:
     }
 
 
+@app.get("/api/readiness")
+def readiness() -> dict[str, Any]:
+    return asdict(_workforce_service().get_readiness())
+
+
+@app.get("/api/workforce/lookups")
+def workforce_lookups() -> dict[str, Any]:
+    return _workforce_workflow_service().get_lookups()
+
+
+@app.get("/api/workforce/open-positions")
+def workforce_open_positions(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _workforce_workflow_service().list_open_positions(limit=limit, offset=offset)
+
+
+@app.get("/api/workforce/positions/{position_id}/context")
+def workforce_position_context(position_id: str) -> dict[str, Any]:
+    try:
+        return _workforce_workflow_service().get_position_context(position_id)
+    except WorkforceContextNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@app.get("/api/workforce/workers/{worker_id}/assignment-context")
+def workforce_worker_assignment_context(worker_id: str) -> dict[str, Any]:
+    try:
+        return _workforce_workflow_service().get_worker_assignment_context(worker_id)
+    except WorkforceContextNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@app.post("/api/workforce/position-staffing/preview")
+def workforce_position_staffing_preview(request: PositionStaffingRequest) -> dict[str, Any]:
+    try:
+        preview = _workforce_workflow_service().preview_position_staffing(request)
+    except WorkforceContextNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return _position_staffing_preview_payload(preview)
+
+
+@app.post("/api/workforce/worker-transfer/preview")
+def workforce_worker_transfer_preview(request: WorkerTransferRequest) -> dict[str, Any]:
+    try:
+        preview = _workforce_workflow_service().preview_worker_transfer(request)
+    except WorkforceContextNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return _workflow_preview_payload(preview, default_operation_type="worker_transfer")
+
+
+@app.post("/api/workforce/worker-termination/preview")
+def workforce_worker_termination_preview(request: WorkerTerminationRequest) -> dict[str, Any]:
+    try:
+        preview = _workforce_workflow_service().preview_worker_termination(request)
+    except WorkforceContextNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return _workflow_preview_payload(preview, default_operation_type="worker_termination")
+
+
+@app.post("/api/workforce/position-staffing/commit")
+def workforce_position_staffing_commit(
+    request: PositionStaffingRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    try:
+        result = _workforce_workflow_service().commit_position_staffing(request)
+    except WorkforceContextNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    _invalidate_dashboard_summary_cache()
+    return _position_staffing_result_payload(result)
+
+
+@app.post("/api/workforce/worker-transfer/commit")
+def workforce_worker_transfer_commit(
+    request: WorkerTransferRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    try:
+        result = _workforce_workflow_service().commit_worker_transfer(request)
+    except WorkforceContextNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    _invalidate_dashboard_summary_cache()
+    return _workflow_result_payload(result, default_operation_type="worker_transfer")
+
+
+@app.post("/api/workforce/worker-termination/commit")
+def workforce_worker_termination_commit(
+    request: WorkerTerminationRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    try:
+        result = _workforce_workflow_service().commit_worker_termination(request)
+    except WorkforceContextNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    _invalidate_dashboard_summary_cache()
+    return _workflow_result_payload(result, default_operation_type="worker_termination")
+
+
 @app.get("/api/monitoring/health")
 def monitoring_health() -> dict[str, Any]:
     storage_health = storage.health().__dict__
@@ -457,16 +683,12 @@ def all_runs() -> dict[str, Any]:
 @app.post("/api/generation/seed")
 def generation_seed(x_confirm_generation: str | None = Header(default=None)) -> dict[str, Any]:
     _require_confirmation(x_confirm_generation)
-    from scripts.simulator_generator import generate_all
-
-    result = generate_all(seed=settings.random_seed, root=settings.data_root)
-    _sync_postgres_from_csv()
-    _invalidate_dashboard_summary_cache()
+    result = _workforce_service().generate_seed(_operation_context())
     return {
         "status": "completed",
         "action": "seed_generation",
         "storage_backend": storage.backend,
-        "row_counts": result["status"]["row_counts"],
+        "row_counts": result.payload["status"]["row_counts"],
     }
 
 
@@ -475,28 +697,20 @@ def generation_incremental(
     x_confirm_generation: str | None = Header(default=None),
 ) -> dict[str, Any]:
     _require_confirmation(x_confirm_generation)
-    from scripts.incremental_mutations import run_incremental
-
-    result = run_incremental(seed=settings.random_seed, root=settings.data_root, scale=1)
-    _sync_postgres_from_csv()
-    _invalidate_dashboard_summary_cache()
+    result = _workforce_service().run_incremental(_operation_context(), scale=1)
     return {
         "status": "completed",
         "action": "incremental_generation",
         "storage_backend": storage.backend,
-        "action_count": result["action_count"],
-        "actions": result["actions"],
+        "action_count": result.payload["action_count"],
+        "actions": result.payload["actions"],
     }
 
 
 @app.post("/api/generation/validate")
 def generation_validate(x_confirm_generation: str | None = Header(default=None)) -> dict[str, Any]:
     _require_confirmation(x_confirm_generation)
-    from scripts.validate_hr_data import validate_all
-
-    result = validate_all(root=settings.data_root)
-    _invalidate_dashboard_summary_cache()
-    return result
+    return _workforce_service().validate_current_data(_operation_context()).payload
 
 
 @app.get("/api/validation/latest")
@@ -511,20 +725,7 @@ def generation_export(
     x_confirm_generation: str | None = Header(default=None),
 ) -> dict[str, Any]:
     _require_confirmation(x_confirm_generation)
-    from scripts.export_source_batches import create_export_batch
-
-    if _postgres_enabled():
-        from scripts.export_postgresql_batches import create_postgresql_export_batch
-
-        result = create_postgresql_export_batch(
-            database_url=settings.database_url,
-            export_root_override=settings.export_root,
-            batch_id=batch_id,
-        )
-    else:
-        result = create_export_batch(root=settings.data_root, export_root_override=settings.export_root, batch_id=batch_id)
-    _invalidate_dashboard_summary_cache()
-    return result
+    return _workforce_service().create_export_batch(_operation_context(), batch_id=batch_id).payload
 
 
 @app.get("/api/exports/latest")
@@ -558,55 +759,26 @@ def continuous_start(
     x_confirm_generation: str | None = Header(default=None),
 ) -> dict[str, Any]:
     _require_confirmation(x_confirm_generation)
-    from scripts.run_continuous_generation import MAX_CYCLES, MIN_INTERVAL_SECONDS, read_continuous_status
-
-    if infinite and interval_seconds < MIN_INTERVAL_SECONDS:
-        raise HTTPException(status_code=400, detail=f"Infinite mode requires interval_seconds >= {MIN_INTERVAL_SECONDS}.")
-    if not infinite and cycles > MAX_CYCLES:
-        raise HTTPException(status_code=400, detail=f"Cycles must be <= {MAX_CYCLES}.")
-    if not infinite and cycles > 1 and interval_seconds < MIN_INTERVAL_SECONDS:
-        raise HTTPException(status_code=400, detail=f"More than one cycle requires interval_seconds >= {MIN_INTERVAL_SECONDS}.")
-    current = read_continuous_status(settings.data_root)
-    if current.get("status") == "running":
-        raise HTTPException(status_code=409, detail="Continuous generation is already running.")
-
-    args = [
-        sys.executable,
-        "-m",
-        "scripts.run_continuous_generation",
-        "--interval-seconds",
-        str(interval_seconds),
-        "--cycles",
-        str(cycles),
-        "--seed",
-        str(seed),
-        "--scale",
-        str(scale),
-        "--output-root",
-        str(settings.data_root),
-        "--export-root",
-        str(settings.export_root),
-    ]
-    if infinite:
-        args.append("--infinite")
-    creationflags = subprocess.CREATE_NO_WINDOW if sys.platform.startswith("win") else 0
-    process = subprocess.Popen(args, cwd=Path.cwd(), creationflags=creationflags)
-    return {
-        "status": "started",
-        "pid": process.pid,
-        "interval_seconds": interval_seconds,
-        "cycles": "infinite" if infinite else cycles,
-        "seed": seed,
-        "scale": scale,
-    }
+    try:
+        result = _workforce_service().start_continuous(
+            _operation_context(),
+            ContinuousOptions(
+                interval_seconds=interval_seconds,
+                cycles=cycles,
+                seed=seed,
+                scale=scale,
+                infinite=infinite,
+            ),
+        )
+    except ContinuousStartError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    return result.payload
 
 
 @app.post("/api/continuous/stop")
 def continuous_stop(x_confirm_generation: str | None = Header(default=None)) -> dict[str, Any]:
     _require_confirmation(x_confirm_generation)
-    from scripts.run_continuous_generation import request_continuous_stop
-
-    return request_continuous_stop(settings.data_root)
+    return _workforce_service().stop_continuous(_operation_context()).payload
 
 
 @app.get("/api/adp/workers")

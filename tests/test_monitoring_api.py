@@ -13,6 +13,7 @@ from app.backend.accepted_output import load_accepted_output_state, validate_man
 from app.backend import main as backend_main
 from app.backend.adls_smoke import CONFIRMATION_PHRASE, create_tiny_adls_smoke_batch, run_adls_smoke_upload
 from app.backend.main import app
+from app.backend.services import OperationResult, ReadinessSnapshot
 
 
 def test_app_service_startup_uses_packaged_dependencies_without_runtime_install() -> None:
@@ -200,6 +201,201 @@ def test_dashboard_summary_does_not_generate_on_request() -> None:
 
     assert "generate_all" not in source
     assert "run_continuous_generation" not in source
+
+
+def test_generation_routes_still_require_confirmation() -> None:
+    response = TestClient(app).post("/api/generation/validate")
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Generation actions require header X-Confirm-Generation: true."
+
+
+def test_generation_post_routes_preserve_response_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeWorkforceService:
+        def generate_seed(self, context):
+            return OperationResult(
+                status="completed",
+                action="seed_generation",
+                payload={"status": {"row_counts": {"adp_workers": 10}}},
+            )
+
+        def run_incremental(self, context, *, scale: int = 1, cycle: int = 1):
+            return OperationResult(
+                status="completed",
+                action="incremental_generation",
+                payload={"action_count": 1, "actions": [{"action": "new_hire"}]},
+            )
+
+        def validate_current_data(self, context):
+            return OperationResult(
+                status="passed",
+                action="validation",
+                payload={"validation_status": "passed", "error_count": 0},
+            )
+
+        def create_export_batch(self, context, *, batch_id: str | None = None):
+            return OperationResult(
+                status="completed",
+                action="export",
+                payload={"extraction_batch_id": batch_id, "file_count": 2, "row_count": 20},
+            )
+
+        def start_continuous(self, context, options):
+            return OperationResult(
+                status="started",
+                action="continuous_start",
+                payload={
+                    "status": "started",
+                    "pid": 123,
+                    "interval_seconds": options.interval_seconds,
+                    "cycles": "infinite" if options.infinite else options.cycles,
+                    "seed": options.seed,
+                    "scale": options.scale,
+                },
+            )
+
+        def stop_continuous(self, context):
+            return OperationResult(
+                status="stop_requested",
+                action="continuous_stop",
+                payload={"status": "stop_requested"},
+            )
+
+    monkeypatch.setattr(backend_main, "_workforce_service", lambda: FakeWorkforceService())
+    client = TestClient(app)
+    headers = {"X-Confirm-Generation": "true"}
+
+    assert client.post("/api/generation/seed", headers=headers).json() == {
+        "status": "completed",
+        "action": "seed_generation",
+        "storage_backend": backend_main.storage.backend,
+        "row_counts": {"adp_workers": 10},
+    }
+    assert client.post("/api/generation/incremental", headers=headers).json() == {
+        "status": "completed",
+        "action": "incremental_generation",
+        "storage_backend": backend_main.storage.backend,
+        "action_count": 1,
+        "actions": [{"action": "new_hire"}],
+    }
+    assert client.post("/api/generation/validate", headers=headers).json() == {
+        "validation_status": "passed",
+        "error_count": 0,
+    }
+    assert client.post("/api/generation/export?batch_id=batch-1", headers=headers).json() == {
+        "extraction_batch_id": "batch-1",
+        "file_count": 2,
+        "row_count": 20,
+    }
+    assert client.post("/api/continuous/start?interval_seconds=5&cycles=1&seed=42&scale=1", headers=headers).json() == {
+        "status": "started",
+        "pid": 123,
+        "interval_seconds": 5,
+        "cycles": 1,
+        "seed": 42,
+        "scale": 1,
+    }
+    assert client.post("/api/continuous/stop", headers=headers).json() == {"status": "stop_requested"}
+
+
+def test_generation_export_route_writes_batch_with_confirmation(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    data_root = tmp_path / "data"
+    export_root = tmp_path / "exports"
+    adp_root = data_root / "adp"
+    adp_root.mkdir(parents=True)
+    (adp_root / "adp_workers.csv").write_text("worker_id,current_status\nWKR00001,active\n", encoding="utf-8")
+    monkeypatch.setattr(
+        backend_main,
+        "settings",
+        replace(backend_main.settings, data_root=data_root, export_root=export_root),
+    )
+
+    response = TestClient(app).post(
+        "/api/generation/export?batch_id=route_export_smoke",
+        headers={"X-Confirm-Generation": "true"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["extraction_batch_id"] == "route_export_smoke"
+    assert payload["file_count"] == 1
+    assert payload["row_count"] == 1
+    assert (export_root / "route_export_smoke" / "manifest.json").exists()
+    assert (export_root / "latest_manifest.json").exists()
+
+
+def test_readiness_endpoint_delegates_and_returns_expected_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeWorkforceService:
+        def get_readiness(self) -> ReadinessSnapshot:
+            return ReadinessSnapshot(
+                api_connected=True,
+                storage_backend="csv",
+                service_status="ok",
+                data_root="data/synthetic",
+                export_root="data/synthetic/exports",
+                generation_status="completed",
+                latest_generation_at="2026-06-01T10:00:00Z",
+                validation_status="passed",
+                latest_validation_at="2026-06-01T10:05:00Z",
+                validation_freshness="current",
+                export_status="current",
+                latest_export_batch="export-1",
+                latest_export_at="2026-06-01T10:10:00Z",
+                latest_export_file_count=2,
+                latest_export_row_count=20,
+                export_freshness="current",
+                warning_count=0,
+                warnings=(),
+            )
+
+    monkeypatch.setattr(backend_main, "_workforce_service", lambda: FakeWorkforceService())
+
+    response = TestClient(app).get("/api/readiness")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert {
+        "service_status",
+        "storage_backend",
+        "data_root",
+        "export_root",
+        "generation_status",
+        "latest_generation_at",
+        "validation_status",
+        "latest_validation_at",
+        "validation_freshness",
+        "export_status",
+        "latest_export_batch",
+        "latest_export_at",
+        "latest_export_file_count",
+        "latest_export_row_count",
+        "export_freshness",
+        "warning_count",
+        "warnings",
+        "details",
+    }.issubset(payload)
+    assert payload["service_status"] == "ok"
+    assert payload["latest_export_batch"] == "export-1"
+
+
+def test_readiness_endpoint_missing_metadata_does_not_crash(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(
+        backend_main,
+        "settings",
+        replace(backend_main.settings, data_root=tmp_path / "missing-data", export_root=tmp_path / "missing-exports"),
+    )
+
+    response = TestClient(app).get("/api/readiness")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["service_status"] == "warning"
+    assert payload["generation_status"] == "missing"
+    assert payload["validation_status"] == "missing"
+    assert payload["export_status"] == "missing"
+    assert "Generation metadata is missing." in payload["warnings"]
+    assert "Validation metadata is missing." in payload["warnings"]
+    assert "Export manifest is missing." in payload["warnings"]
 
 
 def test_standard_monitoring_endpoints_return_required_fields() -> None:
