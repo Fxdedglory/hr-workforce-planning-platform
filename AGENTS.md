@@ -12,6 +12,64 @@ This repository is the HR Workforce Planning Platform source-system simulator. I
 - UI: real backend-connected admin interface, currently mostly read-only.
 - Entity CRUD: not implemented.
 
+## Product Source Of Truth
+
+The Meridian HRIS Functional Specification and approved screenshots define the intended product. The existing repository is the current implementation, not the product definition.
+
+Product priority order:
+
+1. Approved Functional Specifications
+2. Approved Figma / Meridian Screenshots
+3. Approved Workflow Specifications
+4. Approved Data Model Specifications
+5. Existing Repository Implementation
+
+When these conflict:
+
+- Do not optimize for the current implementation.
+- Do not hide buttons because backend support is missing.
+- Do not rename primary actions into read-only labels.
+- Do not remove screenshot-visible actions without explicit approval.
+- Do not write fake persistence into unrelated tables.
+- Do not implement generic CRUD as a shortcut.
+
+Instead:
+
+1. Identify intended product behavior.
+2. Identify required workflow.
+3. Identify required data tables.
+4. Identify required API contracts.
+5. Identify validation/audit/notification rules.
+6. Identify what exists now.
+7. Produce an implementation gap.
+8. Implement toward the specification.
+
+## Sprint Entry Requirements
+
+Every development sprint must begin with:
+
+1. Product alignment
+2. Screenshot/button inventory
+3. Workflow inventory
+4. Data model inventory
+5. Gap analysis
+6. Explicit implementation scope
+
+No coding should start until those are clear.
+
+## Button And Form Policy
+
+- Every screenshot-visible primary button must remain visible in the same general location unless explicitly approved.
+- Every visible primary button must open a modal/form, navigate, export, or execute a real guarded action.
+- No dead clicks.
+- No fake buttons.
+- No vague read-only replacements.
+- If persistence is missing, the modal still opens and Save is disabled with the exact missing workflow/table reason.
+- If persistence is safe, implement a workflow-specific endpoint and tests.
+- Cancel always closes without mutation.
+- Save must validate inputs.
+- Mutating saves must write audit metadata where the project pattern supports it.
+
 ## Guardrails
 
 - Do not infer missing architecture.
