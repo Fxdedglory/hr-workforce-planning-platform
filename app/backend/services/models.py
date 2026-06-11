@@ -912,6 +912,328 @@ class OnboardingTaskReminderRequest:
 
 
 @dataclass(frozen=True)
+class TimecardSubmitRequest:
+    """Request to submit a timecard for approval."""
+
+    submission_notes: str = ""
+    submitted_date: str | None = None
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class TimecardSubmitPreview:
+    """Dry-run response for timecard submission."""
+
+    operation_id: str
+    status: str
+    request: TimecardSubmitRequest
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class TimecardSubmitResult:
+    """Result envelope for a timecard submission mutation."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class TimecardDecisionRequest:
+    """Request to approve or reject a submitted timecard."""
+
+    decision_date: str
+    approval_notes: str = ""
+    rejection_reason: str = ""
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class TimecardDecisionResult:
+    """Result envelope for timecard approval or rejection."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class TimecardOverrideRequest:
+    """Request to record an administrative timecard override."""
+
+    override_date: str
+    override_hours: str
+    override_reason: str
+    cost_center: str = ""
+    project_code: str = ""
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class TimecardOverridePreview:
+    """Dry-run response for a timecard override."""
+
+    operation_id: str
+    status: str
+    request: TimecardOverrideRequest
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class TimecardOverrideResult:
+    """Result envelope for a timecard override event."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class OvertimeRequestRequest:
+    """Request to create an overtime approval request."""
+
+    worker_id: str
+    request_date: str
+    estimated_overtime_hours: str
+    business_justification: str
+    project_code: str = ""
+    status: str = "Submitted"
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class OvertimeRequestPreview:
+    """Dry-run response for creating an overtime request."""
+
+    operation_id: str
+    status: str
+    request: OvertimeRequestRequest
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class OvertimeRequestResult:
+    """Result envelope for an overtime request mutation."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class OvertimeDecisionRequest:
+    """Request to approve or deny an overtime request."""
+
+    decision_date: str
+    decision_notes: str = ""
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class OvertimeDecisionResult:
+    """Result envelope for overtime approval or denial."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class WorkScheduleRequest:
+    """Request to create a reusable work schedule."""
+
+    schedule_name: str
+    schedule_type: str
+    days_per_week: str
+    hours_per_day: str
+    break_rule: str
+    eligibility_group: str
+    status: str
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class WorkSchedulePreview:
+    """Dry-run response for creating a work schedule."""
+
+    operation_id: str
+    status: str
+    request: WorkScheduleRequest
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class WorkScheduleResult:
+    """Result envelope for a work schedule mutation."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ScheduleAssignmentRequest:
+    """Request to assign a reusable schedule to an active worker."""
+
+    schedule_id: str
+    worker_id: str
+    effective_date: str
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class ScheduleAssignmentResult:
+    """Result envelope for a schedule assignment mutation."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class WorkforceOperationAudit:
     """CSV/JSON operation audit entry shared by human and simulator workflows."""
 

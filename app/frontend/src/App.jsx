@@ -25,6 +25,11 @@ import {
   postPositionStaffingPreview,
   postPtoAbsenceDecision,
   postPtoAbsenceRequest,
+  postOvertimeRequestApprove,
+  postOvertimeRequestCommit,
+  postOvertimeRequestDeny,
+  postOvertimeRequestPreview,
+  postScheduleAssignmentCommit,
   postTalentCandidateAdvance,
   postTalentCandidateCommit,
   postTalentCandidatePreview,
@@ -35,10 +40,16 @@ import {
   postTalentOfferPreview,
   postTalentRequisitionCommit,
   postTalentRequisitionPreview,
+  postTimecardApprove,
+  postTimecardOverride,
+  postTimecardReject,
+  postTimecardSubmit,
   postWorkerTerminationCommit,
   postWorkerTerminationPreview,
   postWorkerTransferCommit,
   postWorkerTransferPreview,
+  postWorkScheduleCommit,
+  postWorkSchedulePreview,
   postSimulatorAction,
 } from './api.js';
 import { fallbackData } from './mockData.js';
@@ -1268,6 +1279,115 @@ function createDefaultTalentState(mode = 'requisition', data = {}, context = {})
   };
 }
 
+function canSubmitTimecard(row) {
+  const status = normalizeText(row?.approval_status).replace(/_/g, ' ');
+  return ['', 'draft', 'open', 'rejected'].includes(status);
+}
+
+function canDecideTimecard(row) {
+  const status = normalizeText(row?.approval_status).replace(/_/g, ' ');
+  return ['submitted', 'pending approval'].includes(status);
+}
+
+function pendingOvertimeRequests(data) {
+  return rowsOf(data.overtimeRequests).filter((row) => normalizeText(row.status) === 'submitted');
+}
+
+function activeWorkSchedules(data) {
+  return rowsOf(data.workSchedules).filter((row) => normalizeText(row.status) === 'active');
+}
+
+function createDefaultTimeForm(mode = 'overtime', data = {}, context = {}) {
+  const timecard = context.timecard || rowsOf(data.timecards).find(canSubmitTimecard) || rowsOf(data.timecards).find(canDecideTimecard) || rowsOf(data.timecards)[0] || {};
+  const workers = activeWorkersFromData(data);
+  const overtime = context.overtimeRequest || pendingOvertimeRequests(data)[0] || {};
+  const schedule = context.schedule || activeWorkSchedules(data)[0] || {};
+  if (mode === 'submitTimecard') {
+    return {
+      timecard_id: context.timecard_id || timecard.timecard_id || '',
+      submitted_date: todayIsoDate(),
+      submission_notes: '',
+    };
+  }
+  if (mode === 'approveTimecard') {
+    return {
+      timecard_id: context.timecard_id || timecard.timecard_id || '',
+      decision_date: todayIsoDate(),
+      approval_notes: '',
+      rejection_reason: '',
+    };
+  }
+  if (mode === 'rejectTimecard') {
+    return {
+      timecard_id: context.timecard_id || timecard.timecard_id || '',
+      decision_date: todayIsoDate(),
+      approval_notes: '',
+      rejection_reason: '',
+    };
+  }
+  if (mode === 'overrideTimecard') {
+    return {
+      timecard_id: context.timecard_id || timecard.timecard_id || '',
+      override_date: timecard.period_end_date || todayIsoDate(),
+      override_hours: '',
+      override_reason: '',
+      cost_center: '',
+      project_code: '',
+    };
+  }
+  if (mode === 'overtime') {
+    return {
+      worker_id: context.worker_id || workers[0]?.worker_id || '',
+      request_date: todayIsoDate(),
+      estimated_overtime_hours: '2',
+      business_justification: '',
+      project_code: '',
+      status: 'Submitted',
+    };
+  }
+  if (mode === 'overtimeApprove' || mode === 'overtimeDeny') {
+    return {
+      request_id: context.request_id || overtime.request_id || '',
+      decision_date: todayIsoDate(),
+      decision_notes: '',
+    };
+  }
+  if (mode === 'schedule') {
+    return {
+      schedule_name: '',
+      schedule_type: 'Fixed',
+      days_per_week: '5',
+      hours_per_day: '8',
+      break_rule: '30 minute meal break',
+      eligibility_group: 'All active employees',
+      status: 'Active',
+    };
+  }
+  if (mode === 'scheduleAssign') {
+    return {
+      schedule_id: context.schedule_id || schedule.schedule_id || '',
+      worker_id: context.worker_id || workers[0]?.worker_id || '',
+      effective_date: todayIsoDate(),
+    };
+  }
+  return {};
+}
+
+function createDefaultTimeState(mode = 'overtime', data = {}, context = {}) {
+  return {
+    isOpen: false,
+    mode,
+    row: context.row || context.timecard || context.overtimeRequest || context.schedule || null,
+    form: createDefaultTimeForm(mode, data, context),
+    preview: null,
+    result: null,
+    message: '',
+    error: '',
+    isPreviewing: false,
+    isCommitting: false,
+  };
+}
+
 function makePtoAbsenceRequestPayload(form) {
   return {
     worker_id: form.worker_id,
@@ -1451,6 +1571,90 @@ function makeOnboardingTaskPayload(form) {
     due_date: form.due_date,
     task_status: form.task_status,
     notes: form.notes,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeTimecardSubmitPayload(form) {
+  return {
+    submitted_date: form.submitted_date,
+    submission_notes: form.submission_notes,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeTimecardDecisionPayload(form) {
+  return {
+    decision_date: form.decision_date,
+    approval_notes: form.approval_notes,
+    rejection_reason: form.rejection_reason,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeTimecardOverridePayload(form) {
+  return {
+    override_date: form.override_date,
+    override_hours: form.override_hours,
+    override_reason: form.override_reason,
+    cost_center: form.cost_center,
+    project_code: form.project_code,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeOvertimeRequestPayload(form) {
+  return {
+    worker_id: form.worker_id,
+    request_date: form.request_date,
+    estimated_overtime_hours: form.estimated_overtime_hours,
+    business_justification: form.business_justification,
+    project_code: form.project_code,
+    status: form.status,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeOvertimeDecisionPayload(form) {
+  return {
+    decision_date: form.decision_date,
+    decision_notes: form.decision_notes,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeWorkSchedulePayload(form) {
+  return {
+    schedule_name: form.schedule_name,
+    schedule_type: form.schedule_type,
+    days_per_week: form.days_per_week,
+    hours_per_day: form.hours_per_day,
+    break_rule: form.break_rule,
+    eligibility_group: form.eligibility_group,
+    status: form.status,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeScheduleAssignmentPayload(form) {
+  return {
+    schedule_id: form.schedule_id,
+    worker_id: form.worker_id,
+    effective_date: form.effective_date,
     trigger: 'human_admin',
     source: 'frontend',
     actor_label: 'local reviewer',
@@ -3287,6 +3491,238 @@ function TalentWorkflowModal({ state, data, readiness, onClose, onFieldChange, o
   );
 }
 
+function TimeWorkflowModal({ state, data, readiness, onClose, onFieldChange, onPreview, onCommit }) {
+  if (!state.isOpen) return null;
+  const mode = state.mode;
+  const form = state.form || {};
+  const isCompleted = state.result?.status === 'completed';
+  const usesPreview = ['overtime', 'schedule'].includes(mode);
+  const canPreview = usesPreview && !state.isPreviewing && !state.isCommitting && !isCompleted && !readiness?.isOffline && !readiness?.isLoading;
+  const canCommit = !state.isCommitting
+    && !isCompleted
+    && !readiness?.isOffline
+    && !readiness?.isLoading
+    && (usesPreview ? state.preview?.can_commit : true);
+  const workers = activeWorkersFromData(data);
+  const timecards = rowsOf(data.timecards);
+  const overtimeRequests = rowsOf(data.overtimeRequests);
+  const schedules = rowsOf(data.workSchedules);
+  const timecardOptions = timecards.map((row) => ({
+    value: row.timecard_id,
+    label: `${row.timecard_id} / ${row.worker_id} / ${displayFromCode(row.approval_status || 'open')} / ${fullDate(row.period_end_date)}`,
+  }));
+  const submittedTimecards = timecards.filter(canDecideTimecard).map((row) => ({
+    value: row.timecard_id,
+    label: `${row.timecard_id} / ${row.worker_id} / ${displayFromCode(row.approval_status)}`,
+  }));
+  const pendingOvertime = overtimeRequests.filter((row) => normalizeText(row.status) === 'submitted');
+  const activeSchedules = schedules.filter((row) => normalizeText(row.status) === 'active');
+  const titleByMode = {
+    submitTimecard: 'Submit Timecard',
+    approveTimecard: 'Approve Timecard',
+    rejectTimecard: 'Reject Timecard',
+    overrideTimecard: 'Admin Timecard Override',
+    overtime: 'Add Overtime Request',
+    overtimeApprove: 'Approve Overtime Request',
+    overtimeDeny: 'Deny Overtime Request',
+    schedule: 'Create Schedule',
+    scheduleAssign: 'Assign Schedule',
+  };
+  const metaByMode = {
+    submitTimecard: 'updates adp_timecards and timecard_approval_events',
+    approveTimecard: 'updates adp_timecards and timecard_approval_events',
+    rejectTimecard: 'updates adp_timecards and timecard_approval_events',
+    overrideTimecard: 'writes timecard_approval_events',
+    overtime: 'writes overtime_requests',
+    overtimeApprove: 'updates overtime_requests',
+    overtimeDeny: 'updates overtime_requests',
+    schedule: 'writes work_schedules',
+    scheduleAssign: 'writes schedule_assignments',
+  };
+  const previewRow = state.preview?.proposed_overtime_request || state.preview?.proposed_work_schedule || state.preview?.proposed_timecard;
+  const resultRow = state.result?.updated_timecard
+    || state.result?.created_event
+    || state.result?.created_overtime_request
+    || state.result?.updated_overtime_request
+    || state.result?.created_work_schedule
+    || state.result?.created_schedule_assignment;
+  const blockingErrors = state.preview?.blocking_errors || state.result?.blocking_errors || [];
+  const warnings = state.preview?.warnings || state.result?.warnings || [];
+  const resultId = state.result?.timecard_id
+    || state.result?.request_id
+    || state.result?.schedule_id
+    || state.result?.schedule_assignment_id
+    || state.preview?.request_id
+    || state.preview?.schedule_id
+    || state.result?.operation_id;
+
+  function renderInput(field, label, options = {}) {
+    const className = options.wide ? 'wide' : '';
+    if (options.type === 'textarea') {
+      return (
+        <label className={className} key={field}>
+          <span>{label}</span>
+          <textarea value={form[field] || ''} onChange={(event) => onFieldChange(field, event.target.value)} rows={options.rows || 3} />
+          {options.note && <small>{options.note}</small>}
+        </label>
+      );
+    }
+    if (options.type === 'select') {
+      return (
+        <label className={className} key={field}>
+          <span>{label}</span>
+          <select value={form[field] || ''} onChange={(event) => onFieldChange(field, event.target.value)}>
+            {options.placeholder !== false && <option value="">{options.placeholder || 'Select...'}</option>}
+            {(options.values || []).map((option) => (
+              <option value={option.value ?? option} key={option.value ?? option}>{option.label ?? displayFromCode(option)}</option>
+            ))}
+          </select>
+          {options.note && <small>{options.note}</small>}
+        </label>
+      );
+    }
+    return (
+      <label className={className} key={field}>
+        <span>{label}</span>
+        <input
+          type={options.type || 'text'}
+          min={options.min}
+          max={options.max}
+          step={options.step}
+          value={form[field] || ''}
+          onChange={(event) => onFieldChange(field, event.target.value)}
+        />
+        {options.note && <small>{options.note}</small>}
+      </label>
+    );
+  }
+
+  function renderFields() {
+    if (mode === 'submitTimecard') {
+      return (
+        <>
+          {renderInput('timecard_id', 'Timecard *', { type: 'select', wide: true, values: timecardOptions.filter((option) => canSubmitTimecard(timecards.find((row) => row.timecard_id === option.value))) })}
+          {renderInput('submitted_date', 'Submitted date *', { type: 'date' })}
+          {renderInput('submission_notes', 'Submission notes', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    if (mode === 'approveTimecard' || mode === 'rejectTimecard') {
+      return (
+        <>
+          {renderInput('timecard_id', 'Submitted timecard *', { type: 'select', wide: true, values: submittedTimecards.length ? submittedTimecards : timecardOptions })}
+          {renderInput('decision_date', 'Decision date *', { type: 'date' })}
+          {mode === 'approveTimecard'
+            ? renderInput('approval_notes', 'Approval notes', { type: 'textarea', wide: true })
+            : renderInput('rejection_reason', 'Rejection reason *', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    if (mode === 'overrideTimecard') {
+      return (
+        <>
+          {renderInput('timecard_id', 'Timecard *', { type: 'select', wide: true, values: timecardOptions })}
+          {renderInput('override_date', 'Override date *', { type: 'date' })}
+          {renderInput('override_hours', 'Override hours *', { type: 'number', min: '0', max: '24', step: '0.25' })}
+          {renderInput('cost_center', 'Cost center')}
+          {renderInput('project_code', 'Project code')}
+          {renderInput('override_reason', 'Override reason *', { type: 'textarea', wide: true, note: 'This workflow records an event-only override and does not recalculate payroll-derived timecard lines.' })}
+        </>
+      );
+    }
+    if (mode === 'overtime') {
+      return (
+        <>
+          {renderInput('worker_id', 'Worker *', { type: 'select', values: workers.map((row) => ({ value: row.worker_id, label: `${workerName(row)} / ${row.worker_id}` })) })}
+          {renderInput('request_date', 'Request date *', { type: 'date' })}
+          {renderInput('estimated_overtime_hours', 'Estimated overtime hours *', { type: 'number', min: '0.25', max: '16', step: '0.25' })}
+          {renderInput('project_code', 'Project code')}
+          {renderInput('status', 'Status', { type: 'select', values: ['Submitted', 'Approved', 'Denied', 'Cancelled'] })}
+          {renderInput('business_justification', 'Business justification *', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    if (mode === 'overtimeApprove' || mode === 'overtimeDeny') {
+      return (
+        <>
+          {renderInput('request_id', 'Overtime request *', { type: 'select', wide: true, values: pendingOvertime.map((row) => ({ value: row.request_id, label: `${row.request_id} / ${row.worker_id} / ${formatNumber(row.estimated_overtime_hours)}h` })) })}
+          {renderInput('decision_date', 'Decision date *', { type: 'date' })}
+          {renderInput('decision_notes', 'Decision notes', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    if (mode === 'schedule') {
+      return (
+        <>
+          {renderInput('schedule_name', 'Schedule name *', { wide: true })}
+          {renderInput('schedule_type', 'Schedule type *', { type: 'select', values: ['Fixed', 'Flexible', 'Rotating', 'Shift'] })}
+          {renderInput('days_per_week', 'Days per week *', { type: 'number', min: '1', max: '7', step: '1' })}
+          {renderInput('hours_per_day', 'Hours per day *', { type: 'number', min: '0.25', max: '24', step: '0.25' })}
+          {renderInput('break_rule', 'Break rule')}
+          {renderInput('eligibility_group', 'Eligibility group')}
+          {renderInput('status', 'Status', { type: 'select', values: ['Active', 'Inactive', 'Draft'] })}
+        </>
+      );
+    }
+    if (mode === 'scheduleAssign') {
+      return (
+        <>
+          {renderInput('schedule_id', 'Schedule *', { type: 'select', values: activeSchedules.map((row) => ({ value: row.schedule_id, label: `${row.schedule_name || row.schedule_id} / ${row.schedule_id}` })) })}
+          {renderInput('worker_id', 'Worker *', { type: 'select', values: workers.map((row) => ({ value: row.worker_id, label: `${workerName(row)} / ${row.worker_id}` })) })}
+          {renderInput('effective_date', 'Effective date *', { type: 'date' })}
+        </>
+      );
+    }
+    return null;
+  }
+
+  return (
+    <div className="workflow-modal-backdrop" role="presentation">
+      <article className="panel workflow-modal enrollment-period-modal" role="dialog" aria-modal="true">
+        <PanelTitle title={titleByMode[mode] || 'Time Workflow'} meta={metaByMode[mode] || 'time workflow'} />
+        <div className="workflow-body">
+          {state.error && <div className="empty-state error-state">{state.error}</div>}
+          {state.message && <div className={`empty-state ${isCompleted ? 'success-state' : ''}`}>{state.message}</div>}
+          {readiness?.isOffline && <div className="empty-state warning-state">Offline preview mode cannot save Time workflow rows.</div>}
+          <div className="workflow-form enrollment-period-form">{renderFields()}</div>
+          {(state.preview || state.result) && (
+            <div className={`workflow-result ${isCompleted ? 'success' : blockingErrors.length ? 'warning' : 'success'}`}>
+              <strong>{isCompleted ? 'Workflow saved' : blockingErrors.length ? 'Workflow blocked' : 'Preview ready'}</strong>
+              {blockingErrors.length ? (
+                <ul>{blockingErrors.map((error) => <li key={error}>{error}</li>)}</ul>
+              ) : (
+                <span>
+                  {resultId ? `ID ${resultId}` : state.result?.status || 'Ready'}
+                  {state.result?.audit_metadata_ref ? ` / Audit ${state.result.audit_metadata_ref.entity_id}` : ''}
+                </span>
+              )}
+              {warnings.length ? <WorkflowMessages title="Warnings" items={warnings} /> : null}
+              {(resultRow || previewRow) && (
+                <dl className="workflow-proposed-grid">
+                  {Object.entries(resultRow || previewRow).slice(0, 8).map(([key, value]) => (
+                    <div key={key}><dt>{displayFromCode(key)}</dt><dd>{valueOrDash(value)}</dd></div>
+                  ))}
+                </dl>
+              )}
+            </div>
+          )}
+          <div className="workflow-actions">
+            <button type="button" onClick={onClose}>Cancel</button>
+            {usesPreview && (
+              <button type="button" onClick={onPreview} disabled={!canPreview}>
+                {state.isPreviewing ? 'Previewing...' : 'Preview'}
+              </button>
+            )}
+            <button type="button" className="primary" onClick={onCommit} disabled={!canCommit} title={canCommit ? 'Save Time workflow' : 'Run a successful preview before saving.'}>
+              {state.isCommitting ? 'Saving...' : 'Save'}
+            </button>
+          </div>
+        </div>
+      </article>
+    </div>
+  );
+}
+
 function PageHeading({ activeSection, onNavigate, onOpenAction }) {
   const isDashboard = activeSection === 'Dashboard';
   const pageActions = {
@@ -3304,8 +3740,10 @@ function PageHeading({ activeSection, onNavigate, onOpenAction }) {
       { label: 'Run Payroll', actionId: 'payroll.run', primary: true },
     ],
     'Time & Attendance': [
-      { label: 'View Calendar', actionId: 'time.calendar' },
-      { label: 'Approve Timesheets', actionId: 'time.approve', primary: true },
+      { label: 'Submit Timecard', actionId: 'time.submitTimecard' },
+      { label: 'Approve Timesheets', actionId: 'time.approveTimecard', primary: true },
+      { label: 'Add Overtime Request', actionId: 'time.addOvertime' },
+      { label: 'Create Schedule', actionId: 'time.createSchedule' },
     ],
     Benefits: [
       { label: 'Add Plan', actionId: 'benefits.addPlan', primary: true },
@@ -4802,18 +5240,18 @@ function Payroll({ data, readiness, onOpenAction }) {
   );
 }
 
-function TimeAttendance({ data, readiness }) {
-  const [selectedWorkerId, setSelectedWorkerId] = useState('');
+function TimeAttendance({ data, readiness, onOpenAction }) {
+  const [activeTab, setActiveTab] = useState('timecards');
   const timecards = rowsOf(data.timecards);
+  const attendanceEvents = rowsOf(data.attendanceEvents);
+  const overtimeRequests = rowsOf(data.overtimeRequests);
+  const schedules = rowsOf(data.workSchedules);
+  const scheduleAssignments = rowsOf(data.scheduleAssignments);
   const workers = rowsOf(data.workers);
   const workerLookup = workersById(workers);
   const timecardsFallback = fallbackFor(data, 'timecards');
   const workerFallback = fallbackFor(data, 'workers');
-  const workerIds = uniqueOptions(timecards.map((row) => row.worker_id));
-  const activeWorkerId = selectedWorkerId || workerIds[0] || '';
-  const selectedRows = timecards
-    .filter((row) => row.worker_id === activeWorkerId)
-    .sort((a, b) => (timestampMs(b.period_end_date) || 0) - (timestampMs(a.period_end_date) || 0));
+  const workflowDisabled = readiness.isOffline || readiness.isLoading || timecardsFallback || workerFallback || data.__errors?.timecards || data.__errors?.workers;
   const latestByWorker = Array.from(timecards.reduce((acc, row) => {
     const existing = acc.get(row.worker_id);
     if (!existing || (timestampMs(row.period_end_date) || 0) > (timestampMs(existing.period_end_date) || 0)) {
@@ -4821,25 +5259,33 @@ function TimeAttendance({ data, readiness }) {
     }
     return acc;
   }, new Map()).values());
-  const approvedCount = timecards.filter((row) => row.approval_status === 'approved').length;
-  const pendingCount = timecards.filter((row) => row.approval_status !== 'approved').length;
-  const overtimeRows = timecards.filter((row) => numberValue(row.overtime_hours) > 0);
-  const avgHours = averageValue(timecards, 'total_hours');
+  const pendingCount = timecards.filter(canDecideTimecard).length;
+  const approvedCount = timecards.filter((row) => normalizeText(row.approval_status) === 'approved').length;
+  const overtimeHours = sumField(timecards, 'overtime_hours');
+  const missingCount = Math.max(activeWorkersFromData(data).length - latestByWorker.length, 0);
+  const pendingOvertime = overtimeRequests.filter((row) => normalizeText(row.status) === 'submitted');
+  const tabs = [
+    ['timecards', 'Timecards'],
+    ['attendance', 'Team Attendance'],
+    ['overtime', 'Overtime Requests'],
+    ['schedules', 'Schedules'],
+  ];
 
-  return (
-    <section className="workforce-page compensation-page">
-      <div className="page-count-line">
-        Track hours, attendance, and overtime.
-        {workerFallback && <span>Employee names use offline preview fallback</span>}
+  function renderTabButtons() {
+    return (
+      <div className="module-tabs">
+        {tabs.map(([key, label]) => (
+          <button type="button" key={key} className={activeTab === key ? 'active' : ''} onClick={() => setActiveTab(key)}>
+            {label}
+          </button>
+        ))}
       </div>
-      <section className="workforce-summary-grid">
-        <WorkforceStatCard icon="time" label="Approved Cards" value={formatNumber(approvedCount)} note="Loaded timecard records" />
-        <WorkforceStatCard icon="calendar" label="Pending Review" value={formatNumber(pendingCount)} note="Approval status not approved" tone="amber" />
-        <WorkforceStatCard icon="forecast" label="Overtime Cards" value={formatNumber(overtimeRows.length)} note={`${formatNumber(sumField(overtimeRows, 'overtime_hours'))} overtime hours`} tone="purple" />
-        <WorkforceStatCard icon="workers" label="Avg Hours / Period" value={`${avgHours.toFixed(1)}h`} note="From loaded timecards" tone="green" />
-      </section>
+    );
+  }
 
-      {readiness.isLoading || data.__errors?.timecards || timecardsFallback ? (
+  function renderTimecards() {
+    if (readiness.isLoading || data.__errors?.timecards || timecardsFallback) {
+      return (
         <DataTable
           rows={timecards}
           columns={tableColumns.timecards}
@@ -4848,78 +5294,226 @@ function TimeAttendance({ data, readiness }) {
           isFallback={timecardsFallback}
           error={data.__errors?.timecards}
         />
-      ) : (
-        <>
-          <article className="panel">
-            <div className="dashboard-panel-heading">
-              <div>
-                <h2>Employee Timesheet</h2>
-                <span>Pay-period timecards from ADP-like source data.</span>
-              </div>
-              <select className="hris-filter-select" value={activeWorkerId} onChange={(event) => setSelectedWorkerId(event.target.value)} aria-label="Select employee timesheet">
-                {workerIds.map((workerId) => (
-                  <option value={workerId} key={workerId}>{workerName(workerLookup.get(workerId) || { worker_id: workerId })}</option>
-                ))}
-              </select>
-            </div>
-            <div className="table-wrap">
-              <table className="hris-data-table">
-                <thead>
-                  <tr>
-                    <th>Period</th>
-                    <th>Regular Hours</th>
-                    <th>Overtime</th>
-                    <th>Total Hours</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {selectedRows.map((row) => (
-                    <tr key={row.timecard_id}>
-                      <td>{fullDate(row.period_start_date)} - {fullDate(row.period_end_date)}</td>
-                      <td>{formatNumber(row.regular_hours)}</td>
-                      <td>{formatNumber(row.overtime_hours)}</td>
-                      <td><strong>{formatNumber(row.total_hours)}h</strong></td>
-                      <td><StatusBadge status={row.approval_status} /></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {!selectedRows.length && <div className="empty-state">No timecards are available for this employee.</div>}
-            </div>
-          </article>
+      );
+    }
+    return (
+      <article className="panel">
+        <PanelTitle title="Timecards" meta={`${formatNumber(timecards.length)} pay-period records`} />
+        <div className="table-wrap">
+          <table className="hris-data-table">
+            <thead>
+              <tr>
+                <th>Employee</th>
+                <th>Period</th>
+                <th>Regular</th>
+                <th>Overtime</th>
+                <th>Total</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {timecards.map((row) => (
+                <tr key={row.timecard_id}>
+                  <td><EmployeeIdentity worker={workerLookup.get(row.worker_id) || { worker_id: row.worker_id }} /></td>
+                  <td>{fullDate(row.period_start_date)} - {fullDate(row.period_end_date)}</td>
+                  <td>{formatNumber(row.regular_hours)}h</td>
+                  <td>{formatNumber(row.overtime_hours)}h</td>
+                  <td><strong>{formatNumber(row.total_hours)}h</strong></td>
+                  <td><StatusBadge status={row.approval_status || 'open'} /></td>
+                  <td>
+                    <div className="row-actions">
+                      {canSubmitTimecard(row) && (
+                        <button type="button" disabled={workflowDisabled} onClick={() => onOpenAction?.('time.submitTimecard', { timecard: row, row, timecard_id: row.timecard_id })}>Submit</button>
+                      )}
+                      {canDecideTimecard(row) && (
+                        <>
+                          <button type="button" disabled={workflowDisabled} onClick={() => onOpenAction?.('time.approveTimecard', { timecard: row, row, timecard_id: row.timecard_id })}>Approve</button>
+                          <button type="button" disabled={workflowDisabled} onClick={() => onOpenAction?.('time.rejectTimecard', { timecard: row, row, timecard_id: row.timecard_id })}>Reject</button>
+                        </>
+                      )}
+                      <button type="button" disabled={workflowDisabled} onClick={() => onOpenAction?.('time.overrideTimecard', { timecard: row, row, timecard_id: row.timecard_id })}>Override</button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!timecards.length && <div className="empty-state">No timecards are available from the connected source.</div>}
+        </div>
+      </article>
+    );
+  }
 
-          <article className="panel">
-            <PanelTitle title="Team Attendance - Latest Period" meta={`${formatNumber(latestByWorker.length)} workers`} />
-            <div className="table-wrap">
-              <table className="hris-data-table">
-                <thead>
-                  <tr>
-                    <th>Employee</th>
-                    <th>Department</th>
-                    <th>Period End</th>
-                    <th>Total Hours</th>
-                    <th>Overtime</th>
-                    <th>Status</th>
+  function renderAttendance() {
+    return (
+      <article className="panel">
+        <PanelTitle title="Team Attendance" meta={`${formatNumber(attendanceEvents.length)} attendance events`} />
+        <div className="table-wrap">
+          <table className="hris-data-table">
+            <thead>
+              <tr>
+                <th>Employee</th>
+                <th>Event Date</th>
+                <th>Event Type</th>
+                <th>Resolved</th>
+                <th>Resolution Note</th>
+              </tr>
+            </thead>
+            <tbody>
+              {attendanceEvents.map((row) => (
+                <tr key={row.attendance_event_id}>
+                  <td><EmployeeIdentity worker={workerLookup.get(row.worker_id) || { worker_id: row.worker_id }} /></td>
+                  <td>{fullDate(row.event_date)}</td>
+                  <td>{displayFromCode(row.event_type)}</td>
+                  <td><StatusBadge status={row.resolved_flag === 'true' ? 'resolved' : 'open'} /></td>
+                  <td>{valueOrDash(row.resolution_note)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!attendanceEvents.length && <div className="empty-state">No attendance exceptions are available from the connected source.</div>}
+        </div>
+      </article>
+    );
+  }
+
+  function renderOvertime() {
+    return (
+      <article className="panel">
+        <PanelTitle title="Overtime Requests" meta={`${formatNumber(overtimeRequests.length)} workflow requests`} />
+        <div className="table-wrap">
+          <table className="hris-data-table">
+            <thead>
+              <tr>
+                <th>Employee</th>
+                <th>Request Date</th>
+                <th>Estimated Hours</th>
+                <th>Project</th>
+                <th>Status</th>
+                <th>Justification</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {overtimeRequests.map((row) => {
+                const isPending = normalizeText(row.status) === 'submitted';
+                return (
+                  <tr key={row.request_id}>
+                    <td><EmployeeIdentity worker={workerLookup.get(row.worker_id) || { worker_id: row.worker_id }} /></td>
+                    <td>{fullDate(row.request_date)}</td>
+                    <td>{formatNumber(row.estimated_overtime_hours)}h</td>
+                    <td>{valueOrDash(row.project_code)}</td>
+                    <td><StatusBadge status={row.status} /></td>
+                    <td>{valueOrDash(row.business_justification)}</td>
+                    <td>
+                      <div className="row-actions">
+                        {isPending && (
+                          <>
+                            <button type="button" disabled={workflowDisabled} onClick={() => onOpenAction?.('time.approveOvertime', { overtimeRequest: row, row, request_id: row.request_id })}>Approve</button>
+                            <button type="button" disabled={workflowDisabled} onClick={() => onOpenAction?.('time.denyOvertime', { overtimeRequest: row, row, request_id: row.request_id })}>Deny</button>
+                          </>
+                        )}
+                      </div>
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {latestByWorker.map((row) => (
-                    <tr key={row.timecard_id}>
+                );
+              })}
+            </tbody>
+          </table>
+          {!overtimeRequests.length && <div className="empty-state">No overtime requests have been created yet. Use Add Overtime Request to create one.</div>}
+        </div>
+      </article>
+    );
+  }
+
+  function renderSchedules() {
+    return (
+      <div className="two-column-grid">
+        <article className="panel">
+          <PanelTitle title="Work Schedules" meta={`${formatNumber(schedules.length)} schedules`} />
+          <div className="table-wrap">
+            <table className="hris-data-table">
+              <thead>
+                <tr>
+                  <th>Schedule</th>
+                  <th>Type</th>
+                  <th>Pattern</th>
+                  <th>Status</th>
+                  <th>Assignments</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {schedules.map((row) => (
+                  <tr key={row.schedule_id}>
+                    <td>{row.schedule_name || row.schedule_id}</td>
+                    <td>{displayFromCode(row.schedule_type)}</td>
+                    <td>{valueOrDash(row.days_per_week)} days / {formatNumber(row.hours_per_day)}h</td>
+                    <td><StatusBadge status={row.status} /></td>
+                    <td>{formatNumber(row.active_assignment_count || 0)}</td>
+                    <td>
+                      <button type="button" disabled={workflowDisabled || normalizeText(row.status) !== 'active'} onClick={() => onOpenAction?.('time.assignSchedule', { schedule: row, row, schedule_id: row.schedule_id })}>Assign</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {!schedules.length && <div className="empty-state">No work schedules have been created yet. Use Create Schedule to add one.</div>}
+          </div>
+        </article>
+        <article className="panel">
+          <PanelTitle title="Schedule Assignments" meta={`${formatNumber(scheduleAssignments.length)} assignments`} />
+          <div className="table-wrap">
+            <table className="hris-data-table">
+              <thead>
+                <tr>
+                  <th>Employee</th>
+                  <th>Schedule</th>
+                  <th>Effective Date</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {scheduleAssignments.map((row) => {
+                  const schedule = schedules.find((item) => item.schedule_id === row.schedule_id) || {};
+                  return (
+                    <tr key={row.schedule_assignment_id}>
                       <td><EmployeeIdentity worker={workerLookup.get(row.worker_id) || { worker_id: row.worker_id }} /></td>
-                      <td>{valueOrDash(row.department_id)}</td>
-                      <td>{fullDate(row.period_end_date)}</td>
-                      <td>{formatNumber(row.total_hours)}h</td>
-                      <td>{formatNumber(row.overtime_hours)}h</td>
-                      <td><StatusBadge status={row.approval_status} /></td>
+                      <td>{schedule.schedule_name || row.schedule_id}</td>
+                      <td>{fullDate(row.effective_date)}</td>
+                      <td><StatusBadge status={row.assignment_status} /></td>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </article>
-        </>
-      )}
+                  );
+                })}
+              </tbody>
+            </table>
+            {!scheduleAssignments.length && <div className="empty-state">No schedule assignments have been created yet.</div>}
+          </div>
+        </article>
+      </div>
+    );
+  }
+
+  return (
+    <section className="workforce-page compensation-page">
+      <div className="page-count-line">
+        Track timecards, attendance exceptions, overtime approvals, and schedule assignments.
+        {workerFallback && <span>Employee names use offline preview fallback</span>}
+        {workflowDisabled && <span>Mutations disabled until connected real Time data is available</span>}
+      </div>
+      <section className="workforce-summary-grid">
+        <WorkforceStatCard icon="calendar" label="Pending Approval" value={formatNumber(pendingCount)} note="Submitted or pending approval" tone="amber" />
+        <WorkforceStatCard icon="forecast" label="Overtime Hours" value={`${formatNumber(overtimeHours)}h`} note="Loaded pay-period timecards" tone="purple" />
+        <WorkforceStatCard icon="workers" label="Missing Timecards" value={formatNumber(missingCount)} note="Active workers without a loaded latest card" />
+        <WorkforceStatCard icon="time" label="Approved This Period" value={formatNumber(approvedCount)} note="Approved loaded records" tone="green" />
+      </section>
+      {renderTabButtons()}
+      {activeTab === 'timecards' && renderTimecards()}
+      {activeTab === 'attendance' && renderAttendance()}
+      {activeTab === 'overtime' && renderOvertime()}
+      {activeTab === 'schedules' && renderSchedules()}
+      {pendingOvertime.length > 0 && <div className="empty-state">Pending overtime approvals: {formatNumber(pendingOvertime.length)}</div>}
     </section>
   );
 }
@@ -7261,7 +7855,7 @@ function renderSection(activeSection, data, readiness, actionState, onAction, on
   if (activeSection === 'Workers') return <Workers data={data} readiness={readiness} lifecycleWorkflow={lifecycleWorkflow} />;
   if (activeSection === 'Departments') return <Departments data={data} readiness={readiness} />;
   if (activeSection === 'Payroll') return <Payroll data={data} readiness={readiness} onOpenAction={onOpenAction} />;
-  if (activeSection === 'Time & Attendance') return <TimeAttendance data={data} readiness={readiness} />;
+  if (activeSection === 'Time & Attendance') return <TimeAttendance data={data} readiness={readiness} onOpenAction={onOpenAction} />;
   if (activeSection === 'Benefits') return <Benefits data={data} readiness={readiness} onOpenAction={onOpenAction} />;
   if (activeSection === 'PTO / Absence') return <PtoAbsence data={data} readiness={readiness} onRefresh={onRefresh} />;
   if (activeSection === 'Hiring & Terminations') return <HiringTerminations data={data} readiness={readiness} lifecycleWorkflow={lifecycleWorkflow} onOpenAction={onOpenAction} />;
@@ -7314,6 +7908,7 @@ function App() {
   const [lifeEventState, setLifeEventState] = useState(() => createDefaultLifeEventState());
   const [lifeEventDecisionState, setLifeEventDecisionState] = useState(() => createDefaultLifeEventDecisionState());
   const [talentState, setTalentState] = useState(() => createDefaultTalentState());
+  const [timeState, setTimeState] = useState(() => createDefaultTimeState());
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [actionModal, setActionModal] = useState(null);
@@ -7386,6 +7981,35 @@ function App() {
         result.created_onboarding_task || result.updated_onboarding_task || result.onboarding_task,
         'task_id',
         'onboarding_tasks',
+      );
+    }
+    return Object.keys(patch).length ? applyApiDataPatch(patch) : current;
+  }
+
+  function applyTimeWorkflowResult(result) {
+    if (!result || result.status !== 'completed') return latestDataRef.current || data;
+    const current = latestDataRef.current || data;
+    const patch = {};
+    if (result.updated_timecard) {
+      patch.timecards = upsertWorkflowRow(current.timecards, result.updated_timecard, 'timecard_id', 'adp_timecards');
+    }
+    if (result.created_overtime_request || result.updated_overtime_request) {
+      patch.overtimeRequests = upsertWorkflowRow(
+        current.overtimeRequests,
+        result.created_overtime_request || result.updated_overtime_request,
+        'request_id',
+        'overtime_requests',
+      );
+    }
+    if (result.created_work_schedule) {
+      patch.workSchedules = upsertWorkflowRow(current.workSchedules, result.created_work_schedule, 'schedule_id', 'work_schedules');
+    }
+    if (result.created_schedule_assignment) {
+      patch.scheduleAssignments = upsertWorkflowRow(
+        current.scheduleAssignments,
+        result.created_schedule_assignment,
+        'schedule_assignment_id',
+        'schedule_assignments',
       );
     }
     return Object.keys(patch).length ? applyApiDataPatch(patch) : current;
@@ -7473,6 +8097,17 @@ function App() {
       loadSectionData('Hiring & Terminations'),
     ]);
     const refreshed = { ...critical, ...talentDetails };
+    const refreshedData = applyApiDataPatch(refreshed);
+    setLoadState(hasEndpointData(refreshed) ? 'connected' : 'offline');
+    return refreshedData;
+  }
+
+  async function refreshTimeData() {
+    const [critical, timeDetails] = await Promise.all([
+      loadCriticalSimulatorData(),
+      loadSectionData('Time & Attendance'),
+    ]);
+    const refreshed = { ...critical, ...timeDetails };
     const refreshedData = applyApiDataPatch(refreshed);
     setLoadState(hasEndpointData(refreshed) ? 'connected' : 'offline');
     return refreshedData;
@@ -7591,6 +8226,27 @@ function App() {
     if (talentActionModes[actionId]) {
       setTalentState({
         ...createDefaultTalentState(talentActionModes[actionId], latestData, context),
+        isOpen: true,
+      });
+      setActionModal(null);
+      setNotificationOpen(false);
+      setProfileOpen(false);
+      return;
+    }
+    const timeActionModes = {
+      'time.submitTimecard': 'submitTimecard',
+      'time.approveTimecard': 'approveTimecard',
+      'time.rejectTimecard': 'rejectTimecard',
+      'time.overrideTimecard': 'overrideTimecard',
+      'time.addOvertime': 'overtime',
+      'time.approveOvertime': 'overtimeApprove',
+      'time.denyOvertime': 'overtimeDeny',
+      'time.createSchedule': 'schedule',
+      'time.assignSchedule': 'scheduleAssign',
+    };
+    if (timeActionModes[actionId]) {
+      setTimeState({
+        ...createDefaultTimeState(timeActionModes[actionId], latestData, context),
         isOpen: true,
       });
       setActionModal(null);
@@ -7906,6 +8562,151 @@ function App() {
       setActionState(`${message} Validation ${result?.validation_status || 'not_run'}; readiness refreshed for export freshness.`);
     } catch (error) {
       setTalentState((current) => ({
+        ...current,
+        isCommitting: false,
+        message: '',
+        error: `Save failed: ${error?.message || 'request failed'}`,
+      }));
+    }
+  }
+
+  function handleCloseTimeWorkflow() {
+    const latestData = latestDataRef.current || data;
+    setTimeState(createDefaultTimeState('overtime', latestData));
+  }
+
+  function handleTimeFieldChange(field, value) {
+    setTimeState((current) => ({
+      ...current,
+      form: { ...current.form, [field]: value },
+      preview: null,
+      result: null,
+      message: '',
+      error: '',
+    }));
+  }
+
+  function timePayloadForState(state) {
+    if (state.mode === 'overtime') return makeOvertimeRequestPayload(state.form);
+    if (state.mode === 'schedule') return makeWorkSchedulePayload(state.form);
+    return { ...state.form, trigger: 'human_admin', source: 'frontend', actor_label: 'local reviewer' };
+  }
+
+  async function handleTimePreview() {
+    if (readiness.isOffline || readiness.isLoading) {
+      setTimeState((current) => ({
+        ...current,
+        error: 'Connect to FastAPI real Time data before previewing this workflow.',
+      }));
+      return;
+    }
+    setTimeState((current) => ({
+      ...current,
+      isPreviewing: true,
+      preview: null,
+      result: null,
+      message: 'Preview running',
+      error: '',
+    }));
+    try {
+      const payload = timePayloadForState(timeState);
+      const previewByMode = {
+        overtime: postOvertimeRequestPreview,
+        schedule: postWorkSchedulePreview,
+      };
+      const preview = await previewByMode[timeState.mode](payload);
+      setTimeState((current) => ({
+        ...current,
+        preview,
+        result: null,
+        isPreviewing: false,
+        message: preview.can_commit ? 'Preview ready to save.' : 'Preview blocked by validation.',
+        error: '',
+      }));
+    } catch (error) {
+      setTimeState((current) => ({
+        ...current,
+        isPreviewing: false,
+        message: '',
+        error: `Preview failed: ${error?.message || 'request failed'}`,
+      }));
+    }
+  }
+
+  async function handleTimeCommit() {
+    if (readiness.isOffline || readiness.isLoading) {
+      setTimeState((current) => ({
+        ...current,
+        error: 'Offline preview cannot save Time workflow rows.',
+      }));
+      return;
+    }
+    const previewModes = new Set(['overtime', 'schedule']);
+    if (previewModes.has(timeState.mode) && !timeState.preview?.can_commit) return;
+    const labelByMode = {
+      submitTimecard: 'submit timecard',
+      approveTimecard: 'approve timecard',
+      rejectTimecard: 'reject timecard',
+      overrideTimecard: 'record timecard override',
+      overtime: 'add overtime request',
+      overtimeApprove: 'approve overtime request',
+      overtimeDeny: 'deny overtime request',
+      schedule: 'create schedule',
+      scheduleAssign: 'assign schedule',
+    };
+    const confirmed = window.confirm(`Confirm ${labelByMode[timeState.mode] || 'Time workflow'}? This writes Time workflow data and operation audit metadata.`);
+    if (!confirmed) return;
+    setTimeState((current) => ({
+      ...current,
+      isCommitting: true,
+      error: '',
+      message: 'Save running',
+    }));
+    try {
+      let result;
+      const timecardId = timeState.form.timecard_id || timeState.row?.timecard_id || '';
+      if (timeState.mode === 'submitTimecard') {
+        result = await postTimecardSubmit(timecardId, makeTimecardSubmitPayload(timeState.form));
+      } else if (timeState.mode === 'approveTimecard') {
+        result = await postTimecardApprove(timecardId, makeTimecardDecisionPayload(timeState.form));
+      } else if (timeState.mode === 'rejectTimecard') {
+        result = await postTimecardReject(timecardId, makeTimecardDecisionPayload(timeState.form));
+      } else if (timeState.mode === 'overrideTimecard') {
+        result = await postTimecardOverride(timecardId, makeTimecardOverridePayload(timeState.form));
+      } else if (timeState.mode === 'overtime') {
+        result = await postOvertimeRequestCommit(makeOvertimeRequestPayload(timeState.form));
+      } else if (timeState.mode === 'overtimeApprove') {
+        result = await postOvertimeRequestApprove(timeState.form.request_id || timeState.row?.request_id || '', makeOvertimeDecisionPayload(timeState.form));
+      } else if (timeState.mode === 'overtimeDeny') {
+        result = await postOvertimeRequestDeny(timeState.form.request_id || timeState.row?.request_id || '', makeOvertimeDecisionPayload(timeState.form));
+      } else if (timeState.mode === 'schedule') {
+        result = await postWorkScheduleCommit(makeWorkSchedulePayload(timeState.form));
+      } else if (timeState.mode === 'scheduleAssign') {
+        result = await postScheduleAssignmentCommit(makeScheduleAssignmentPayload(timeState.form));
+      }
+      applyTimeWorkflowResult(result);
+      let refreshMessage = '';
+      try {
+        await refreshTimeData();
+      } catch (refreshError) {
+        refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
+      }
+      const completed = result?.status === 'completed';
+      const entityId = result?.timecard_id || result?.request_id || result?.schedule_id || result?.schedule_assignment_id || result?.operation_id;
+      const message = completed
+        ? `Time workflow saved: ${entityId}.${refreshMessage}`
+        : `Time workflow blocked by backend validation.${refreshMessage}`;
+      setTimeState((current) => ({
+        ...current,
+        result,
+        preview: completed ? current.preview : { ...(current.preview || {}), can_commit: false, blocking_errors: result?.blocking_errors || [] },
+        isCommitting: false,
+        message,
+        error: completed ? '' : message,
+      }));
+      setActionState(`${message} Validation ${result?.validation_status || 'not_run'}; readiness refreshed for export freshness.`);
+    } catch (error) {
+      setTimeState((current) => ({
         ...current,
         isCommitting: false,
         message: '',
@@ -8746,6 +9547,15 @@ function App() {
           onFieldChange={handleTalentFieldChange}
           onPreview={handleTalentPreview}
           onCommit={handleTalentCommit}
+        />
+        <TimeWorkflowModal
+          state={timeState}
+          data={data}
+          readiness={readiness}
+          onClose={handleCloseTimeWorkflow}
+          onFieldChange={handleTimeFieldChange}
+          onPreview={handleTimePreview}
+          onCommit={handleTimeCommit}
         />
         <BenefitPlanModal
           state={benefitPlanState}

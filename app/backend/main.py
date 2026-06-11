@@ -43,12 +43,19 @@ from .services import (
     OnboardingTaskReminderRequest,
     OnboardingTaskRequest,
     OnboardingTaskResult,
+    OvertimeDecisionRequest,
+    OvertimeDecisionResult,
+    OvertimeRequestPreview,
+    OvertimeRequestRequest,
+    OvertimeRequestResult,
     PositionStaffingPreview,
     PositionStaffingRequest,
     PositionStaffingResult,
     PtoAbsenceDecisionRequest,
     PtoAbsenceRequest,
     PtoAbsenceResult,
+    ScheduleAssignmentRequest,
+    ScheduleAssignmentResult,
     TalentCandidatePreview,
     TalentCandidateRejectRequest,
     TalentCandidateRejectResult,
@@ -65,6 +72,15 @@ from .services import (
     TalentRequisitionRequest,
     TalentRequisitionResult,
     TalentWorkflowService,
+    TimecardDecisionRequest,
+    TimecardDecisionResult,
+    TimecardOverridePreview,
+    TimecardOverrideRequest,
+    TimecardOverrideResult,
+    TimecardSubmitPreview,
+    TimecardSubmitRequest,
+    TimecardSubmitResult,
+    TimeWorkflowService,
     WorkforceContextNotFoundError,
     WorkforceCsvRepository,
     WorkforceService,
@@ -75,6 +91,9 @@ from .services import (
     WorkerTransferPreview,
     WorkerTransferRequest,
     WorkerTransferResult,
+    WorkSchedulePreview,
+    WorkScheduleRequest,
+    WorkScheduleResult,
 )
 from .services.continuous_service import ContinuousStartError
 from .storage import SourceStorage
@@ -234,6 +253,10 @@ def _benefits_workflow_service() -> BenefitsWorkflowService:
 
 def _talent_workflow_service() -> TalentWorkflowService:
     return TalentWorkflowService(WorkforceCsvRepository(settings.data_root))
+
+
+def _time_workflow_service() -> TimeWorkflowService:
+    return TimeWorkflowService(WorkforceCsvRepository(settings.data_root))
 
 
 def _position_staffing_preview_payload(preview: PositionStaffingPreview) -> dict[str, Any]:
@@ -516,6 +539,47 @@ def _talent_workflow_payload(
         | TalentOfferResult
         | TalentOfferDecisionResult
         | OnboardingTaskResult
+    ),
+    *,
+    default_operation_type: str,
+) -> dict[str, Any]:
+    payload = {
+        "operation_id": result.operation_id,
+        "operation_type": result.metadata.get("operation_type", default_operation_type),
+        "status": result.status,
+        "can_commit": bool(result.metadata.get("can_commit")),
+        "blocking_errors": result.metadata.get("blocking_errors", []),
+        "warnings": list(result.warnings),
+        "affected_entities": [asdict(ref) for ref in result.affected_entities],
+        "before_refs": [asdict(ref) for ref in result.before_refs],
+        "after_refs": [asdict(ref) for ref in result.after_refs],
+        "audit_metadata_ref": asdict(result.audit_ref) if getattr(result, "audit_ref", None) else None,
+        "audit_metadata_path": result.metadata.get("audit_metadata_path"),
+        "audit_event_type": result.metadata.get("audit_event_type"),
+        "validation_status": result.metadata.get("validation_status", "not_run"),
+    }
+    request = getattr(result, "request", None)
+    if request is not None:
+        payload["request"] = asdict(request)
+    for key, value in result.metadata.items():
+        if key not in payload:
+            payload[key] = value
+    return payload
+
+
+def _time_workflow_payload(
+    result: (
+        TimecardSubmitPreview
+        | TimecardSubmitResult
+        | TimecardDecisionResult
+        | TimecardOverridePreview
+        | TimecardOverrideResult
+        | OvertimeRequestPreview
+        | OvertimeRequestResult
+        | OvertimeDecisionResult
+        | WorkSchedulePreview
+        | WorkScheduleResult
+        | ScheduleAssignmentResult
     ),
     *,
     default_operation_type: str,
@@ -1166,6 +1230,163 @@ def talent_onboarding_task_reminder(
     result = _talent_workflow_service().send_onboarding_reminder(task_id, request)
     _invalidate_dashboard_summary_cache()
     return _talent_workflow_payload(result, default_operation_type="onboarding_reminder_sent")
+
+
+@app.get("/api/time/timecards")
+def time_timecards(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _time_workflow_service().list_timecards(limit=limit, offset=offset)
+
+
+@app.get("/api/time/attendance-events")
+def time_attendance_events(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _time_workflow_service().list_attendance_events(limit=limit, offset=offset)
+
+
+@app.post("/api/time/timecards/{timecard_id}/submit")
+def timecard_submit(
+    timecard_id: str,
+    request: TimecardSubmitRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _time_workflow_service().submit_timecard(timecard_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _time_workflow_payload(result, default_operation_type="timecard_submitted")
+
+
+@app.post("/api/time/timecards/{timecard_id}/approve")
+def timecard_approve(
+    timecard_id: str,
+    request: TimecardDecisionRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _time_workflow_service().decide_timecard(timecard_id, request, decision="approve")
+    _invalidate_dashboard_summary_cache()
+    return _time_workflow_payload(result, default_operation_type="timecard_approved")
+
+
+@app.post("/api/time/timecards/{timecard_id}/reject")
+def timecard_reject(
+    timecard_id: str,
+    request: TimecardDecisionRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _time_workflow_service().decide_timecard(timecard_id, request, decision="reject")
+    _invalidate_dashboard_summary_cache()
+    return _time_workflow_payload(result, default_operation_type="timecard_rejected")
+
+
+@app.post("/api/time/timecards/{timecard_id}/override")
+def timecard_override(
+    timecard_id: str,
+    request: TimecardOverrideRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _time_workflow_service().override_timecard(timecard_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _time_workflow_payload(result, default_operation_type="timecard_admin_override")
+
+
+@app.get("/api/time/overtime-requests")
+def time_overtime_requests(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _time_workflow_service().list_overtime_requests(limit=limit, offset=offset)
+
+
+@app.post("/api/time/overtime-requests/preview")
+def time_overtime_request_preview(request: OvertimeRequestRequest) -> dict[str, Any]:
+    preview = _time_workflow_service().preview_overtime_request(request)
+    return _time_workflow_payload(preview, default_operation_type="overtime_requested")
+
+
+@app.post("/api/time/overtime-requests/commit")
+def time_overtime_request_commit(
+    request: OvertimeRequestRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _time_workflow_service().commit_overtime_request(request)
+    _invalidate_dashboard_summary_cache()
+    return _time_workflow_payload(result, default_operation_type="overtime_requested")
+
+
+@app.post("/api/time/overtime-requests/{request_id}/approve")
+def time_overtime_request_approve(
+    request_id: str,
+    request: OvertimeDecisionRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _time_workflow_service().decide_overtime_request(request_id, request, decision="approve")
+    _invalidate_dashboard_summary_cache()
+    return _time_workflow_payload(result, default_operation_type="overtime_approved")
+
+
+@app.post("/api/time/overtime-requests/{request_id}/deny")
+def time_overtime_request_deny(
+    request_id: str,
+    request: OvertimeDecisionRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _time_workflow_service().decide_overtime_request(request_id, request, decision="deny")
+    _invalidate_dashboard_summary_cache()
+    return _time_workflow_payload(result, default_operation_type="overtime_denied")
+
+
+@app.get("/api/time/work-schedules")
+def time_work_schedules(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _time_workflow_service().list_work_schedules(limit=limit, offset=offset)
+
+
+@app.get("/api/time/schedule-assignments")
+def time_schedule_assignments(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _time_workflow_service().list_schedule_assignments(limit=limit, offset=offset)
+
+
+@app.post("/api/time/work-schedules/preview")
+def time_work_schedule_preview(request: WorkScheduleRequest) -> dict[str, Any]:
+    preview = _time_workflow_service().preview_work_schedule(request)
+    return _time_workflow_payload(preview, default_operation_type="schedule_created")
+
+
+@app.post("/api/time/work-schedules/commit")
+def time_work_schedule_commit(
+    request: WorkScheduleRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _time_workflow_service().commit_work_schedule(request)
+    _invalidate_dashboard_summary_cache()
+    return _time_workflow_payload(result, default_operation_type="schedule_created")
+
+
+@app.post("/api/time/schedule-assignments/commit")
+def time_schedule_assignment_commit(
+    request: ScheduleAssignmentRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _time_workflow_service().commit_schedule_assignment(request)
+    _invalidate_dashboard_summary_cache()
+    return _time_workflow_payload(result, default_operation_type="schedule_assigned")
 
 
 @app.get("/api/monitoring/health")

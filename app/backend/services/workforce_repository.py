@@ -22,6 +22,11 @@ WORKFORCE_TABLES = frozenset(
         "adp_sites",
         "adp_absence_requests",
         "adp_pto_balances",
+        "adp_timecards",
+        "adp_timecard_lines",
+        "adp_attendance_events",
+        "adp_shift_schedules",
+        "adp_overtime_events",
         "adp_termination_events",
         "adp_transfer_events",
         "benefit_plans",
@@ -32,6 +37,10 @@ WORKFORCE_TABLES = frozenset(
         "talent_candidates",
         "talent_offers",
         "onboarding_tasks",
+        "timecard_approval_events",
+        "overtime_requests",
+        "work_schedules",
+        "schedule_assignments",
     }
 )
 
@@ -131,6 +140,18 @@ class WorkforceCsvRepository:
 
     def find_onboarding_task(self, task_id: str) -> dict[str, str] | None:
         return self._find_by_id("onboarding_tasks", "task_id", task_id)
+
+    def find_timecard(self, timecard_id: str) -> dict[str, str] | None:
+        return self._find_by_id("adp_timecards", "timecard_id", timecard_id)
+
+    def find_overtime_request(self, request_id: str) -> dict[str, str] | None:
+        return self._find_by_id("overtime_requests", "request_id", request_id)
+
+    def find_work_schedule(self, schedule_id: str) -> dict[str, str] | None:
+        return self._find_by_id("work_schedules", "schedule_id", schedule_id)
+
+    def find_schedule_assignment(self, assignment_id: str) -> dict[str, str] | None:
+        return self._find_by_id("schedule_assignments", "schedule_assignment_id", assignment_id)
 
     def find_pto_balance_by_worker(self, worker_id: str) -> dict[str, str] | None:
         for row in self.read_rows("adp_pto_balances"):
@@ -275,6 +296,50 @@ class WorkforceCsvRepository:
                 return row
         return None
 
+    def find_duplicate_overtime_request(
+        self,
+        *,
+        worker_id: str,
+        request_date: str,
+    ) -> dict[str, str] | None:
+        active_statuses = {"submitted", "approved"}
+        for row in self.read_rows("overtime_requests"):
+            if (
+                row.get("worker_id") == worker_id
+                and str(row.get("request_date") or "").strip() == str(request_date or "").strip()
+                and self._normalized_key(row.get("status")) in active_statuses
+                and self._normalized_key(row.get("record_status", "active")) == "active"
+            ):
+                return row
+        return None
+
+    def find_duplicate_active_work_schedule(self, *, schedule_name: str) -> dict[str, str] | None:
+        target = self._normalized_key(schedule_name)
+        for row in self.read_rows("work_schedules"):
+            if (
+                self._normalized_key(row.get("schedule_name")) == target
+                and self._normalized_key(row.get("status")) == "active"
+                and self._normalized_key(row.get("record_status", "active")) == "active"
+            ):
+                return row
+        return None
+
+    def find_active_schedule_assignment(
+        self,
+        *,
+        schedule_id: str,
+        worker_id: str,
+    ) -> dict[str, str] | None:
+        for row in self.read_rows("schedule_assignments"):
+            if (
+                row.get("schedule_id") == schedule_id
+                and row.get("worker_id") == worker_id
+                and self._normalized_key(row.get("assignment_status")) == "active"
+                and self._normalized_key(row.get("record_status", "active")) == "active"
+            ):
+                return row
+        return None
+
     def generate_next_worker_id(self) -> str:
         return self._next_prefixed_id("adp_workers", "worker_id", "WKR", 5)
 
@@ -332,6 +397,18 @@ class WorkforceCsvRepository:
 
     def generate_next_onboarding_task_id(self) -> str:
         return self._next_prefixed_id("onboarding_tasks", "task_id", "OBT", 6)
+
+    def generate_next_timecard_approval_event_id(self) -> str:
+        return self._next_prefixed_id("timecard_approval_events", "event_id", "TAE", 6)
+
+    def generate_next_overtime_request_id(self) -> str:
+        return self._next_prefixed_id("overtime_requests", "request_id", "OTR", 6)
+
+    def generate_next_work_schedule_id(self) -> str:
+        return self._next_prefixed_id("work_schedules", "schedule_id", "WSC", 6)
+
+    def generate_next_schedule_assignment_id(self) -> str:
+        return self._next_prefixed_id("schedule_assignments", "schedule_assignment_id", "SCA", 6)
 
     def read_workforce_operation_audits(self) -> list[dict[str, Any]]:
         if not self.audit_path.exists():

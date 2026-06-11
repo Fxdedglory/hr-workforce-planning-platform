@@ -32,7 +32,11 @@ const endpoints = {
   workforceLookups: '/api/workforce/lookups',
   workforceOpenPositions: '/api/workforce/open-positions?limit=100',
   payroll: '/api/adp/payroll?limit=25',
-  timecards: '/api/adp/timecards?limit=25',
+  timecards: '/api/time/timecards?limit=100',
+  attendanceEvents: '/api/time/attendance-events?limit=100',
+  overtimeRequests: '/api/time/overtime-requests?limit=100',
+  workSchedules: '/api/time/work-schedules?limit=100',
+  scheduleAssignments: '/api/time/schedule-assignments?limit=100',
   benefits: '/api/adp/benefits?limit=25',
   benefitPlans: '/api/benefits/plans?limit=100',
   enrollmentPeriods: '/api/benefits/enrollment-periods?limit=100',
@@ -108,7 +112,7 @@ const sectionEndpointKeys = {
   Departments: ['departments', 'positions', 'payroll', 'workforceLookups'],
   Positions: ['positions', 'workforceOpenPositions', 'workforceLookups'],
   Payroll: ['payroll', 'workers'],
-  'Time & Attendance': ['timecards', 'workers'],
+  'Time & Attendance': ['timecards', 'attendanceEvents', 'overtimeRequests', 'workSchedules', 'scheduleAssignments', 'workers'],
   Benefits: ['benefits', 'benefitPlans', 'enrollmentPeriods', 'employeeEnrollments', 'lifeEvents', 'workers'],
   'PTO / Absence': ['pto', 'absence', 'workers'],
   'Hiring & Terminations': [
@@ -378,6 +382,50 @@ export async function postOnboardingTaskComplete(taskId, payload) {
 
 export async function postOnboardingTaskReminder(taskId, payload) {
   return postWorkflowCommit(`/api/talent/onboarding-tasks/${encodeURIComponent(taskId)}/send-reminder`, payload);
+}
+
+export async function postTimecardSubmit(timecardId, payload) {
+  return postWorkflowCommit(`/api/time/timecards/${encodeURIComponent(timecardId)}/submit`, payload);
+}
+
+export async function postTimecardApprove(timecardId, payload) {
+  return postWorkflowCommit(`/api/time/timecards/${encodeURIComponent(timecardId)}/approve`, payload);
+}
+
+export async function postTimecardReject(timecardId, payload) {
+  return postWorkflowCommit(`/api/time/timecards/${encodeURIComponent(timecardId)}/reject`, payload);
+}
+
+export async function postTimecardOverride(timecardId, payload) {
+  return postWorkflowCommit(`/api/time/timecards/${encodeURIComponent(timecardId)}/override`, payload);
+}
+
+export async function postOvertimeRequestPreview(payload) {
+  return postWorkflowPreview('/api/time/overtime-requests/preview', payload);
+}
+
+export async function postOvertimeRequestCommit(payload) {
+  return postWorkflowCommit('/api/time/overtime-requests/commit', payload);
+}
+
+export async function postOvertimeRequestApprove(requestId, payload) {
+  return postWorkflowCommit(`/api/time/overtime-requests/${encodeURIComponent(requestId)}/approve`, payload);
+}
+
+export async function postOvertimeRequestDeny(requestId, payload) {
+  return postWorkflowCommit(`/api/time/overtime-requests/${encodeURIComponent(requestId)}/deny`, payload);
+}
+
+export async function postWorkSchedulePreview(payload) {
+  return postWorkflowPreview('/api/time/work-schedules/preview', payload);
+}
+
+export async function postWorkScheduleCommit(payload) {
+  return postWorkflowCommit('/api/time/work-schedules/commit', payload);
+}
+
+export async function postScheduleAssignmentCommit(payload) {
+  return postWorkflowCommit('/api/time/schedule-assignments/commit', payload);
 }
 
 export async function getWorkerAssignmentContext(workerId) {
