@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   API_BASE_URL,
   getPositionContext,
@@ -530,15 +530,13 @@ const sectionConfig = {
 
 function mergeData(data) {
   const fallbackKeys = [];
-  const merged = Object.keys(fallbackData).reduce((acc, key) => {
+  const merged = { ...(data || {}) };
+  Object.keys(fallbackData).forEach((key) => {
     if (data?.[key] == null) {
       fallbackKeys.push(key);
-      acc[key] = fallbackData[key];
-    } else {
-      acc[key] = data[key];
+      merged[key] = fallbackData[key];
     }
-    return acc;
-  }, {});
+  });
   merged.__fallbackKeys = fallbackKeys;
   merged.__errors = data?.__errors || {};
   merged.__hasApiData = hasEndpointData(data);
@@ -6615,6 +6613,55 @@ function App() {
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [actionModal, setActionModal] = useState(null);
+  const apiDataRef = useRef(null);
+  const latestDataRef = useRef(null);
+
+  function applyApiDataPatch(patch) {
+    const nextApiData = { ...(apiDataRef.current || {}), ...patch };
+    apiDataRef.current = nextApiData;
+    const nextData = mergeData(nextApiData);
+    latestDataRef.current = nextData;
+    setApiData(nextApiData);
+    return nextData;
+  }
+
+  function upsertWorkflowRow(payload, row, idField, tableName) {
+    if (!row?.[idField]) return payload;
+    const existingRows = rowsOf(payload);
+    const rowIndex = existingRows.findIndex((item) => item[idField] === row[idField]);
+    const nextRows = rowIndex >= 0
+      ? existingRows.map((item, index) => (index === rowIndex ? row : item))
+      : [row, ...existingRows];
+    return {
+      ...(payload || {}),
+      domain: payload?.domain || 'adp',
+      table_name: payload?.table_name || tableName,
+      status: 'ok',
+      count: Math.max(Number(payload?.count || 0), nextRows.length),
+      limit: payload?.limit || 100,
+      offset: payload?.offset || 0,
+      rows: nextRows,
+    };
+  }
+
+  function applyBenefitsWorkflowResult(result) {
+    if (!result || result.status !== 'completed') return latestDataRef.current || data;
+    const current = latestDataRef.current || data;
+    const patch = {};
+    if (result.created_plan) {
+      patch.benefitPlans = upsertWorkflowRow(current.benefitPlans, result.created_plan, 'plan_id', 'benefit_plans');
+    }
+    if (result.created_enrollment_period) {
+      patch.enrollmentPeriods = upsertWorkflowRow(current.enrollmentPeriods, result.created_enrollment_period, 'enrollment_period_id', 'enrollment_periods');
+    }
+    if (result.created_enrollment) {
+      patch.employeeEnrollments = upsertWorkflowRow(current.employeeEnrollments, result.created_enrollment, 'enrollment_id', 'employee_enrollments');
+    }
+    if (result.created_life_event || result.updated_life_event) {
+      patch.lifeEvents = upsertWorkflowRow(current.lifeEvents, result.created_life_event || result.updated_life_event, 'event_id', 'benefit_life_events');
+    }
+    return Object.keys(patch).length ? applyApiDataPatch(patch) : current;
+  }
 
   useEffect(() => {
     const syncRoute = () => setActiveSection(sectionFromLocation());
@@ -6633,12 +6680,12 @@ function App() {
     loadCriticalSimulatorData()
       .then((result) => {
         if (!isMounted) return;
-        setApiData((current) => ({ ...(current || {}), ...result }));
+        applyApiDataPatch(result);
         setLoadState(hasEndpointData(result) ? 'connected' : 'offline');
         deferHydration(() => {
           loadDashboardDetailData().then((detailResult) => {
             if (isMounted) {
-              setApiData((current) => ({ ...(current || {}), ...detailResult }));
+              applyApiDataPatch(detailResult);
             }
           });
         });
@@ -6656,7 +6703,7 @@ function App() {
     let isMounted = true;
     loadSectionData(activeSection).then((sectionResult) => {
       if (isMounted) {
-        setApiData((current) => ({ ...(current || {}), ...sectionResult }));
+        applyApiDataPatch(sectionResult);
       }
     });
     return () => {
@@ -6665,6 +6712,8 @@ function App() {
   }, [activeSection]);
 
   const data = useMemo(() => mergeData(apiData), [apiData]);
+  apiDataRef.current = apiData;
+  latestDataRef.current = data;
   const readiness = useMemo(() => buildReadiness(data, loadState), [data, loadState]);
 
   async function refreshCurrentView() {
@@ -6674,8 +6723,20 @@ function App() {
       loadSectionData(activeSection),
     ]);
     const refreshed = { ...critical, ...dashboardDetails, ...sectionDetails };
-    setApiData((current) => ({ ...(current || {}), ...refreshed }));
+    const refreshedData = applyApiDataPatch(refreshed);
     setLoadState(hasEndpointData(refreshed) ? 'connected' : 'offline');
+    return refreshedData;
+  }
+
+  async function refreshBenefitsData() {
+    const [critical, benefitsDetails] = await Promise.all([
+      loadCriticalSimulatorData(),
+      loadSectionData('Benefits'),
+    ]);
+    const refreshed = { ...critical, ...benefitsDetails };
+    const refreshedData = applyApiDataPatch(refreshed);
+    setLoadState(hasEndpointData(refreshed) ? 'connected' : 'offline');
+    return refreshedData;
   }
 
   async function handleAction(action) {
@@ -6718,9 +6779,10 @@ function App() {
   }
 
   function handleOpenAction(actionId, context = {}) {
+    const latestData = latestDataRef.current || data;
     if (actionId === 'benefits.openEnrollment') {
       setEnrollmentPeriodState({
-        ...createDefaultEnrollmentPeriodState(rowsOf(data.benefitPlans)),
+        ...createDefaultEnrollmentPeriodState(rowsOf(latestData.benefitPlans)),
         isOpen: true,
       });
       setActionModal(null);
@@ -6740,7 +6802,7 @@ function App() {
     }
     if (actionId === 'benefits.enrollEmployee') {
       setEmployeeEnrollmentState({
-        ...createDefaultEmployeeEnrollmentState(rowsOf(data.workers), rowsOf(data.enrollmentPeriods), rowsOf(data.benefitPlans)),
+        ...createDefaultEmployeeEnrollmentState(rowsOf(latestData.workers), rowsOf(latestData.enrollmentPeriods), rowsOf(latestData.benefitPlans)),
         isOpen: true,
       });
       setActionModal(null);
@@ -6750,7 +6812,7 @@ function App() {
     }
     if (actionId === 'benefits.reportLifeEvent') {
       setLifeEventState({
-        ...createDefaultLifeEventState(rowsOf(data.workers), rowsOf(data.benefitPlans)),
+        ...createDefaultLifeEventState(rowsOf(latestData.workers), rowsOf(latestData.benefitPlans)),
         isOpen: true,
       });
       setActionModal(null);
@@ -6789,15 +6851,18 @@ function App() {
   }
 
   function handleCloseEnrollmentPeriod() {
-    setEnrollmentPeriodState(createDefaultEnrollmentPeriodState(rowsOf(data.benefitPlans)));
+    const latestData = latestDataRef.current || data;
+    setEnrollmentPeriodState(createDefaultEnrollmentPeriodState(rowsOf(latestData.benefitPlans)));
   }
 
   function handleCloseEmployeeEnrollment() {
-    setEmployeeEnrollmentState(createDefaultEmployeeEnrollmentState(rowsOf(data.workers), rowsOf(data.enrollmentPeriods), rowsOf(data.benefitPlans)));
+    const latestData = latestDataRef.current || data;
+    setEmployeeEnrollmentState(createDefaultEmployeeEnrollmentState(rowsOf(latestData.workers), rowsOf(latestData.enrollmentPeriods), rowsOf(latestData.benefitPlans)));
   }
 
   function handleCloseLifeEvent() {
-    setLifeEventState(createDefaultLifeEventState(rowsOf(data.workers), rowsOf(data.benefitPlans)));
+    const latestData = latestDataRef.current || data;
+    setLifeEventState(createDefaultLifeEventState(rowsOf(latestData.workers), rowsOf(latestData.benefitPlans)));
   }
 
   function handleCloseLifeEventDecision() {
@@ -6828,8 +6893,9 @@ function App() {
 
   function handleEmployeeEnrollmentFieldChange(field, value) {
     setEmployeeEnrollmentState((current) => {
-      const planRows = rowsOf(data.benefitPlans);
-      const periodRows = rowsOf(data.enrollmentPeriods);
+      const latestData = latestDataRef.current || data;
+      const planRows = rowsOf(latestData.benefitPlans);
+      const periodRows = rowsOf(latestData.enrollmentPeriods);
       let nextForm = { ...current.form, [field]: value };
 
       if (field === 'enrollment_period_id') {
@@ -7061,9 +7127,10 @@ function App() {
     }));
     try {
       const result = await postBenefitPlanCommit(makeBenefitPlanPayload(benefitPlanState.form));
+      applyBenefitsWorkflowResult(result);
       let refreshMessage = '';
       try {
-        await refreshCurrentView();
+        await refreshBenefitsData();
       } catch (refreshError) {
         refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
       }
@@ -7110,9 +7177,10 @@ function App() {
     }));
     try {
       const result = await postEnrollmentPeriodCommit(makeEnrollmentPeriodPayload(enrollmentPeriodState.form));
+      applyBenefitsWorkflowResult(result);
       let refreshMessage = '';
       try {
-        await refreshCurrentView();
+        await refreshBenefitsData();
       } catch (refreshError) {
         refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
       }
@@ -7167,9 +7235,10 @@ function App() {
     }));
     try {
       const result = await postEmployeeEnrollmentCommit(makeEmployeeEnrollmentPayload(employeeEnrollmentState.form));
+      applyBenefitsWorkflowResult(result);
       let refreshMessage = '';
       try {
-        await refreshCurrentView();
+        await refreshBenefitsData();
       } catch (refreshError) {
         refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
       }
@@ -7222,9 +7291,10 @@ function App() {
     }));
     try {
       const result = await postLifeEventCommit(makeLifeEventPayload(lifeEventState.form));
+      applyBenefitsWorkflowResult(result);
       let refreshMessage = '';
       try {
-        await refreshCurrentView();
+        await refreshBenefitsData();
       } catch (refreshError) {
         refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
       }
@@ -7286,9 +7356,10 @@ function App() {
     const submitDecision = lifeEventDecisionState.decision === 'approve' ? postLifeEventApprove : postLifeEventDeny;
     try {
       const result = await submitDecision(eventId, payload);
+      applyBenefitsWorkflowResult(result);
       let refreshMessage = '';
       try {
-        await refreshCurrentView();
+        await refreshBenefitsData();
       } catch (refreshError) {
         refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
       }
