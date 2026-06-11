@@ -1,190 +1,262 @@
 # HR Workforce Planning Platform
 
-Synthetic ADP-like and Workday Adaptive-like source-system simulator for a regenerative medicine and manufacturing CDMO workforce scenario.
+Enterprise HRIS and workforce planning source-system simulator for a regenerative medicine and manufacturing CDMO workforce scenario.
 
-This repository is the source-system side only. It is designed to generate realistic HR, payroll, time/labor, workforce planning, and labor budget data that can later be ingested by a separate data platform project.
+The `v1.0-hris-lifecycle` milestone turns this repository into a local, demo-ready HRIS platform with shared lifecycle workflows for hiring, transfer, and termination. The same business workflow layer is used by the human UI, FastAPI endpoints, and simulator-generated lifecycle events.
 
-## Simulator Status
+## Current Product State
 
-This repo now includes a working local simulator pass. It generates deterministic ADP-like and Workday Adaptive-like CSV source data, validates generated relationships, creates export batches, exposes FastAPI read endpoints, provides a React/Vite admin dashboard, and includes optional PostgreSQL persistence for source-system testing.
+This repository provides three connected surfaces:
 
-## Project Purpose
+- **Enterprise HRIS Platform**: a React/Vite HRIS interface with workforce, compensation/time, talent, planning, reports/export, and administration modules.
+- **Workforce Planning Platform**: Workday Adaptive-like headcount, labor budget, scenario, and plan-vs-actual source data for planning and analytics demos.
+- **Workforce Digital Twin / Simulator**: deterministic ADP-like and Adaptive-like source data generation, validation, export batches, and incremental workforce mutations.
 
-This project is a portfolio-grade source-system simulator for HR, payroll, time/labor, workforce planning, and labor budget data. It is meant to behave like an enterprise ADP + Workday Adaptive source pair for a regenerative medicine / manufacturing CDMO environment.
+The platform is intentionally source-system focused. It produces realistic HR, payroll, time/labor, benefits, lifecycle, planning, validation, and export behavior that can be ingested by a separate data platform later.
 
-The simulator is intentionally upstream-only. It creates realistic source data and source-system operational behavior that a later data platform can ingest, but it does not implement Snowflake, dbt, Power BI, SharePoint Reverse ETL, or downstream orchestration.
+## v1.0 HRIS Lifecycle Milestone
 
-Recommended GitHub repository name:
+`v1.0-hris-lifecycle` includes shared operational workflows for:
 
-```text
-hr-workforce-planning-platform
-```
+- **Hire / position staffing**: staff an open position with a new worker.
+- **Worker transfer**: transfer an active worker to a target department or target position.
+- **Worker termination**: terminate an active worker, close assignment state, reopen the position, and write lifecycle history.
 
-Recommended GitHub description:
+Each lifecycle workflow supports:
 
-```text
-ADP + Workday Adaptive-style HR workforce source-system simulator with synthetic payroll, time/labor, planning, validation, exports, FastAPI, React, PostgreSQL option, and Azure App Service readiness.
-```
+- Dry-run preview before commit.
+- Blocking validation and warnings.
+- Guarded commit with `X-Confirm-Generation: true`.
+- CSV/JSON-backed writes to the appropriate source tables.
+- Workforce operation audit metadata under local simulator metadata.
+- Shared use by the human HRIS UI, FastAPI APIs, and simulator automation.
 
-Current scope:
-
-- ADP-like HR, payroll, time, labor, benefits, and worker lifecycle source domains.
-- Workday Adaptive-like workforce planning, headcount, labor budget, and scenario planning domains.
-- Local file-based simulator storage using CSV/JSON under `data/synthetic`.
-- Optional PostgreSQL persistence using JSONB source payload tables.
-- FastAPI backend using a storage abstraction with CSV as the default.
-- React/Vite admin UI with simulator sections and dashboard metrics.
-- Azure hosting readiness notes for simple App Service deployment later.
-- Future handoff notes for the downstream data platform.
-
-Out of scope for this repo:
-
-- Snowflake loading.
-- dbt models.
-- Power BI reports.
-- SharePoint Reverse ETL.
-- ERP simulator work.
-- Clinical donor platform work.
-- Domain integration.
-- Any work in other `E:\` directories.
-
-## Hard Constraints
-
-- Do not use Docker or create container build/compose files.
-- Do not use `uv`; use `python -m venv .venv` and `pip install -r requirements.txt`.
-- Do not add cluster-orchestrated hosting, manifests, or related deployment configuration.
-- Do not provision Azure resources in this first pass.
-- Do not commit secrets, generated synthetic data, logs, virtual environments, or frontend build output.
+Simulator-generated hire, transfer, and termination events now use these shared workflows by default. Direct simulator mutation paths remain available only as explicit fallback flags.
 
 ## Architecture
 
-The simulator has four local layers:
+- **Backend**: FastAPI app at `app.backend.main:app`.
+- **Frontend**: React/Vite app under `app/frontend`.
+- **Storage**: CSV/JSON by default under `data/synthetic`; PostgreSQL remains optional only.
+- **Service layer**: workforce services, readiness services, generator gateway, and workflow-specific business logic under `app/backend/services`.
+- **Simulator**: historical seed generation plus incremental events under `scripts`.
+- **Exports**: timestamped source batches and manifests under `data/synthetic/exports`.
 
-- Data generation scripts create deterministic ADP-like and Workday Adaptive-like CSV source tables.
-- Validation and export scripts produce source freshness, run history, validation results, and batch manifests.
-- FastAPI exposes health, dashboard, source entity, generation, export, validation, source freshness, and storage metadata endpoints.
-- React/Vite provides an internal admin interface for portfolio review and simulator operation.
-
-Persistence is CSV/JSON by default. PostgreSQL is optional and uses JSONB source payload tables so schema drift can remain source-like without requiring frequent relational migrations.
-
-## Domain Scenario
-
-The simulator models a multi-site regenerative medicine manufacturing company with locations in:
-
-- Alachua, Florida
-- West Lafayette, Indiana
-- Eden Prairie, Minnesota
-- Glencoe, Minnesota
-- Neunkirchen, Germany
-- Glasgow, United Kingdom
-- Marton, New Zealand
-
-Primary workforce areas:
-
-- Workers, positions, departments, managers, job families, and job levels.
-- Compensation, payroll, benefits, taxes, deductions, and pay statements.
-- Timecards, shifts, attendance, PTO, absence, and overtime.
-- Hiring, termination, transfer, promotion, performance, training, and compliance events.
-- Headcount planning, labor budget planning, forecast versions, and planning scenarios.
+The default local mode uses CSV/JSON files. PostgreSQL support exists for optional source-system testing but is not required for local development, tests, or v1.0 demos.
 
 ## Repository Layout
 
 ```text
 app/
-  backend/        FastAPI API and storage abstraction
-  frontend/       React/Vite admin UI
+  backend/        FastAPI API, services, storage, and workflow layer
+  frontend/       React/Vite Enterprise HRIS UI
 data/
-  synthetic/      Generated ADP-like, Adaptive-like, and export data
+  synthetic/      Local generated source data and metadata artifacts
   reference/      Static reference inputs
 docs/
-  architecture/   Project overview and implementation backlog
-  contracts/      Data contract and simulator behavior
+  architecture/   Project architecture and backlog notes
+  contracts/      Simulator, export, and integration contracts
+  designs/        Meridian/Evergen HRIS design references
   mappings/       Source domain and future warehouse handoff notes
-  runbooks/       Local development workflow
-  azure/          Hosting and app settings planning
-scripts/          Generator, export, validation, and preflight entrypoints
-sql/              Future source DDL and sample query sketches
-tests/            Smoke tests
-logs/             Local simulator logs, ignored except .gitkeep
-tree/             Optional tree snapshots
+  releases/       Release notes
+  runbooks/       Local generation and development runbooks
+scripts/          Generation, validation, export, preflight, and startup scripts
+sql/              Optional source DDL sketches
+tests/            Backend, service, route, and simulator workflow tests
+logs/             Local runtime logs, ignored except placeholders
 ```
 
-## Local Setup
+## Enterprise HRIS UI
 
-On this machine, `python` and `python3` may resolve to Windows Store app execution aliases instead of a real interpreter. If that happens, install Python from python.org or winget, reopen PowerShell, and confirm:
+The frontend is an Evergen-style Enterprise HRIS shell with grouped navigation:
+
+- Workforce: Dashboard, Workers, Departments, Positions.
+- Compensation & Time: Payroll, Time & Attendance, Benefits, PTO / Absence.
+- Talent: Hiring & Terminations, Training / Compliance.
+- Planning & Analytics: Headcount Planning, Labor Budget, Forecast Scenarios, Plan vs Actual.
+- System: Reports / Exports, Administration.
+
+The UI is connected to real backend APIs. Unsupported mutation-like actions are disabled/read-only. Supported lifecycle actions are guarded and preview-first:
+
+- Position staffing is launched from Positions.
+- Worker transfer and termination are launched from Workers.
+- Termination is also available from Hiring & Terminations.
+- Export, validation, and simulator controls remain explicit admin actions.
+
+## Workforce Digital Twin / Simulator
+
+The simulator generates ADP-like and Workday Adaptive-like source data for a multi-site workforce:
+
+- Workers, positions, assignments, departments, sites, managers, job profiles, and job families.
+- Compensation, payroll, benefits, deductions, taxes, and pay statements.
+- Timecards, shifts, attendance, PTO, absence, overtime, and corrections.
+- Hiring, transfer, termination, promotion, manager, training, and compliance events.
+- Headcount plans, labor budgets, forecast scenarios, plan-vs-actual, and variance explanations.
+
+Incremental generation mutates the current source snapshot and now routes hire, transfer, and termination through the same workflow layer used by the UI/API.
+
+Direct fallback flags are available for comparison and emergency bypass:
 
 ```powershell
-where.exe python
-python --version
+.\.venv\Scripts\python.exe scripts\incremental_mutations.py --direct-hiring
+.\.venv\Scripts\python.exe scripts\incremental_mutations.py --direct-transfer
+.\.venv\Scripts\python.exe scripts\incremental_mutations.py --direct-termination
 ```
 
-The `where.exe python` result should point to an installed Python directory, not only:
+## Local Quickstart
 
-```text
-C:\Users\gamer\AppData\Local\Microsoft\WindowsApps\python.exe
-```
+Use Windows PowerShell from the repository root:
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-python scripts/preflight_check.py
+cd E:\HR_Workforce_Planning_Platform
 ```
 
-## Run Commands
-
-Generate, validate, and export local source data:
+Use the repo virtual environment interpreter. Do not rely on bare `python` if the Windows Store alias is still active.
 
 ```powershell
-python scripts/generate_seed_data.py
-python scripts/validate_hr_data.py
-python scripts/export_source_batches.py
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
 Run the backend:
 
 ```powershell
-uvicorn app.backend.main:app --reload
+.\.venv\Scripts\python.exe -m uvicorn app.backend.main:app --host 127.0.0.1 --port 8000
 ```
 
-Run the frontend scaffold:
+Run the frontend:
 
 ```powershell
-cd app/frontend
-npm install
-npm run dev
+cd app\frontend
+$env:VITE_SIMULATOR_API_BASE_URL="http://127.0.0.1:8000"
+npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
-For local split frontend/backend development, set `VITE_SIMULATOR_API_BASE_URL` to the backend URL. If it is omitted, the frontend uses same-origin API calls, which is useful when FastAPI serves the built React app.
+Open:
 
-## Backend API
+```text
+http://127.0.0.1:5173
+```
 
-The FastAPI application reads local CSV/JSON files and uses confirmation gates for generation actions.
+## Verification Commands
 
-Route groups:
+From the repository root:
 
-- `/api/health`
-- `/api/simulator/config`
-- `/api/dashboard/summary`
-- `/api/generation/status`
-- `/api/generation/runs`
-- `/api/generation/seed`
-- `/api/generation/incremental`
-- `/api/generation/validate`
-- `/api/adp/workers`
-- `/api/adp/payroll`
-- `/api/adp/timecards`
-- `/api/adp/departments`
-- `/api/adp/benefits`
-- `/api/adp/training`
-- `/api/adaptive/versions`
-- `/api/adaptive/headcount`
-- `/api/adaptive/labor-budget`
-- `/api/adaptive/scenarios`
-- `/api/exports`
-- `/api/monitoring/source-freshness`
-- `/api/monitoring/schema-drift`
+```powershell
+.\.venv\Scripts\python.exe scripts\preflight_check.py
+```
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest
+```
+
+```powershell
+cd app\frontend
+npm run build
+```
+
+Latest verified v1.0 state:
+
+- Preflight passed.
+- Backend tests passed: 130 passed.
+- Frontend build passed.
+
+## API Highlights
+
+Readiness and operational status:
+
+- `GET /api/readiness`
+- `GET /api/health`
+- `GET /api/dashboard/summary`
+- `GET /api/monitoring/source-freshness`
+- `GET /api/monitoring/validation`
+- `GET /api/monitoring/export-manifest`
+
+Workforce context and lifecycle workflows:
+
+- `GET /api/workforce/lookups`
+- `GET /api/workforce/open-positions`
+- `GET /api/workforce/positions/{position_id}/context`
+- `GET /api/workforce/workers/{worker_id}/assignment-context`
+- `POST /api/workforce/position-staffing/preview`
+- `POST /api/workforce/position-staffing/commit`
+- `POST /api/workforce/worker-transfer/preview`
+- `POST /api/workforce/worker-transfer/commit`
+- `POST /api/workforce/worker-termination/preview`
+- `POST /api/workforce/worker-termination/commit`
+
+Generation, validation, continuous generation, and exports:
+
+- `GET /api/generation/status`
+- `GET /api/generation/runs`
+- `POST /api/generation/seed`
+- `POST /api/generation/incremental`
+- `POST /api/generation/validate`
+- `POST /api/generation/export`
+- `GET /api/exports`
+- `GET /api/exports/latest`
+- `GET /api/continuous/status`
+- `POST /api/continuous/start`
+- `POST /api/continuous/stop`
+
+Source read APIs:
+
+- `GET /api/adp/workers`
+- `GET /api/adp/positions`
+- `GET /api/adp/departments`
+- `GET /api/adp/payroll`
+- `GET /api/adp/timecards`
+- `GET /api/adp/benefits`
+- `GET /api/adp/pto`
+- `GET /api/adp/absence`
+- `GET /api/adp/lifecycle`
+- `GET /api/adaptive/headcount`
+- `GET /api/adaptive/labor-budget`
+- `GET /api/adaptive/scenarios`
+- `GET /api/adaptive/plan-actual`
+
+Commit endpoints require the confirmation header:
+
+```text
+X-Confirm-Generation: true
+```
+
+## Generation and Export Commands
+
+Generate seed source data:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\generate_seed_data.py
+```
+
+Run one incremental cycle with workflow-backed hire, transfer, and termination defaults:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\incremental_mutations.py --output-root data\synthetic --seed 42 --scale 1 --cycle 1
+```
+
+Validate source data:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\validate_hr_data.py
+```
+
+Create an export batch:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\export_source_batches.py
+```
+
+Run finite continuous generation:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\run_continuous_generation.py `
+  --output-root data\synthetic `
+  --export-root data\synthetic\exports `
+  --seed 42 `
+  --scale 1 `
+  --cycles 1 `
+  --interval-seconds 1
+```
 
 ## Storage Modes
 
@@ -203,158 +275,55 @@ SIMULATOR_STORAGE_BACKEND=postgresql
 SIMULATOR_DATABASE_URL=postgresql://<user>:<password>@<host>:5432/<database>
 ```
 
-PostgreSQL is optional and is not required for local tests. Initialize and load it only when you have an existing database available:
-
-```powershell
-python scripts/init_postgresql_database.py --database-url $env:SIMULATOR_DATABASE_URL
-python scripts/load_seed_data_to_postgresql.py --database-url $env:SIMULATOR_DATABASE_URL --generate-first
-python scripts/export_postgresql_batches.py --database-url $env:SIMULATOR_DATABASE_URL --batch-id pg_smoke_batch
-```
-
-The DDL lives at `sql/source_ddl/hr_source_postgresql.sql`. It stores each source row as a JSONB payload plus source metadata columns so controlled schema drift remains easy to simulate.
-
-## Implemented Local Scripts
-
-```text
-scripts/generate_seed_data.py
-scripts/generate_adp_workforce_data.py
-scripts/generate_workday_adaptive_planning_data.py
-scripts/generate_incremental_events.py
-scripts/validate_hr_data.py
-scripts/export_source_batches.py
-scripts/init_postgresql_database.py
-scripts/load_seed_data_to_postgresql.py
-scripts/export_postgresql_batches.py
-scripts/start_app_service.py
-scripts/preflight_check.py
-```
-
-`scripts/generate_incremental_events.py` now applies real row-level changes across ADP-like and Adaptive-like source tables.
-
-Incremental behavior includes:
-
-- New hires.
-- Terminations.
-- Transfers.
-- Promotions.
-- Compensation changes.
-- Manager changes.
-- Timecard corrections.
-- PTO accrual and usage.
-- Payroll adjustments.
-- Training expirations and completions.
-- Adaptive forecast, headcount, labor budget, and variance explanation changes.
-
-Run one incremental cycle:
-
-```powershell
-python scripts/generate_incremental_events.py --output-root data\synthetic --seed 42 --scale 1 --cycle 1
-```
-
-Run continuous generation for one guarded cycle:
-
-```powershell
-python scripts/run_continuous_generation.py `
-  --output-root data\synthetic `
-  --export-root data\synthetic\exports `
-  --seed 42 `
-  --scale 1 `
-  --cycles 1 `
-  --interval-seconds 1
-```
-
-Continuous generation is finite by default. Infinite mode requires explicit `--infinite`, and runs with more than one cycle enforce a minimum interval guardrail.
-
-## Export Batches
-
-`scripts/export_source_batches.py` creates timestamped ignored folders under:
-
-```text
-data/synthetic/exports
-```
-
-Each batch includes `manifest.json`, row counts, SHA-256 checksums, `generated_at`, `source_system`, and `extraction_batch_id`.
-
-PostgreSQL-backed exports use `scripts/export_postgresql_batches.py` and write the same export folder/manifest shape.
+PostgreSQL is optional and is not required for v1.0 operation.
 
 ## Generated Data Policy
 
-Generated source rows, metadata, exports, logs, virtual environments, and frontend build output are local runtime artifacts. Git should only track `.gitkeep` placeholders in generated data directories.
+Generated source rows, export batches, metadata files, logs, virtual environments, frontend build output, and node modules are local runtime/build artifacts. They should not be committed.
 
-Tracked or staged generated data is blocked by `scripts/preflight_check.py`.
-
-## App Service Packaging
-
-For simple Azure App Service hosting, build the frontend and start FastAPI with:
-
-```powershell
-cd app/frontend
-npm run build
-cd ..\..
-python scripts/start_app_service.py
-```
-
-The startup helper reads `PORT`, binds to `0.0.0.0`, and can serve `app/frontend/dist` when `SIMULATOR_SERVE_FRONTEND=true`.
-
-## Azure Readiness
-
-Azure support is readiness-only. This repo includes App Service startup support, app settings documentation, optional PostgreSQL persistence scripts, and final deployment checklists. It does not provision Azure resources.
-
-Before any future deployment, review:
-
-- [Azure hosting plan](docs/azure/azure_hosting_plan.md)
-- [App settings reference](docs/azure/app_settings_reference.md)
-- [No duplicate resource strategy](docs/azure/no_duplicate_resource_strategy.md)
-- [Final Azure deployment execution plan](docs/azure/final_azure_deployment_execution_plan.md)
-- [Quota unblock warning](docs/azure/quota_unblock_warning.md)
-
-## Run History
-
-Run metadata is written under ignored local metadata paths:
+Examples of local artifact paths:
 
 ```text
-data/synthetic/metadata/generation_status.json
-data/synthetic/metadata/validation_latest.json
-data/synthetic/metadata/run_history.json
-data/synthetic/metadata/continuous_status.json
+data/synthetic
+logs
+build
+.venv
+app/frontend/node_modules
+app/frontend/dist
 ```
 
-Continuous logs are written to:
+`scripts/preflight_check.py` blocks tracked generated artifacts and common secret patterns.
 
-```text
-logs/continuous_generation.log
-```
+## Out of Scope
 
-These files are generated runtime state and are not committed.
+The following are intentionally out of scope for this v1.0 repository state:
+
+- HRIS authentication, RBAC, user provisioning, or security administration.
+- Generic entity CRUD screens or table editors.
+- Mandatory PostgreSQL storage.
+- Azure provisioning.
+- Snowflake, dbt, Power BI, downstream warehouse orchestration, or Reverse ETL.
+- Docker, Kubernetes, cluster manifests, or container orchestration.
+- Workflow approvals.
+- Production deployment hardening.
+
+## Known Deferred Work
+
+- Migrate remaining simulator mutation paths to workflow-backed services: promotion, compensation, manager changes, PTO, payroll, training, and Adaptive planning changes.
+- Add formal frontend end-to-end tests for the HRIS action flows.
+- Add deeper audit/history views for workforce operation metadata.
+- Add optional auth/RBAC only after a dedicated security plan.
+- Add downstream data platform integration only in a separate planned project/scope.
 
 ## Documentation Index
 
+- [v1.0 HRIS lifecycle release notes](docs/releases/v1.0-hris-lifecycle.md)
 - [Project overview](docs/architecture/project_overview.md)
 - [Implementation backlog](docs/architecture/implementation_backlog.md)
 - [Persistence strategy](docs/architecture/persistence_strategy.md)
 - [Simulator contract](docs/contracts/hr_workforce_simulator_contract.md)
 - [ADP-like domain model](docs/mappings/adp_like_domain_model.md)
 - [Workday Adaptive-like domain model](docs/mappings/workday_adaptive_like_domain_model.md)
-- [Future source-to-Snowflake handoff](docs/mappings/future_source_to_snowflake_handoff.md)
+- [Historical and incremental generation runbook](docs/runbooks/historical_and_incremental_generation_runbook.md)
 - [Local development runbook](docs/runbooks/local_development_runbook.md)
 - [Azure hosting plan](docs/azure/azure_hosting_plan.md)
-- [Azure app settings reference](docs/azure/app_settings_reference.md)
-- [No duplicate resource strategy](docs/azure/no_duplicate_resource_strategy.md)
-- [Final Azure deployment execution plan](docs/azure/final_azure_deployment_execution_plan.md)
-- [Quota unblock warning](docs/azure/quota_unblock_warning.md)
-
-## First-Pass Acceptance Checklist
-
-- Repo structure exists.
-- README exists.
-- Hard constraints are documented.
-- ADP-like model is documented.
-- Workday Adaptive-like model is documented.
-- Synthetic data behavior is documented.
-- Frontend/admin UI architecture is documented.
-- Backend/API architecture is documented.
-- Future handoff to `E:\Data_Platform_Engineer_Cloud_Platform` is documented.
-- Azure hosting plan exists.
-- Implementation backlog exists.
-- Generated data is ignored except `.gitkeep`.
-- No forbidden container files, uv lockfiles, cluster deployment config, or secrets are committed.
