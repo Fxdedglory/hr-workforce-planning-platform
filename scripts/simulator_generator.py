@@ -11,6 +11,7 @@ from typing import Any
 
 try:
     from .data_scale_profiles import profile_as_dict, resolve_profile
+    from .historical_date_semantics import apply_historical_date_semantics
     from .simulator_common import (
         ADAPTIVE_TABLES,
         ADP_TABLES,
@@ -32,6 +33,7 @@ try:
     )
 except ImportError:  # pragma: no cover - supports direct script execution.
     from data_scale_profiles import profile_as_dict, resolve_profile
+    from historical_date_semantics import apply_historical_date_semantics
     from simulator_common import (
         ADAPTIVE_TABLES,
         ADP_TABLES,
@@ -968,6 +970,17 @@ def generate_adp(seed: int = 20260529, root: Path | None = None) -> dict[str, li
                         {
                             "pay_statement_line_id": make_id("PSL", len(pay_statement_lines) + 1, 9),
                             "pay_statement_id": statement_id,
+                            "payroll_run_id": run["payroll_run_id"],
+                            "worker_id": worker_id,
+                            "company_id": assignment["company_id"],
+                            "site_id": assignment["site_id"],
+                            "department_id": assignment["department_id"],
+                            "pay_period_start_date": run["period_start_date"],
+                            "pay_period_end_date": run["period_end_date"],
+                            "pay_date": run["check_date"],
+                            "period_start_date": run["period_start_date"],
+                            "period_end_date": run["period_end_date"],
+                            "check_date": run["check_date"],
                             "line_category": category,
                             "code_id": code_id,
                             "line_description": category.replace("_", " ").title(),
@@ -1792,6 +1805,7 @@ def generate_all(
     adaptive_tables = generate_adaptive(seed=seed, root=root, adp_tables=adp_tables)
     run_id = f"historical_{resolved.name}_{seed}_{resolved.scale}"
     _apply_historical_metadata(root, resolved.start_date, resolved.end_date, seed, run_id)
+    semantics_manifest = apply_historical_date_semantics(root, resolved.start_date, resolved.end_date, run_id)
     inventory = table_inventory(root)
     status = {
         "generation_run_id": run_id,
@@ -1807,6 +1821,10 @@ def generate_all(
         "tables_written": inventory,
         "row_counts": {row["table_name"]: row["row_count"] for row in inventory},
         "data_root": str(root),
+        "historical_semantics": {
+            "manifest_path": str(metadata_root(root) / "historical_semantics_manifest.json"),
+            "table_count": len(semantics_manifest["tables"]),
+        },
     }
     write_generation_status(status, root)
     write_json(metadata_root(root) / "source_freshness.json", status)

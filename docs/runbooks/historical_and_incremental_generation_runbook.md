@@ -26,6 +26,8 @@ Override dates:
 
 Incremental generation references existing workers, assignments, managers, timecards, payroll runs, and Adaptive planning rows. The business date advances after the latest existing metadata watermark.
 
+Simulator new-hire events use the shared position staffing workflow by default. Simulator transfer events use the shared worker transfer workflow by default. Simulator termination events use the shared worker termination workflow by default. These are the same business workflows available through the human/API lifecycle endpoints, so generated hiring, transfer, and termination now write workers, assignments, positions, simulator side rows, lifecycle events, and workflow operation audit metadata through shared workflow-backed paths.
+
 ```powershell
 .\.venv\Scripts\python.exe scripts\incremental_mutations.py `
   --output-root data\synthetic `
@@ -33,6 +35,27 @@ Incremental generation references existing workers, assignments, managers, timec
   --scale 2 `
   --cycle 1
 ```
+
+Workflow-backed hiring, transfer, and termination persist audit records to:
+
+```text
+data/synthetic/metadata/workforce_operations.json
+```
+
+Use the temporary legacy fallback only when investigating workflow parity issues:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\incremental_mutations.py `
+  --output-root E:\temp\hr-direct-fallback `
+  --seed 43 `
+  --scale 1 `
+  --cycle 1 `
+  --direct-hiring `
+  --direct-transfer `
+  --direct-termination
+```
+
+The direct fallback flags do not write workflow operation audit metadata for the bypassed lifecycle path. Remaining simulator mutation paths still use direct simulator logic for now, including promotion, compensation, manager changes, timecard corrections, PTO changes, payroll adjustments, training updates, and Adaptive planning changes.
 
 ## Validate And Export
 

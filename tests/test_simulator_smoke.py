@@ -3,7 +3,7 @@ from __future__ import annotations
 from scripts.export_source_batches import create_export_batch
 from scripts.incremental_mutations import run_incremental
 from scripts.run_continuous_generation import run_continuous_generation
-from scripts.simulator_common import ADAPTIVE_TABLES, ADP_TABLES
+from scripts.simulator_common import ADAPTIVE_TABLES, ADP_TABLES, csv_path, read_csv
 from scripts.simulator_generator import generate_all
 from scripts.validate_hr_data import validate_all
 
@@ -58,3 +58,24 @@ def test_profile_metadata_and_scaled_incremental(tmp_path):
 
     validation = validate_all(root=tmp_path)
     assert validation["validation_status"] == "passed"
+
+
+def test_historical_business_dates_span_requested_window(tmp_path):
+    generate_all(
+        root=tmp_path,
+        seed=42,
+        profile="demo",
+        start_date="2024-06-01",
+        end_date="2026-05-31",
+    )
+
+    payroll_runs = read_csv(csv_path("adp", "adp_payroll_runs", tmp_path))
+    planning_periods = read_csv(csv_path("workday_adaptive", "adaptive_planning_periods", tmp_path))
+
+    assert min(row["period_start_date"] for row in payroll_runs) <= "2024-06-01"
+    assert max(row["period_end_date"] for row in payroll_runs) == "2026-05-31"
+    assert len({row["period_end_date"][:7] for row in payroll_runs}) >= 24
+    assert len(planning_periods) == 24
+    assert min(row["period_start_date"] for row in planning_periods) == "2024-06-01"
+    assert max(row["period_end_date"] for row in planning_periods) == "2026-05-31"
+    assert (tmp_path / "metadata" / "historical_semantics_manifest.json").exists()

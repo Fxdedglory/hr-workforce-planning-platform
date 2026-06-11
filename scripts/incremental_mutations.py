@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import argparse
 import random
+from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 try:
     from .simulator_common import (
@@ -19,6 +20,7 @@ try:
         ensure_data_roots,
         metadata_root,
         now_utc_iso,
+        read_json,
         read_table,
         table_inventory,
         write_csv,
@@ -37,6 +39,7 @@ except ImportError:  # pragma: no cover - supports direct script execution.
         ensure_data_roots,
         metadata_root,
         now_utc_iso,
+        read_json,
         read_table,
         table_inventory,
         write_csv,
@@ -156,6 +159,730 @@ def _new_worker_name(rng: random.Random) -> tuple[str, str]:
     return rng.choice(FIRST_NAMES), rng.choice(LAST_NAMES)
 
 
+@dataclass(frozen=True)
+class SimulatorHiringSideRowInput:
+    """Context required to build simulator-only rows after a new hire is staffed."""
+
+    worker_id: str
+    assignment_id: str
+    employee_number: str
+    selected_position: Mapping[str, Any]
+    selected_site: Mapping[str, Any]
+    selected_department: Mapping[str, Any] | None
+    selected_job_profile: Mapping[str, Any]
+    batch_id: str
+    cycle: int | None
+    seed: int | None
+    business_date: date
+    timestamp: str
+
+
+def build_new_hire_side_rows(
+    rng: random.Random,
+    tables: dict[str, list[dict[str, Any]]],
+    context: SimulatorHiringSideRowInput,
+) -> dict[str, list[dict[str, Any]]]:
+    """Build simulator-only side rows for a workflow-created new hire.
+
+    The helper is intentionally write-free. Callers are responsible for adding
+    returned rows to the in-memory table set or repository in the same batch.
+    """
+
+    position = context.selected_position
+    profile = context.selected_job_profile
+    site = context.selected_site
+    business_date = context.business_date
+    batch_id = context.batch_id
+    timestamp = context.timestamp
+    worker_id = context.worker_id
+    rows: dict[str, list[dict[str, Any]]] = {
+        "adp_employment_status_history": [
+            _meta(
+                {
+                    "employment_status_history_id": _next_id(
+                        tables["adp_employment_status_history"],
+                        "employment_status_history_id",
+                        "ESH",
+                        6,
+                    ),
+                    "worker_id": worker_id,
+                    "employment_status": "active",
+                    "status_reason": "hire",
+                    "effective_start_date": business_date.isoformat(),
+                    "effective_end_date": "",
+                    "is_current": "true",
+                },
+                "adp_like",
+                batch_id,
+                timestamp,
+            )
+        ],
+    }
+
+    if profile["pay_type"] == "hourly":
+        rate = rng.uniform(float(profile["rate_min"]), float(profile["rate_max"]))
+        annual_salary = rate * 2080
+    else:
+        annual_salary = rng.uniform(float(profile["rate_min"]), float(profile["rate_max"]))
+        rate = annual_salary / 2080
+    rows["adp_compensation"] = [
+        _meta(
+            {
+                "compensation_id": _next_id(tables["adp_compensation"], "compensation_id", "CMPN", 6),
+                "worker_id": worker_id,
+                "job_profile_id": profile["job_profile_id"],
+                "pay_type": profile["pay_type"],
+                "currency": site["currency"],
+                "hourly_rate": money(rate),
+                "annual_salary": money(annual_salary),
+                "pay_frequency": "biweekly",
+                "effective_start_date": business_date.isoformat(),
+                "effective_end_date": "",
+                "is_current": "true",
+            },
+            "adp_like",
+            batch_id,
+            timestamp,
+        )
+    ]
+    rows["adp_hiring_events"] = [
+        _meta(
+            {
+                "hiring_event_id": _next_id(tables["adp_hiring_events"], "hiring_event_id", "HIR", 6),
+                "worker_id": worker_id,
+                "position_id": position["position_id"],
+                "site_id": position["site_id"],
+                "department_id": position["department_id"],
+                "event_date": business_date.isoformat(),
+                "hire_type": "incremental_new_hire",
+                "recruiting_source": rng.choice(["direct_apply", "employee_referral", "agency"]),
+            },
+            "adp_like",
+            batch_id,
+            timestamp,
+        )
+    ]
+    profile_by_id = {row["job_profile_id"]: row for row in tables["adp_job_profiles"]}
+    manager_worker_id = _pick_manager_worker_id(tables, profile_by_id, worker_id, position["site_id"])
+    rows["adp_managers"] = [
+        _meta(
+            {
+                "manager_relationship_id": _next_id(tables["adp_managers"], "manager_relationship_id", "MGR", 6),
+                "worker_id": worker_id,
+                "manager_worker_id": manager_worker_id,
+                "relationship_type": "primary",
+                "effective_start_date": business_date.isoformat(),
+                "effective_end_date": "",
+                "is_current": "true",
+            },
+            "adp_like",
+            batch_id,
+            timestamp,
+        )
+    ]
+    rows["adp_benefit_enrollments"] = [
+        _meta(
+            {
+                "benefit_enrollment_id": _next_id(
+                    tables["adp_benefit_enrollments"],
+                    "benefit_enrollment_id",
+                    "BEN",
+                    6,
+                ),
+                "worker_id": worker_id,
+                "benefit_plan_code": rng.choice(["PPO", "HDHP", "EPO"]),
+                "benefit_plan_name": "Medical " + rng.choice(["PPO", "HDHP", "EPO"]),
+                "coverage_tier": rng.choice(["employee_only", "employee_spouse", "family"]),
+                "coverage_start_date": business_date.isoformat(),
+                "coverage_end_date": "",
+                "employee_cost_per_pay": money(rng.uniform(55, 195)),
+                "employer_cost_per_pay": money(rng.uniform(250, 620)),
+                "enrollment_status": "active",
+            },
+            "adp_like",
+            batch_id,
+            timestamp,
+        )
+    ]
+    rows["adp_pto_balances"] = [
+        _meta(
+            {
+                "pto_balance_id": _next_id(tables["adp_pto_balances"], "pto_balance_id", "PTO", 6),
+                "worker_id": worker_id,
+                "balance_as_of_date": business_date.isoformat(),
+                "pto_plan": "standard_pto",
+                "hours_accrued_ytd": "8.00",
+                "hours_used_ytd": "0.00",
+                "hours_adjusted_ytd": "0.00",
+                "ending_balance_hours": "8.00",
+                "allow_negative_flag": "false",
+            },
+            "adp_like",
+            batch_id,
+            timestamp,
+        )
+    ]
+    rows["adp_training_records"] = []
+    rows["adp_compliance_certifications"] = []
+    if profile.get("controlled_role_flag") == "true":
+        completion = business_date - timedelta(days=2)
+        expiration = completion + timedelta(days=365)
+        rows["adp_training_records"].append(
+            _meta(
+                {
+                    "training_record_id": _next_id(
+                        tables["adp_training_records"],
+                        "training_record_id",
+                        "TRNREC",
+                        7,
+                    ),
+                    "worker_id": worker_id,
+                    "course_code": "TR-GMP",
+                    "course_name": "GMP Basics",
+                    "completion_date": completion.isoformat(),
+                    "expiration_date": expiration.isoformat(),
+                    "training_status": "complete",
+                    "required_for_controlled_role": "true",
+                },
+                "adp_like",
+                batch_id,
+                timestamp,
+            )
+        )
+        rows["adp_compliance_certifications"].append(
+            _meta(
+                {
+                    "compliance_certification_id": _next_id(
+                        tables["adp_compliance_certifications"],
+                        "compliance_certification_id",
+                        "CRT",
+                        7,
+                    ),
+                    "worker_id": worker_id,
+                    "certification_code": "GMP",
+                    "certification_name": "Controlled Manufacturing Certification",
+                    "issued_date": completion.isoformat(),
+                    "expiration_date": expiration.isoformat(),
+                    "certification_status": "valid",
+                    "site_id": position["site_id"],
+                },
+                "adp_like",
+                batch_id,
+                timestamp,
+            )
+        )
+    return rows
+
+
+@dataclass(frozen=True)
+class WorkflowBackedHiringResult:
+    """Result of a workflow-backed simulator hiring batch operation."""
+
+    staffing_result: Any
+    side_rows: dict[str, list[dict[str, Any]]]
+
+
+@dataclass(frozen=True)
+class WorkflowBackedTransferResult:
+    """Result of a workflow-backed simulator transfer batch operation."""
+
+    transfer_result: Any
+
+
+@dataclass(frozen=True)
+class SimulatorTerminationDecision:
+    """Deterministic simulator decision values for a termination event."""
+
+    termination_type: str
+    termination_reason: str
+    eligible_for_rehire: bool
+    employment_status_reason: str
+
+
+@dataclass(frozen=True)
+class WorkflowBackedTerminationResult:
+    """Result of a workflow-backed simulator termination batch operation."""
+
+    termination_result: Any
+
+
+def build_termination_decision(rng: random.Random) -> SimulatorTerminationDecision:
+    """Build the simulator's termination decision without mutating tables."""
+
+    return SimulatorTerminationDecision(
+        employment_status_reason=rng.choice(["voluntary_resignation", "involuntary", "relocation", "retirement"]),
+        termination_type=rng.choice(["voluntary", "voluntary", "involuntary"]),
+        termination_reason=rng.choice(["career_growth", "attendance", "relocation", "performance", "retirement"]),
+        eligible_for_rehire=rng.choice([True, True, False]),
+    )
+
+
+class WorkflowBackedIncrementalHiringBatch:
+    """Safe batch adapter for workflow-backed incremental hiring."""
+
+    def __init__(
+        self,
+        tables: dict[str, list[dict[str, Any]]],
+        *,
+        batch_id: str,
+        cycle: int,
+        seed: int,
+        repository: Any | None = None,
+        adapter: Any | None = None,
+        workflow_service: Any | None = None,
+        data_root: Path | str = "data/synthetic",
+    ) -> None:
+        from app.backend.services import (
+            InMemoryWorkforceBatchRepository,
+            SimulatorStaffingAdapter,
+            WorkforceWorkflowService,
+        )
+
+        self.tables = tables
+        self.batch_id = batch_id
+        self.cycle = cycle
+        self.seed = seed
+        self.repository = repository or InMemoryWorkforceBatchRepository(tables, data_root=data_root)
+        self.adapter = adapter or SimulatorStaffingAdapter()
+        self.workflow_service = workflow_service or WorkforceWorkflowService(self.repository)
+
+    def staff_selected_position(
+        self,
+        rng: random.Random,
+        *,
+        selected_position: Mapping[str, Any],
+        generated_worker_name: str | tuple[str, str],
+        business_date: date,
+        timestamp: str,
+        step: int | None = None,
+        metadata: Mapping[str, Any] | None = None,
+    ) -> WorkflowBackedHiringResult:
+        from app.backend.services import SimulatorStaffingInput
+
+        site_by_id = {row.get("site_id", ""): row for row in self.tables.get("adp_sites", []) if row.get("site_id")}
+        request = self.adapter.to_position_staffing_request(
+            SimulatorStaffingInput(
+                selected_position=selected_position,
+                generated_worker_name=generated_worker_name,
+                effective_date=business_date,
+                batch_id=self.batch_id,
+                cycle=self.cycle,
+                seed=self.seed,
+                site_by_id=site_by_id,
+                step=step,
+                metadata=metadata or {},
+            )
+        )
+        result = self.workflow_service.commit_position_staffing(request)
+        if result.status != "completed":
+            return WorkflowBackedHiringResult(staffing_result=result, side_rows={})
+
+        worker_id = result.metadata["worker_id"]
+        assignment_id = result.metadata["assignment_id"]
+        position_id = result.metadata["position_id"]
+        created_worker = result.metadata["created_worker"]
+        position = self.repository.find_position(position_id) or dict(selected_position)
+        site = self.repository.find_site(position.get("site_id", "")) or site_by_id.get(position.get("site_id", ""), {})
+        department = self.repository.find_department(position.get("department_id", ""))
+        job_profile = self.repository.find_job_profile(position.get("job_profile_id", ""))
+        if job_profile is None:
+            return WorkflowBackedHiringResult(staffing_result=result, side_rows={})
+
+        side_rows = build_new_hire_side_rows(
+            rng,
+            self.tables,
+            SimulatorHiringSideRowInput(
+                worker_id=worker_id,
+                assignment_id=assignment_id,
+                employee_number=created_worker.get("employee_number", ""),
+                selected_position=position,
+                selected_site=site,
+                selected_department=department,
+                selected_job_profile=job_profile,
+                batch_id=self.batch_id,
+                cycle=self.cycle,
+                seed=self.seed,
+                business_date=business_date,
+                timestamp=timestamp,
+            ),
+        )
+        self.repository.append_many(side_rows)
+        return WorkflowBackedHiringResult(staffing_result=result, side_rows=side_rows)
+
+
+class WorkflowBackedIncrementalTransferBatch:
+    """Safe batch adapter for workflow-backed incremental transfers."""
+
+    def __init__(
+        self,
+        tables: dict[str, list[dict[str, Any]]],
+        *,
+        batch_id: str,
+        cycle: int,
+        seed: int,
+        repository: Any | None = None,
+        adapter: Any | None = None,
+        workflow_service: Any | None = None,
+        data_root: Path | str = "data/synthetic",
+    ) -> None:
+        from app.backend.services import (
+            InMemoryWorkforceBatchRepository,
+            SimulatorTransferAdapter,
+            WorkforceWorkflowService,
+        )
+
+        self.tables = tables
+        self.batch_id = batch_id
+        self.cycle = cycle
+        self.seed = seed
+        self.repository = repository or InMemoryWorkforceBatchRepository(tables, data_root=data_root)
+        self.adapter = adapter or SimulatorTransferAdapter()
+        self.workflow_service = workflow_service or WorkforceWorkflowService(self.repository)
+
+    def transfer_selected_assignment(
+        self,
+        *,
+        selected_assignment: Mapping[str, Any],
+        target_department: Mapping[str, Any],
+        business_date: date,
+        timestamp: str,
+        step: int | None = None,
+        metadata: Mapping[str, Any] | None = None,
+    ) -> WorkflowBackedTransferResult:
+        from app.backend.services import SimulatorTransferInput
+
+        worker_id = str(selected_assignment.get("worker_id", "")).strip()
+        position_id = str(selected_assignment.get("position_id", "")).strip()
+        selected_worker = self.repository.find_worker(worker_id) or {"worker_id": worker_id}
+        current_position = self.repository.find_position(position_id) or {"position_id": position_id}
+        request_metadata = {"timestamp": timestamp}
+        request_metadata.update(dict(metadata or {}))
+        request = self.adapter.to_worker_transfer_request(
+            SimulatorTransferInput(
+                selected_worker=selected_worker,
+                current_assignment=selected_assignment,
+                current_position=current_position,
+                target_department=target_department,
+                business_date=business_date,
+                batch_id=self.batch_id,
+                cycle=self.cycle,
+                seed=self.seed,
+                step=step,
+                metadata=request_metadata,
+            )
+        )
+        result = self.workflow_service.commit_worker_transfer(request)
+        return WorkflowBackedTransferResult(transfer_result=result)
+
+
+class WorkflowBackedIncrementalTerminationBatch:
+    """Safe batch adapter for workflow-backed incremental terminations."""
+
+    def __init__(
+        self,
+        tables: dict[str, list[dict[str, Any]]],
+        *,
+        batch_id: str,
+        cycle: int,
+        seed: int,
+        repository: Any | None = None,
+        adapter: Any | None = None,
+        workflow_service: Any | None = None,
+        data_root: Path | str = "data/synthetic",
+    ) -> None:
+        from app.backend.services import (
+            InMemoryWorkforceBatchRepository,
+            SimulatorTerminationAdapter,
+            WorkforceWorkflowService,
+        )
+
+        self.tables = tables
+        self.batch_id = batch_id
+        self.cycle = cycle
+        self.seed = seed
+        self.repository = repository or InMemoryWorkforceBatchRepository(tables, data_root=data_root)
+        self.adapter = adapter or SimulatorTerminationAdapter()
+        self.workflow_service = workflow_service or WorkforceWorkflowService(self.repository)
+
+    def terminate_selected_assignment(
+        self,
+        rng: random.Random,
+        *,
+        selected_assignment: Mapping[str, Any],
+        business_date: date,
+        timestamp: str,
+        step: int | None = None,
+        decision: SimulatorTerminationDecision | None = None,
+        metadata: Mapping[str, Any] | None = None,
+    ) -> WorkflowBackedTerminationResult:
+        from app.backend.services import SimulatorTerminationInput
+
+        worker_id = str(selected_assignment.get("worker_id", "")).strip()
+        position_id = str(selected_assignment.get("position_id", "")).strip()
+        selected_worker = self.repository.find_worker(worker_id) or {"worker_id": worker_id}
+        current_position = self.repository.find_position(position_id) or {"position_id": position_id}
+        manager_relationship = next(
+            (
+                row
+                for row in self.repository.read_rows("adp_managers")
+                if row.get("worker_id") == worker_id and row.get("is_current") == "true"
+            ),
+            None,
+        )
+        termination_decision = decision or build_termination_decision(rng)
+        request_metadata = {
+            "timestamp": timestamp,
+            "employment_status_reason": termination_decision.employment_status_reason,
+        }
+        request_metadata.update(dict(metadata or {}))
+        request = self.adapter.to_worker_termination_request(
+            SimulatorTerminationInput(
+                selected_worker=selected_worker,
+                current_assignment=selected_assignment,
+                current_position=current_position,
+                manager_relationship=manager_relationship,
+                business_date=business_date,
+                batch_id=self.batch_id,
+                cycle=self.cycle,
+                seed=self.seed,
+                step=step,
+                termination_type=termination_decision.termination_type,
+                termination_reason=termination_decision.termination_reason,
+                eligible_for_rehire=termination_decision.eligible_for_rehire,
+                metadata=request_metadata,
+            )
+        )
+        result = self.workflow_service.commit_worker_termination(request)
+        return WorkflowBackedTerminationResult(termination_result=result)
+
+
+def _append_new_hire_workflow_backed(
+    rng: random.Random,
+    tables: dict[str, list[dict[str, Any]]],
+    hiring_batch: WorkflowBackedIncrementalHiringBatch,
+    timestamp: str,
+    business_date: date,
+    actions: list[dict[str, Any]],
+    *,
+    step: int | None = None,
+) -> str | None:
+    open_positions = [row for row in tables["adp_positions"] if row.get("position_status") == "open"]
+    if not open_positions:
+        return None
+    position = rng.choice(open_positions)
+    first, last = _new_worker_name(rng)
+    result = hiring_batch.staff_selected_position(
+        rng,
+        selected_position=position,
+        generated_worker_name=(first, last),
+        business_date=business_date,
+        timestamp=timestamp,
+        step=step,
+    )
+    if result.staffing_result.status != "completed":
+        return None
+
+    worker_id = result.staffing_result.metadata["worker_id"]
+    position_id = result.staffing_result.metadata["position_id"]
+    actions.append({"action": "new_hire", "worker_id": worker_id, "position_id": position_id})
+    return worker_id
+
+
+def _transfer_worker_workflow_backed(
+    rng: random.Random,
+    tables: dict[str, list[dict[str, Any]]],
+    transfer_batch: WorkflowBackedIncrementalTransferBatch,
+    timestamp: str,
+    business_date: date,
+    actions: list[dict[str, Any]],
+    *,
+    step: int | None = None,
+) -> str | None:
+    current = _current_assignments(tables)
+    if not current:
+        return None
+    assignment = rng.choice(current)
+    departments = [row for row in tables["adp_departments"] if row["department_id"] != assignment["department_id"]]
+    if not departments:
+        return None
+    target_department = rng.choice(departments)
+    result = transfer_batch.transfer_selected_assignment(
+        selected_assignment=assignment,
+        target_department=target_department,
+        business_date=business_date,
+        timestamp=timestamp,
+        step=step,
+    )
+    if result.transfer_result.status != "completed":
+        return None
+
+    worker_id = result.transfer_result.metadata["worker_id"]
+    to_department_id = result.transfer_result.metadata["preview"]["proposed_transfer_event"]["to_department_id"]
+    actions.append({"action": "transfer", "worker_id": worker_id, "to_department_id": to_department_id})
+    return worker_id
+
+
+def _terminate_worker_workflow_backed(
+    rng: random.Random,
+    tables: dict[str, list[dict[str, Any]]],
+    termination_batch: WorkflowBackedIncrementalTerminationBatch,
+    timestamp: str,
+    business_date: date,
+    actions: list[dict[str, Any]],
+    *,
+    step: int | None = None,
+) -> str | None:
+    current_by_worker = {row["worker_id"]: row for row in _current_assignments(tables)}
+    candidates = [
+        worker
+        for worker in _active_workers(tables)
+        if worker["worker_id"] in current_by_worker and worker["hire_date"] < (business_date - timedelta(days=120)).isoformat()
+    ]
+    if not candidates:
+        return None
+    worker = rng.choice(candidates)
+    worker_id = worker["worker_id"]
+    result = termination_batch.terminate_selected_assignment(
+        rng,
+        selected_assignment=current_by_worker[worker_id],
+        business_date=business_date,
+        timestamp=timestamp,
+        step=step,
+    )
+    if result.termination_result.status != "completed":
+        return None
+
+    worker_id = result.termination_result.metadata["worker_id"]
+    actions.append({"action": "termination", "worker_id": worker_id})
+    return worker_id
+
+
+def _persist_workflow_hiring_audits(
+    root: Path,
+    hiring_batch: WorkflowBackedIncrementalHiringBatch,
+    *,
+    batch_id: str,
+    cycle: int,
+    seed: int,
+) -> int:
+    audits = hiring_batch.repository.read_workforce_operation_audits()
+    if not audits:
+        return 0
+
+    path = metadata_root(root) / "workforce_operations.json"
+    existing = read_json(path)
+    if isinstance(existing, list):
+        operations = existing
+    elif isinstance(existing, dict):
+        operations = existing.get("operations", [])
+    else:
+        operations = []
+    if not isinstance(operations, list):
+        operations = []
+
+    enriched: list[dict[str, Any]] = []
+    for audit in audits:
+        operation = dict(audit)
+        metadata = dict(operation.get("metadata") or {})
+        metadata.setdefault("batch_id", batch_id)
+        metadata.setdefault("cycle", cycle)
+        metadata.setdefault("seed", seed)
+        metadata.setdefault("workflow_backed_hiring", True)
+        operation["metadata"] = metadata
+        operation.setdefault("request_id", batch_id)
+        operation.setdefault("trigger", "automation")
+        operation.setdefault("source", "incremental_mutations")
+        enriched.append(operation)
+
+    operations.extend(enriched)
+    write_json(path, {"operations": operations[-250:]})
+    return len(enriched)
+
+
+def _persist_workflow_transfer_audits(
+    root: Path,
+    transfer_batch: WorkflowBackedIncrementalTransferBatch,
+    *,
+    batch_id: str,
+    cycle: int,
+    seed: int,
+) -> int:
+    audits = transfer_batch.repository.read_workforce_operation_audits()
+    if not audits:
+        return 0
+
+    path = metadata_root(root) / "workforce_operations.json"
+    existing = read_json(path)
+    if isinstance(existing, list):
+        operations = existing
+    elif isinstance(existing, dict):
+        operations = existing.get("operations", [])
+    else:
+        operations = []
+    if not isinstance(operations, list):
+        operations = []
+
+    enriched: list[dict[str, Any]] = []
+    for audit in audits:
+        operation = dict(audit)
+        metadata = dict(operation.get("metadata") or {})
+        metadata.setdefault("batch_id", batch_id)
+        metadata.setdefault("cycle", cycle)
+        metadata.setdefault("seed", seed)
+        metadata.setdefault("workflow_backed_transfer", True)
+        operation["metadata"] = metadata
+        operation.setdefault("request_id", batch_id)
+        operation.setdefault("trigger", "automation")
+        operation.setdefault("source", "incremental_mutations")
+        enriched.append(operation)
+
+    operations.extend(enriched)
+    write_json(path, {"operations": operations[-250:]})
+    return len(enriched)
+
+
+def _persist_workflow_termination_audits(
+    root: Path,
+    termination_batch: WorkflowBackedIncrementalTerminationBatch,
+    *,
+    batch_id: str,
+    cycle: int,
+    seed: int,
+) -> int:
+    audits = termination_batch.repository.read_workforce_operation_audits()
+    if not audits:
+        return 0
+
+    path = metadata_root(root) / "workforce_operations.json"
+    existing = read_json(path)
+    if isinstance(existing, list):
+        operations = existing
+    elif isinstance(existing, dict):
+        operations = existing.get("operations", [])
+    else:
+        operations = []
+    if not isinstance(operations, list):
+        operations = []
+
+    enriched: list[dict[str, Any]] = []
+    for audit in audits:
+        operation = dict(audit)
+        metadata = dict(operation.get("metadata") or {})
+        metadata.setdefault("batch_id", batch_id)
+        metadata.setdefault("cycle", cycle)
+        metadata.setdefault("seed", seed)
+        metadata.setdefault("workflow_backed_termination", True)
+        operation["metadata"] = metadata
+        operation.setdefault("request_id", batch_id)
+        operation.setdefault("trigger", "automation")
+        operation.setdefault("source", "incremental_mutations")
+        enriched.append(operation)
+
+    operations.extend(enriched)
+    write_json(path, {"operations": operations[-250:]})
+    return len(enriched)
+
+
 def _append_new_hire(
     rng: random.Random,
     tables: dict[str, list[dict[str, Any]]],
@@ -170,6 +897,7 @@ def _append_new_hire(
     position = rng.choice(open_positions)
     profile_by_id = {row["job_profile_id"]: row for row in tables["adp_job_profiles"]}
     site_by_id = {row["site_id"]: row for row in tables["adp_sites"]}
+    department_by_id = {row.get("department_id", ""): row for row in tables["adp_departments"] if row.get("department_id")}
     profile = profile_by_id[position["job_profile_id"]]
     worker_id = _next_id(tables["adp_workers"], "worker_id", "WKR", 5)
     employee_number = f"E{100000 + _number_suffix(worker_id)}"
@@ -221,156 +949,26 @@ def _append_new_hire(
             timestamp,
         )
     )
-    tables["adp_employment_status_history"].append(
-        _meta(
-            {
-                "employment_status_history_id": _next_id(tables["adp_employment_status_history"], "employment_status_history_id", "ESH", 6),
-                "worker_id": worker_id,
-                "employment_status": "active",
-                "status_reason": "hire",
-                "effective_start_date": business_date.isoformat(),
-                "effective_end_date": "",
-                "is_current": "true",
-            },
-            "adp_like",
-            batch_id,
-            timestamp,
-        )
+    side_rows = build_new_hire_side_rows(
+        rng,
+        tables,
+        SimulatorHiringSideRowInput(
+            worker_id=worker_id,
+            assignment_id=assignment_id,
+            employee_number=employee_number,
+            selected_position=position,
+            selected_site=site_by_id[position["site_id"]],
+            selected_department=department_by_id.get(position["department_id"]),
+            selected_job_profile=profile,
+            batch_id=batch_id,
+            cycle=None,
+            seed=None,
+            business_date=business_date,
+            timestamp=timestamp,
+        ),
     )
-    if profile["pay_type"] == "hourly":
-        rate = rng.uniform(float(profile["rate_min"]), float(profile["rate_max"]))
-        annual_salary = rate * 2080
-    else:
-        annual_salary = rng.uniform(float(profile["rate_min"]), float(profile["rate_max"]))
-        rate = annual_salary / 2080
-    tables["adp_compensation"].append(
-        _meta(
-            {
-                "compensation_id": _next_id(tables["adp_compensation"], "compensation_id", "CMPN", 6),
-                "worker_id": worker_id,
-                "job_profile_id": profile["job_profile_id"],
-                "pay_type": profile["pay_type"],
-                "currency": site_by_id[position["site_id"]]["currency"],
-                "hourly_rate": money(rate),
-                "annual_salary": money(annual_salary),
-                "pay_frequency": "biweekly",
-                "effective_start_date": business_date.isoformat(),
-                "effective_end_date": "",
-                "is_current": "true",
-            },
-            "adp_like",
-            batch_id,
-            timestamp,
-        )
-    )
-    tables["adp_hiring_events"].append(
-        _meta(
-            {
-                "hiring_event_id": _next_id(tables["adp_hiring_events"], "hiring_event_id", "HIR", 6),
-                "worker_id": worker_id,
-                "position_id": position["position_id"],
-                "site_id": position["site_id"],
-                "department_id": position["department_id"],
-                "event_date": business_date.isoformat(),
-                "hire_type": "incremental_new_hire",
-                "recruiting_source": rng.choice(["direct_apply", "employee_referral", "agency"]),
-            },
-            "adp_like",
-            batch_id,
-            timestamp,
-        )
-    )
-    manager_worker_id = _pick_manager_worker_id(tables, profile_by_id, worker_id, position["site_id"])
-    tables["adp_managers"].append(
-        _meta(
-            {
-                "manager_relationship_id": _next_id(tables["adp_managers"], "manager_relationship_id", "MGR", 6),
-                "worker_id": worker_id,
-                "manager_worker_id": manager_worker_id,
-                "relationship_type": "primary",
-                "effective_start_date": business_date.isoformat(),
-                "effective_end_date": "",
-                "is_current": "true",
-            },
-            "adp_like",
-            batch_id,
-            timestamp,
-        )
-    )
-    tables["adp_benefit_enrollments"].append(
-        _meta(
-            {
-                "benefit_enrollment_id": _next_id(tables["adp_benefit_enrollments"], "benefit_enrollment_id", "BEN", 6),
-                "worker_id": worker_id,
-                "benefit_plan_code": rng.choice(["PPO", "HDHP", "EPO"]),
-                "benefit_plan_name": "Medical " + rng.choice(["PPO", "HDHP", "EPO"]),
-                "coverage_tier": rng.choice(["employee_only", "employee_spouse", "family"]),
-                "coverage_start_date": business_date.isoformat(),
-                "coverage_end_date": "",
-                "employee_cost_per_pay": money(rng.uniform(55, 195)),
-                "employer_cost_per_pay": money(rng.uniform(250, 620)),
-                "enrollment_status": "active",
-            },
-            "adp_like",
-            batch_id,
-            timestamp,
-        )
-    )
-    tables["adp_pto_balances"].append(
-        _meta(
-            {
-                "pto_balance_id": _next_id(tables["adp_pto_balances"], "pto_balance_id", "PTO", 6),
-                "worker_id": worker_id,
-                "balance_as_of_date": business_date.isoformat(),
-                "pto_plan": "standard_pto",
-                "hours_accrued_ytd": "8.00",
-                "hours_used_ytd": "0.00",
-                "hours_adjusted_ytd": "0.00",
-                "ending_balance_hours": "8.00",
-                "allow_negative_flag": "false",
-            },
-            "adp_like",
-            batch_id,
-            timestamp,
-        )
-    )
-    if profile.get("controlled_role_flag") == "true":
-        completion = business_date - timedelta(days=2)
-        expiration = completion + timedelta(days=365)
-        tables["adp_training_records"].append(
-            _meta(
-                {
-                    "training_record_id": _next_id(tables["adp_training_records"], "training_record_id", "TRNREC", 7),
-                    "worker_id": worker_id,
-                    "course_code": "TR-GMP",
-                    "course_name": "GMP Basics",
-                    "completion_date": completion.isoformat(),
-                    "expiration_date": expiration.isoformat(),
-                    "training_status": "complete",
-                    "required_for_controlled_role": "true",
-                },
-                "adp_like",
-                batch_id,
-                timestamp,
-            )
-        )
-        tables["adp_compliance_certifications"].append(
-            _meta(
-                {
-                    "compliance_certification_id": _next_id(tables["adp_compliance_certifications"], "compliance_certification_id", "CRT", 7),
-                    "worker_id": worker_id,
-                    "certification_code": "GMP",
-                    "certification_name": "Controlled Manufacturing Certification",
-                    "issued_date": completion.isoformat(),
-                    "expiration_date": expiration.isoformat(),
-                    "certification_status": "valid",
-                    "site_id": position["site_id"],
-                },
-                "adp_like",
-                batch_id,
-                timestamp,
-            )
-        )
+    for table_name, rows in side_rows.items():
+        tables[table_name].extend(rows)
     actions.append({"action": "new_hire", "worker_id": worker_id, "position_id": position["position_id"]})
     return worker_id
 
@@ -749,6 +1347,17 @@ def _payroll_adjustment(rng: random.Random, tables: dict[str, list[dict[str, Any
             {
                 "pay_statement_line_id": _next_id(tables["adp_pay_statement_lines"], "pay_statement_line_id", "PSL", 9),
                 "pay_statement_id": statement["pay_statement_id"],
+                "payroll_run_id": statement.get("payroll_run_id", ""),
+                "worker_id": statement.get("worker_id", ""),
+                "company_id": statement.get("company_id", ""),
+                "site_id": statement.get("site_id", ""),
+                "department_id": statement.get("department_id", ""),
+                "pay_period_start_date": statement.get("period_start_date", ""),
+                "pay_period_end_date": statement.get("period_end_date", ""),
+                "pay_date": statement.get("check_date", ""),
+                "period_start_date": statement.get("period_start_date", ""),
+                "period_end_date": statement.get("period_end_date", ""),
+                "check_date": statement.get("check_date", ""),
                 "line_category": "earning",
                 "code_id": "EARN-RETRO",
                 "line_description": "Retro Adjustment",
@@ -862,7 +1471,15 @@ def _adaptive_changes(rng: random.Random, tables: dict[str, list[dict[str, Any]]
         actions.append({"action": "variance_explanation_update", "plan_actual_bridge_id": bridge["plan_actual_bridge_id"]})
 
 
-def run_incremental(seed: int = 20260529, root: Path | None = None, scale: int = 1, cycle: int = 1) -> dict[str, Any]:
+def run_incremental(
+    seed: int = 20260529,
+    root: Path | None = None,
+    scale: int = 1,
+    cycle: int = 1,
+    workflow_backed_hiring: bool = True,
+    workflow_backed_transfer: bool = True,
+    workflow_backed_termination: bool = True,
+) -> dict[str, Any]:
     root = root or data_root()
     scale = max(1, min(scale, 25))
     ensure_data_roots(root)
@@ -876,12 +1493,54 @@ def run_incremental(seed: int = 20260529, root: Path | None = None, scale: int =
     business_date = max(date.today(), _latest_watermark_date(tables) + timedelta(days=1))
     rng = random.Random(seed + (cycle * 9973) + len(tables["adp_workers"]))
     actions: list[dict[str, Any]] = []
+    hiring_batch = (
+        WorkflowBackedIncrementalHiringBatch(
+            tables,
+            batch_id=batch_id,
+            cycle=cycle,
+            seed=seed,
+            data_root=root,
+        )
+        if workflow_backed_hiring
+        else None
+    )
+    transfer_batch = (
+        WorkflowBackedIncrementalTransferBatch(
+            tables,
+            batch_id=batch_id,
+            cycle=cycle,
+            seed=seed,
+            data_root=root,
+        )
+        if workflow_backed_transfer
+        else None
+    )
+    termination_batch = (
+        WorkflowBackedIncrementalTerminationBatch(
+            tables,
+            batch_id=batch_id,
+            cycle=cycle,
+            seed=seed,
+            data_root=root,
+        )
+        if workflow_backed_termination
+        else None
+    )
 
     for step in range(scale):
         step_date = business_date + timedelta(days=step)
-        _append_new_hire(rng, tables, batch_id, timestamp, step_date, actions)
-        _terminate_worker(rng, tables, batch_id, timestamp, step_date, actions)
-        _transfer_worker(rng, tables, batch_id, timestamp, step_date, actions)
+        if hiring_batch is not None:
+            _append_new_hire_workflow_backed(rng, tables, hiring_batch, timestamp, step_date, actions, step=step)
+        else:
+            _append_new_hire(rng, tables, batch_id, timestamp, step_date, actions)
+        if termination_batch is not None:
+            _terminate_worker_workflow_backed(rng, tables, termination_batch, timestamp, step_date, actions, step=step)
+        else:
+            _terminate_worker(rng, tables, batch_id, timestamp, step_date, actions)
+        if transfer_batch is not None:
+            _transfer_worker_workflow_backed(rng, tables, transfer_batch, timestamp, step_date, actions, step=step)
+        else:
+            _transfer_worker(rng, tables, batch_id, timestamp, step_date, actions)
         _promote_worker(rng, tables, batch_id, timestamp, step_date, actions)
         _compensation_change(rng, tables, batch_id, timestamp, actions)
         _manager_change(rng, tables, batch_id, timestamp, step_date, actions)
@@ -892,6 +1551,21 @@ def run_incremental(seed: int = 20260529, root: Path | None = None, scale: int =
         _adaptive_changes(rng, tables, batch_id, timestamp, actions)
 
     _write_tables(root, tables)
+    workflow_hiring_audit_count = (
+        _persist_workflow_hiring_audits(root, hiring_batch, batch_id=batch_id, cycle=cycle, seed=seed)
+        if hiring_batch is not None
+        else 0
+    )
+    workflow_transfer_audit_count = (
+        _persist_workflow_transfer_audits(root, transfer_batch, batch_id=batch_id, cycle=cycle, seed=seed)
+        if transfer_batch is not None
+        else 0
+    )
+    workflow_termination_audit_count = (
+        _persist_workflow_termination_audits(root, termination_batch, batch_id=batch_id, cycle=cycle, seed=seed)
+        if termination_batch is not None
+        else 0
+    )
     inventory = table_inventory(root)
     status = {
         "generation_run_id": batch_id,
@@ -910,6 +1584,18 @@ def run_incremental(seed: int = 20260529, root: Path | None = None, scale: int =
         "action_count": len(actions),
         "data_root": str(root),
     }
+    if hiring_batch is not None:
+        status["workflow_backed_hiring"] = True
+        status["workflow_hiring_audit_count"] = workflow_hiring_audit_count
+        status["workforce_operations_path"] = str(metadata_root(root) / "workforce_operations.json")
+    if transfer_batch is not None:
+        status["workflow_backed_transfer"] = True
+        status["workflow_transfer_audit_count"] = workflow_transfer_audit_count
+        status["workforce_operations_path"] = str(metadata_root(root) / "workforce_operations.json")
+    if termination_batch is not None:
+        status["workflow_backed_termination"] = True
+        status["workflow_termination_audit_count"] = workflow_termination_audit_count
+        status["workforce_operations_path"] = str(metadata_root(root) / "workforce_operations.json")
     write_generation_status(status, root)
     write_json(metadata_root(root) / "incremental_latest.json", status)
     write_json(metadata_root(root) / "source_freshness.json", status)
@@ -939,8 +1625,31 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=20260529, help="Deterministic random seed.")
     parser.add_argument("--scale", type=int, default=1, help="Incremental intensity, clamped between 1 and 25.")
     parser.add_argument("--cycle", type=int, default=1, help="Cycle number used to vary deterministic mutations.")
+    parser.add_argument(
+        "--direct-hiring",
+        action="store_true",
+        help="Use the legacy direct new-hire mutation path instead of the shared staffing workflow.",
+    )
+    parser.add_argument(
+        "--direct-transfer",
+        action="store_true",
+        help="Use the legacy direct transfer mutation path instead of the shared worker transfer workflow.",
+    )
+    parser.add_argument(
+        "--direct-termination",
+        action="store_true",
+        help="Use the legacy direct termination mutation path instead of the shared worker termination workflow.",
+    )
     args = parser.parse_args()
-    result = run_incremental(seed=args.seed, root=Path(args.output_root), scale=args.scale, cycle=args.cycle)
+    result = run_incremental(
+        seed=args.seed,
+        root=Path(args.output_root),
+        scale=args.scale,
+        cycle=args.cycle,
+        workflow_backed_hiring=not args.direct_hiring,
+        workflow_backed_transfer=not args.direct_transfer,
+        workflow_backed_termination=not args.direct_termination,
+    )
     print(
         f"Incremental generation {result['generation_run_id']} completed with "
         f"{result['action_count']} actions across {len(result['tables_written'])} tables."
