@@ -16,6 +16,7 @@ function routedApiPath(path) {
 }
 
 const endpoints = {
+  readiness: '/api/readiness',
   health: '/api/health',
   config: '/api/simulator/config',
   dashboard: '/api/dashboard/summary',
@@ -28,6 +29,8 @@ const endpoints = {
   workers: '/api/adp/workers?limit=25',
   departments: '/api/adp/departments?limit=50',
   positions: '/api/adp/positions?limit=50',
+  workforceLookups: '/api/workforce/lookups',
+  workforceOpenPositions: '/api/workforce/open-positions?limit=100',
   payroll: '/api/adp/payroll?limit=25',
   timecards: '/api/adp/timecards?limit=25',
   benefits: '/api/adp/benefits?limit=25',
@@ -42,6 +45,9 @@ const endpoints = {
   planActual: '/api/adaptive/plan-actual?limit=50',
   exports: '/api/exports',
   freshness: '/api/monitoring/source-freshness',
+  runHistory: '/api/monitoring/run-history',
+  securityEvents: '/api/monitoring/security-events',
+  userAccess: '/api/monitoring/user-access',
 };
 
 async function getJson(path) {
@@ -55,14 +61,22 @@ async function getJson(path) {
 async function loadEndpointKeys(keys) {
   const entries = keys.map((key) => [key, endpoints[key]]);
   const results = await Promise.allSettled(entries.map(([, path]) => getJson(path)));
-  return entries.reduce((acc, [key], index) => {
+  const errors = {};
+  const payload = entries.reduce((acc, [key], index) => {
     const result = results[index];
-    acc[key] = result.status === 'fulfilled' ? result.value : null;
+    if (result.status === 'fulfilled') {
+      acc[key] = result.value;
+    } else {
+      acc[key] = null;
+      errors[key] = result.reason?.message || 'Request failed';
+    }
     return acc;
   }, {});
+  payload.__errors = errors;
+  return payload;
 }
 
-const criticalEndpointKeys = ['health', 'dashboard', 'freshness', 'generation'];
+const criticalEndpointKeys = ['readiness', 'health', 'dashboard', 'freshness', 'generation'];
 
 const dashboardDetailEndpointKeys = [
   'runs',
@@ -70,25 +84,45 @@ const dashboardDetailEndpointKeys = [
   'exportLatest',
   'continuous',
   'continuousLogs',
+  'workers',
+  'departments',
+  'positions',
+  'workforceOpenPositions',
+  'payroll',
+  'pto',
+  'absence',
+  'planActual',
 ];
 
 const sectionEndpointKeys = {
   Dashboard: dashboardDetailEndpointKeys,
   Workers: ['workers'],
-  Departments: ['departments'],
-  Positions: ['positions'],
-  Payroll: ['payroll'],
-  'Time & Attendance': ['timecards'],
-  Benefits: ['benefits'],
-  'PTO / Absence': ['pto', 'absence'],
-  'Hiring & Terminations': ['lifecycle'],
-  'Training / Compliance': ['training'],
-  'Headcount Planning': ['headcount'],
-  'Labor Budget': ['laborBudget'],
-  'Forecast Scenarios': ['versions', 'scenarios'],
-  'Plan vs Actual': ['planActual'],
-  Exports: ['exports', 'exportLatest'],
-  'Simulator Health': ['health', 'config', 'continuous'],
+  Departments: ['departments', 'positions', 'payroll', 'workforceLookups'],
+  Positions: ['positions', 'workforceOpenPositions', 'workforceLookups'],
+  Payroll: ['payroll', 'workers'],
+  'Time & Attendance': ['timecards', 'workers'],
+  Benefits: ['benefits', 'workers'],
+  'PTO / Absence': ['pto', 'absence', 'workers'],
+  'Hiring & Terminations': ['lifecycle', 'workers', 'positions', 'departments', 'workforceOpenPositions'],
+  'Training / Compliance': ['training', 'workers'],
+  'Headcount Planning': ['headcount', 'departments', 'positions'],
+  'Labor Budget': ['laborBudget', 'planActual', 'departments'],
+  'Forecast Scenarios': ['versions', 'scenarios', 'headcount', 'laborBudget', 'planActual'],
+  'Plan vs Actual': ['planActual', 'departments'],
+  'Reports / Exports': ['exports', 'exportLatest', 'runHistory'],
+  Administration: [
+    'health',
+    'config',
+    'continuous',
+    'runs',
+    'runHistory',
+    'validationLatest',
+    'exportLatest',
+    'continuousLogs',
+    'securityEvents',
+    'userAccess',
+    'exports',
+  ],
 };
 
 export async function loadCriticalSimulatorData() {
@@ -142,6 +176,47 @@ export async function postSimulatorAction(path) {
     throw new Error(detail || `${response.status} ${response.statusText}`);
   }
   return response.json();
+}
+
+export async function postPositionStaffingPreview(payload) {
+  const path = '/api/workforce/position-staffing/preview';
+  const response = await fetch(`${API_BASE_URL}${routedApiPath(path)}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(detail || `${response.status} ${response.statusText}`);
+  }
+  return response.json();
+}
+
+export async function postPositionStaffingCommit(payload) {
+  const path = '/api/workforce/position-staffing/commit';
+  const response = await fetch(`${API_BASE_URL}${routedApiPath(path)}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Confirm-Generation': 'true',
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(detail || `${response.status} ${response.statusText}`);
+  }
+  return response.json();
+}
+
+export async function getWorkerAssignmentContext(workerId) {
+  return getJson(`/api/workforce/workers/${encodeURIComponent(workerId)}/assignment-context`);
+}
+
+export async function getPositionContext(positionId) {
+  return getJson(`/api/workforce/positions/${encodeURIComponent(positionId)}/context`);
 }
 
 export { API_BASE_URL };

@@ -1,31 +1,60 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   API_BASE_URL,
+  getPositionContext,
+  getWorkerAssignmentContext,
   loadCriticalSimulatorData,
   loadDashboardDetailData,
   loadSectionData,
   postGenerationAction,
+  postPositionStaffingCommit,
+  postPositionStaffingPreview,
   postSimulatorAction,
 } from './api.js';
 import { fallbackData } from './mockData.js';
 
-const navItems = [
-  'Dashboard',
-  'Workers',
-  'Departments',
-  'Positions',
-  'Payroll',
-  'Time & Attendance',
-  'Benefits',
-  'PTO / Absence',
-  'Hiring & Terminations',
-  'Training / Compliance',
-  'Headcount Planning',
-  'Labor Budget',
-  'Forecast Scenarios',
-  'Plan vs Actual',
-  'Exports',
-  'Simulator Health',
+const navGroups = [
+  {
+    label: 'Workforce',
+    items: [
+      { label: 'Dashboard', icon: 'dashboard' },
+      { label: 'Workers', icon: 'workers' },
+      { label: 'Departments', icon: 'departments' },
+      { label: 'Positions', icon: 'positions' },
+    ],
+  },
+  {
+    label: 'Compensation & Time',
+    items: [
+      { label: 'Payroll', icon: 'payroll' },
+      { label: 'Time & Attendance', icon: 'time' },
+      { label: 'Benefits', icon: 'benefits' },
+      { label: 'PTO / Absence', icon: 'calendar' },
+    ],
+  },
+  {
+    label: 'Talent',
+    items: [
+      { label: 'Hiring & Terminations', icon: 'hiring' },
+      { label: 'Training / Compliance', icon: 'training' },
+    ],
+  },
+  {
+    label: 'Planning & Analytics',
+    items: [
+      { label: 'Headcount Planning', icon: 'headcount' },
+      { label: 'Labor Budget', icon: 'budget' },
+      { label: 'Forecast Scenarios', icon: 'forecast' },
+      { label: 'Plan vs Actual', icon: 'variance' },
+    ],
+  },
+  {
+    label: 'System',
+    items: [
+      { label: 'Reports / Exports', icon: 'exports' },
+      { label: 'Administration', icon: 'administration' },
+    ],
+  },
 ];
 
 const sectionRoutes = {
@@ -43,8 +72,8 @@ const sectionRoutes = {
   'Labor Budget': '/labor-budget',
   'Forecast Scenarios': '/forecast-scenarios',
   'Plan vs Actual': '/plan-vs-actual',
-  Exports: '/exports',
-  'Simulator Health': '/health',
+  'Reports / Exports': '/exports',
+  Administration: '/administration',
 };
 
 const routeToSection = Object.entries(sectionRoutes).reduce((acc, [section, route]) => {
@@ -52,14 +81,28 @@ const routeToSection = Object.entries(sectionRoutes).reduce((acc, [section, rout
   return acc;
 }, {});
 
-const portfolioLinks = [
-  { label: 'Home', href: 'https://teemails.com' },
-  { label: 'ERP', href: '/ERP' },
-  { label: 'HR', href: '/HR' },
-  { label: 'Clinical', href: '/Clinical' },
-  { label: 'Monitor', href: '/Monitor' },
-  { label: 'Analytics', href: '/analytics' },
-];
+const routeAliases = {
+  '/health': 'Administration',
+};
+
+const sectionDescriptions = {
+  Dashboard: 'Enterprise workforce operating view for Evergen HR and planning teams.',
+  Workers: 'Employee master records from the connected workforce source data.',
+  Departments: 'Department, site, and cost-center structure for workforce planning.',
+  Positions: 'Position inventory with guarded staffing preview and commit workflow.',
+  Payroll: 'Payroll run and pay statement activity from source-system data.',
+  'Time & Attendance': 'Approved time, overtime, and attendance activity.',
+  Benefits: 'Benefit enrollment and coverage cost records.',
+  'PTO / Absence': 'PTO balances and absence requests for workforce operations.',
+  'Hiring & Terminations': 'Talent movement events across hires, exits, transfers, and promotions.',
+  'Training / Compliance': 'Training completions and controlled-role compliance status.',
+  'Headcount Planning': 'Planning headcount lines from the Adaptive-like planning model.',
+  'Labor Budget': 'Labor budget details for planning and finance review.',
+  'Forecast Scenarios': 'Planning versions and scenario assumptions.',
+  'Plan vs Actual': 'Variance bridge between workforce source actuals and plan lines.',
+  'Reports / Exports': 'Export center for source data batches and reporting files.',
+  Administration: 'Readiness, API/storage status, guarded controls, and runtime details.',
+};
 
 const tableColumns = {
   workers: ['worker_id', 'worker_display_name', 'current_status', 'hire_date', 'home_country'],
@@ -93,10 +136,26 @@ const sectionConfig = {
 };
 
 function mergeData(data) {
-  return Object.keys(fallbackData).reduce((acc, key) => {
-    acc[key] = data?.[key] ?? fallbackData[key];
+  const fallbackKeys = [];
+  const merged = Object.keys(fallbackData).reduce((acc, key) => {
+    if (data?.[key] == null) {
+      fallbackKeys.push(key);
+      acc[key] = fallbackData[key];
+    } else {
+      acc[key] = data[key];
+    }
     return acc;
   }, {});
+  merged.__fallbackKeys = fallbackKeys;
+  merged.__errors = data?.__errors || {};
+  merged.__hasApiData = hasEndpointData(data);
+  return merged;
+}
+
+function hasEndpointData(payload) {
+  return Object.entries(payload || {}).some(([key, value]) => (
+    !key.startsWith('__') && value !== null && value !== undefined
+  ));
 }
 
 function formatNumber(value) {
@@ -115,6 +174,225 @@ function formatPercent(value) {
   const number = Number(value);
   if (Number.isNaN(number)) return '0.0%';
   return `${(number * 100).toFixed(1)}%`;
+}
+
+function timestampMs(value) {
+  const parsed = Date.parse(value || '');
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+function formatTimestamp(value) {
+  const parsed = timestampMs(value);
+  if (!parsed) return 'not available';
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  }).format(new Date(parsed));
+}
+
+function freshnessState(candidateAt, generationAt) {
+  if (!candidateAt) return 'missing';
+  if (!generationAt) return 'unknown';
+  const candidateMs = timestampMs(candidateAt);
+  const generationMs = timestampMs(generationAt);
+  if (!candidateMs || !generationMs) return 'unknown';
+  return candidateMs < generationMs ? 'stale' : 'current';
+}
+
+function freshnessLabel(value) {
+  const labels = {
+    current: 'Current',
+    stale: 'Stale',
+    missing: 'Missing',
+    unknown: 'Unknown',
+    loading: 'Loading',
+  };
+  return labels[value] || 'Unknown';
+}
+
+function actionLabel(action) {
+  const labels = {
+    seed: 'Seed generation',
+    incremental: 'Incremental generation',
+    validate: 'Validation',
+    export: 'Export',
+  };
+  return labels[action] || action;
+}
+
+function actionSuccessMessage(action, result) {
+  if (action === 'export') {
+    const batchId = result?.extraction_batch_id || 'new batch';
+    return `Export completed: ${batchId} · ${formatNumber(result?.file_count || 0)} files · ${formatNumber(result?.row_count || 0)} rows`;
+  }
+  if (action === 'validate') {
+    return `Validation ${result?.validation_status || 'completed'} · ${formatNumber(result?.error_count || 0)} errors · ${formatNumber(result?.warning_count || 0)} warnings`;
+  }
+  if (action === 'incremental') {
+    return `Incremental generation completed · ${formatNumber(result?.action_count || 0)} actions`;
+  }
+  if (action === 'seed') {
+    return 'Seed generation completed';
+  }
+  return `${actionLabel(action)} completed`;
+}
+
+function actionFailureMessage(action, error) {
+  const detail = error?.message ? `: ${error.message}` : '';
+  return `${actionLabel(action)} failed${detail}`;
+}
+
+function fallbackFor(data, key) {
+  return Boolean(data.__fallbackKeys?.includes(key));
+}
+
+function readinessWarningFromText(detail, index) {
+  const text = String(detail || 'Readiness warning');
+  const lower = text.toLowerCase();
+  const level = lower.includes('error') || lower.includes('failed') ? 'danger' : 'warning';
+  let label = 'Readiness warning';
+  if (lower.includes('generation')) label = 'Generation warning';
+  if (lower.includes('validation')) label = 'Validation warning';
+  if (lower.includes('export')) label = 'Export warning';
+  if (lower.includes('root')) label = 'Storage warning';
+  return { level, label, detail: text, key: `readiness-${index}-${text}` };
+}
+
+function buildReadiness(data, loadState) {
+  const snapshot = !fallbackFor(data, 'readiness') && data.readiness ? data.readiness : null;
+  const generationAt = snapshot?.latest_generation_at
+    || data.generation?.generated_at
+    || data.freshness?.latest_generated_at
+    || data.freshness?.last_generated_at
+    || data.dashboard?.last_generation_completed_at;
+  const validationAt = snapshot?.latest_validation_at || data.validationLatest?.validated_at || data.freshness?.latest_validation_at;
+  const latestManifest = data.exportLatest?.extraction_batch_id
+    ? data.exportLatest
+    : data.exports?.latest_manifest || {};
+  const exportAt = snapshot?.latest_export_at || latestManifest?.generated_at || data.freshness?.latest_export_at;
+  const exportBatch = snapshot?.latest_export_batch || latestManifest?.extraction_batch_id || data.freshness?.latest_extraction_batch_id || 'none';
+  const exportFileCount = Number(snapshot?.latest_export_file_count ?? latestManifest?.file_count ?? 0);
+  const exportRowCount = Number(snapshot?.latest_export_row_count ?? latestManifest?.row_count ?? 0);
+  const storageBackend = snapshot?.storage_backend || data.health?.active_storage_backend || data.config?.storage_backend || 'csv';
+  const dataRoot = snapshot?.data_root || data.config?.data_root || 'data/synthetic';
+  const exportRoot = snapshot?.export_root || data.config?.export_root || 'data/synthetic/exports';
+  const validationStatus = snapshot?.validation_status || data.validationLatest?.validation_status || data.dashboard?.latest_validation_status || 'not_run';
+  const validationWarnings = Number(snapshot?.details?.validation_warning_count ?? data.validationLatest?.warning_count ?? 0);
+  const validationErrors = Number(snapshot?.details?.validation_error_count ?? data.validationLatest?.error_count ?? data.dashboard?.validation_error_count ?? 0);
+  const validationFreshness = loadState === 'loading'
+    ? 'loading'
+    : snapshot?.validation_freshness || freshnessState(validationAt, generationAt);
+  const exportFreshness = loadState === 'loading'
+    ? 'loading'
+    : snapshot?.export_freshness || freshnessState(exportAt, generationAt);
+  const readinessFallback = fallbackFor(data, 'readiness');
+  const legacyCriticalFallbacks = ['health', 'dashboard', 'freshness', 'generation'].filter((key) => fallbackFor(data, key));
+  const errors = Object.entries(data.__errors || {});
+  const nonReadinessErrors = errors.filter(([key]) => !(key === 'readiness' && readinessFallback));
+  const warnings = [];
+
+  if (loadState === 'offline') {
+    warnings.push({ level: 'warning', label: 'Offline preview', detail: 'FastAPI is unavailable; showing labeled fallback data.' });
+  } else if (loadState === 'connected' && readinessFallback) {
+    warnings.push({ level: 'warning', label: 'Readiness endpoint unavailable', detail: 'Using legacy endpoint data for a degraded readiness view.' });
+  } else if (loadState === 'connected' && !snapshot && legacyCriticalFallbacks.length) {
+    warnings.push({ level: 'warning', label: 'Partial API data', detail: `Missing ${legacyCriticalFallbacks.join(', ')}.` });
+  }
+
+  if (loadState === 'connected' && snapshot?.warnings?.length) {
+    warnings.push(...snapshot.warnings.map(readinessWarningFromText));
+  }
+
+  if (loadState === 'connected' && snapshot?.api_connected === false) {
+    warnings.push({ level: 'warning', label: 'API degraded', detail: 'Readiness reports the API connection is not healthy.' });
+  }
+
+  if (loadState === 'connected' && snapshot?.service_status && !['ok', 'healthy'].includes(snapshot.service_status) && !snapshot?.warnings?.length) {
+    warnings.push({ level: 'warning', label: 'Readiness degraded', detail: `Readiness endpoint reports ${snapshot.service_status}.` });
+  }
+
+  if (loadState === 'connected' && nonReadinessErrors.length) {
+    warnings.push({ level: 'warning', label: 'Endpoint errors', detail: `${nonReadinessErrors.length} request(s) failed.` });
+  }
+
+  if (loadState === 'connected' && !snapshot && !generationAt) {
+    warnings.push({ level: 'warning', label: 'Generation unknown', detail: 'Latest generation timestamp is missing.' });
+  }
+
+  if (loadState === 'connected' && !snapshot && validationStatus !== 'passed') {
+    warnings.push({ level: validationErrors ? 'danger' : 'warning', label: 'Validation not passed', detail: `Status is ${validationStatus}.` });
+  }
+
+  if (loadState === 'connected' && !snapshot && validationFreshness === 'stale') {
+    warnings.push({ level: 'warning', label: 'Validation stale', detail: 'Validation is older than latest generation.' });
+  } else if (loadState === 'connected' && !snapshot && validationFreshness === 'missing') {
+    warnings.push({ level: 'warning', label: 'Validation missing', detail: 'No validation timestamp is available.' });
+  }
+
+  if (loadState === 'connected' && !snapshot && exportFreshness === 'stale') {
+    warnings.push({ level: 'warning', label: 'Export stale', detail: 'Latest export is older than latest generation.' });
+  } else if (loadState === 'connected' && !snapshot && exportFreshness === 'missing') {
+    warnings.push({ level: 'warning', label: 'Export missing', detail: 'No export batch timestamp is available.' });
+  }
+
+  if (loadState === 'connected' && !snapshot && validationWarnings > 0) {
+    warnings.push({ level: 'warning', label: 'Validation warnings', detail: `${validationWarnings} warning(s) reported.` });
+  }
+
+  if (loadState === 'connected' && !snapshot && validationErrors > 0) {
+    warnings.push({ level: 'danger', label: 'Validation errors', detail: `${validationErrors} error(s) reported.` });
+  }
+
+  if (loadState === 'connected' && data.health?.status && !['ok', 'healthy'].includes(data.health.status)) {
+    warnings.push({ level: 'warning', label: 'Health degraded', detail: `Health endpoint reports ${data.health.status}.` });
+  }
+
+  const level = loadState === 'loading'
+    ? 'loading'
+    : loadState === 'offline'
+      ? 'offline'
+      : warnings.length
+        ? 'warning'
+        : 'ready';
+
+  const summaryByLevel = {
+    loading: 'Loading HRIS readiness from FastAPI.',
+    offline: 'Offline preview data is showing. It is not operational state.',
+    warning: `${warnings.length} readiness warning${warnings.length === 1 ? '' : 's'} need review.`,
+    ready: 'Operational readiness is current.',
+  };
+
+  return {
+    level,
+    summary: summaryByLevel[level],
+    detail: loadState === 'connected'
+      ? `API ${displayApiBaseUrl()} · ${storageBackend} storage · ${formatNumber(data.freshness?.table_count || 0)} tables`
+      : `API ${displayApiBaseUrl()}`,
+    isOffline: loadState === 'offline',
+    isLoading: loadState === 'loading',
+    connectionLabel: loadState === 'connected' ? 'Connected' : loadState === 'loading' ? 'Loading' : 'Offline preview',
+    storageBackend,
+    dataRoot,
+    exportRoot,
+    generationAt,
+    validationAt,
+    validationStatus,
+    validationFreshness,
+    exportAt,
+    exportBatch,
+    exportFileCount,
+    exportRowCount,
+    exportFreshness,
+    validationWarnings,
+    validationErrors,
+    warnings,
+    warningCount: warnings.length,
+    apiBaseUrl: displayApiBaseUrl(),
+  };
 }
 
 function rowsOf(payload) {
@@ -145,7 +423,7 @@ function routePathFromLocation() {
 function sectionFromLocation() {
   const routePath = routePathFromLocation();
   if (routePath === '/') return 'Dashboard';
-  return routeToSection[routePath] ?? 'Dashboard';
+  return routeAliases[routePath] ?? routeToSection[routePath] ?? 'Dashboard';
 }
 
 function urlForSection(section) {
@@ -153,7 +431,7 @@ function urlForSection(section) {
 }
 
 function statusText(loadState, data) {
-  if (loadState === 'loading') return 'Loading simulator state from FastAPI.';
+  if (loadState === 'loading') return 'Loading HRIS state from FastAPI.';
   if (loadState === 'offline') return 'Offline preview data is showing because the API is unavailable.';
   const storageBackend = data.health?.active_storage_backend || data.config?.storage_backend || 'csv';
   const tableCount = data.freshness?.table_count || 0;
@@ -168,6 +446,241 @@ function deferHydration(callback) {
   window.setTimeout(callback, 0);
 }
 
+function todayIsoDate() {
+  const date = new Date();
+  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+  return date.toISOString().slice(0, 10);
+}
+
+function createDefaultStaffingForm() {
+  return {
+    worker_display_name: '',
+    employee_type: 'regular_full_time',
+    worker_type: 'employee',
+    home_country: 'United States',
+    effective_date: todayIsoDate(),
+  };
+}
+
+function createDefaultStaffingState() {
+  return {
+    selectedPosition: null,
+    form: createDefaultStaffingForm(),
+    preview: null,
+    result: null,
+    message: '',
+    error: '',
+    isPreviewing: false,
+    isCommitting: false,
+  };
+}
+
+function isOpenPosition(position) {
+  return String(position?.position_status || '').toLowerCase() === 'open';
+}
+
+function valueOrDash(value) {
+  return value === null || value === undefined || value === '' ? '-' : value;
+}
+
+function normalizeText(value) {
+  return String(value || '').toLowerCase().trim();
+}
+
+function textMatchesQuery(values, query) {
+  const normalizedQuery = normalizeText(query);
+  if (!normalizedQuery) return true;
+  return values.some((value) => normalizeText(value).includes(normalizedQuery));
+}
+
+function uniqueOptions(values) {
+  return Array.from(new Set(values.filter(Boolean))).sort((a, b) => String(a).localeCompare(String(b)));
+}
+
+function compactStatus(value) {
+  return displayFromCode(value || 'unknown');
+}
+
+function siteDisplay(site, fallbackId = '') {
+  if (!site) return fallbackId || 'Location pending';
+  return site.site_name || site.city || fallbackId || 'Location pending';
+}
+
+function formatRateRange(jobProfile) {
+  const min = numberValue(jobProfile?.rate_min);
+  const max = numberValue(jobProfile?.rate_max);
+  if (!min || !max) return 'Not available';
+  if (String(jobProfile?.pay_type || '').toLowerCase() === 'hourly') {
+    return `$${min.toFixed(0)} - $${max.toFixed(0)}/hr`;
+  }
+  return `${formatMoney(min)} - ${formatMoney(max)}`;
+}
+
+function useWorkerAssignmentContextMap(workers, readiness, disabled) {
+  const [contexts, setContexts] = useState({});
+  const [isLoading, setIsLoading] = useState(false);
+  const [errorCount, setErrorCount] = useState(0);
+  const workerIds = workers.map((worker) => worker.worker_id).filter(Boolean).join('|');
+
+  useEffect(() => {
+    const ids = workerIds ? workerIds.split('|').slice(0, 50) : [];
+    if (disabled || readiness.isOffline || readiness.isLoading || !ids.length) {
+      setContexts({});
+      setIsLoading(false);
+      setErrorCount(0);
+      return undefined;
+    }
+
+    let isMounted = true;
+    setIsLoading(true);
+    Promise.allSettled(ids.map(async (workerId) => ({
+      workerId,
+      context: await getWorkerAssignmentContext(workerId),
+    }))).then((results) => {
+      if (!isMounted) return;
+      const nextContexts = {};
+      let nextErrors = 0;
+      results.forEach((result) => {
+        if (result.status === 'fulfilled') {
+          nextContexts[result.value.workerId] = result.value.context;
+        } else {
+          nextErrors += 1;
+        }
+      });
+      setContexts(nextContexts);
+      setErrorCount(nextErrors);
+      setIsLoading(false);
+    });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [workerIds, disabled, readiness.isOffline, readiness.isLoading]);
+
+  return { contexts, isLoading, errorCount };
+}
+
+function usePositionContextMap(positions, readiness, disabled) {
+  const [contexts, setContexts] = useState({});
+  const [isLoading, setIsLoading] = useState(false);
+  const [errorCount, setErrorCount] = useState(0);
+  const positionIds = positions.map((position) => position.position_id).filter(Boolean).join('|');
+
+  useEffect(() => {
+    const ids = positionIds ? positionIds.split('|').slice(0, 75) : [];
+    if (disabled || readiness.isOffline || readiness.isLoading || !ids.length) {
+      setContexts({});
+      setIsLoading(false);
+      setErrorCount(0);
+      return undefined;
+    }
+
+    let isMounted = true;
+    setIsLoading(true);
+    Promise.allSettled(ids.map(async (positionId) => ({
+      positionId,
+      context: await getPositionContext(positionId),
+    }))).then((results) => {
+      if (!isMounted) return;
+      const nextContexts = {};
+      let nextErrors = 0;
+      results.forEach((result) => {
+        if (result.status === 'fulfilled') {
+          nextContexts[result.value.positionId] = result.value.context;
+        } else {
+          nextErrors += 1;
+        }
+      });
+      setContexts(nextContexts);
+      setErrorCount(nextErrors);
+      setIsLoading(false);
+    });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [positionIds, disabled, readiness.isOffline, readiness.isLoading]);
+
+  return { contexts, isLoading, errorCount };
+}
+
+function makePositionStaffingPayload(state) {
+  return {
+    position_id: state.selectedPosition?.position_id || '',
+    worker_display_name: state.form.worker_display_name,
+    employee_type: state.form.employee_type,
+    worker_type: state.form.worker_type,
+    home_country: state.form.home_country,
+    effective_date: state.form.effective_date,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function formatLongDate(value = new Date()) {
+  return new Intl.DateTimeFormat('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(value);
+}
+
+function initials(value) {
+  return String(value || '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase())
+    .join('') || 'HR';
+}
+
+function buildNotificationItems(readiness, data, loadState) {
+  const items = [];
+  if (loadState === 'offline') {
+    items.push({
+      level: 'danger',
+      title: 'API connection unavailable',
+      detail: 'Offline preview data is showing',
+      time: 'now',
+    });
+  }
+  if (readiness.validationFreshness === 'stale' || readiness.validationStatus !== 'passed') {
+    items.push({
+      level: readiness.validationErrors ? 'danger' : 'warning',
+      title: 'Validation needs review',
+      detail: `${readiness.validationStatus || 'unknown'} - ${freshnessLabel(readiness.validationFreshness)}`,
+      time: 'latest',
+    });
+  }
+  if (readiness.exportFreshness === 'stale' || readiness.exportFreshness === 'missing') {
+    items.push({
+      level: 'warning',
+      title: 'Export freshness pending',
+      detail: `${readiness.exportBatch || 'No batch'} - ${freshnessLabel(readiness.exportFreshness)}`,
+      time: 'latest',
+    });
+  }
+  readiness.warnings.slice(0, 2).forEach((warning) => {
+    items.push({
+      level: warning.level,
+      title: warning.label,
+      detail: warning.detail,
+      time: 'readiness',
+    });
+  });
+  if (!items.length) {
+    items.push({
+      level: 'ready',
+      title: 'Operational readiness current',
+      detail: `${data.health?.service || 'Evergen HRIS'} connected`,
+      time: 'now',
+    });
+  }
+  return items.slice(0, 4);
+}
+
 function KpiCard({ label, value, note }) {
   return (
     <article className="kpi-card">
@@ -178,9 +691,18 @@ function KpiCard({ label, value, note }) {
   );
 }
 
-function DataTable({ rows, columns }) {
+function DataTable({ rows, columns, label = 'view', isLoading = false, isFallback = false, error = '' }) {
+  if (isLoading) {
+    return <div className="empty-state loading-state">Loading {label} data from FastAPI.</div>;
+  }
+  if (error) {
+    return <div className="empty-state error-state">Unable to load {label}: {error}</div>;
+  }
+  if (isFallback) {
+    return <div className="empty-state warning-state">Offline preview: API data did not load for {label}.</div>;
+  }
   if (!rows.length) {
-    return <div className="empty-state">No rows available for this view.</div>;
+    return <div className="empty-state">No rows available for {label}.</div>;
   }
   return (
     <div className="table-wrap">
@@ -206,14 +728,308 @@ function DataTable({ rows, columns }) {
   );
 }
 
-function DataSection({ config, payload }) {
+function DataSection({ config, payload, isFallback, error, isLoading }) {
   const rows = rowsOf(payload);
   const columns = tableColumns[config.key] ?? Object.keys(rows[0] ?? {}).slice(0, 6);
   return (
     <section className="section-stack">
       <PanelTitle title={config.title} meta={`${formatNumber(payload?.count ?? rows.length)} rows`} />
       <p className="section-note">{config.description}</p>
-      <DataTable rows={rows} columns={columns} />
+      <DataTable
+        rows={rows}
+        columns={columns}
+        label={config.title}
+        isLoading={isLoading}
+        isFallback={isFallback}
+        error={error}
+      />
+    </section>
+  );
+}
+
+function WorkforceStatCard({ icon, label, value, note, tone = 'blue' }) {
+  return (
+    <article className={`workforce-stat-card ${tone}`}>
+      <span className="workforce-stat-icon"><NavIcon name={icon} /></span>
+      <div>
+        <strong>{value}</strong>
+        <span>{label}</span>
+        <small>{note}</small>
+      </div>
+    </article>
+  );
+}
+
+function EmployeeIdentity({ worker }) {
+  return (
+    <div className="employee-identity">
+      <span className="employee-avatar">{initials(workerName(worker))}</span>
+      <div>
+        <strong>{workerName(worker)}</strong>
+        <small>{worker.work_email || worker.employee_number || worker.worker_id}</small>
+      </div>
+    </div>
+  );
+}
+
+function VisualRowAction({ label = 'Visual-only row actions' }) {
+  return (
+    <button type="button" className="visual-row-action" disabled title={label} aria-label={label}>
+      ...
+    </button>
+  );
+}
+
+function WorkforceToolbar({ searchValue, onSearchChange, searchPlaceholder, children }) {
+  return (
+    <div className="hris-toolbar">
+      <label className="hris-search-field">
+        <UtilityIcon name="search" />
+        <input value={searchValue} onChange={(event) => onSearchChange(event.target.value)} placeholder={searchPlaceholder} />
+      </label>
+      {children}
+    </div>
+  );
+}
+
+function Workers({ data, readiness }) {
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [typeFilter, setTypeFilter] = useState('All');
+  const workers = rowsOf(data.workers);
+  const workersFallback = fallbackFor(data, 'workers');
+  const contextState = useWorkerAssignmentContextMap(workers, readiness, workersFallback);
+  const statusOptions = uniqueOptions(workers.map((worker) => worker.current_status));
+  const typeOptions = uniqueOptions(workers.map((worker) => worker.employee_type || worker.worker_type));
+  const filteredWorkers = workers.filter((worker) => {
+    const context = contextState.contexts[worker.worker_id] || {};
+    const department = context.department || {};
+    const position = context.position || {};
+    const site = context.site || {};
+    const jobProfile = context.job_profile || {};
+    const type = worker.employee_type || worker.worker_type || '';
+    const status = worker.current_status || '';
+    if (statusFilter !== 'All' && status !== statusFilter) return false;
+    if (typeFilter !== 'All' && type !== typeFilter) return false;
+    return textMatchesQuery([
+      worker.worker_display_name,
+      worker.work_email,
+      worker.employee_number,
+      department.department_name,
+      position.position_title,
+      jobProfile.job_title,
+      site.site_name,
+      site.city,
+      type,
+      status,
+    ], query);
+  });
+
+  return (
+    <section className="workforce-page">
+      <div className="page-count-line">
+        {formatNumber(filteredWorkers.length)} of {formatNumber(data.workers?.count ?? workers.length)} employees
+        {contextState.isLoading && <span>Loading assignment context</span>}
+        {contextState.errorCount > 0 && <span>{formatNumber(contextState.errorCount)} context request(s) unavailable</span>}
+      </div>
+      <WorkforceToolbar searchValue={query} onSearchChange={setQuery} searchPlaceholder="Search by name, email, position...">
+        <select className="hris-filter-select" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filter workers by status">
+          <option value="All">All statuses</option>
+          {statusOptions.map((status) => <option value={status} key={status}>{compactStatus(status)}</option>)}
+        </select>
+        <select className="hris-filter-select" value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)} aria-label="Filter workers by employee type">
+          <option value="All">All types</option>
+          {typeOptions.map((type) => <option value={type} key={type}>{displayFromCode(type)}</option>)}
+        </select>
+      </WorkforceToolbar>
+
+      {readiness.isLoading || data.__errors?.workers || workersFallback || !workers.length ? (
+        <DataTable
+          rows={workers}
+          columns={tableColumns.workers}
+          label="Workers"
+          isLoading={readiness.isLoading}
+          isFallback={workersFallback}
+          error={data.__errors?.workers}
+        />
+      ) : (
+        <div className="table-wrap hris-table-wrap">
+          <table className="hris-data-table workers-table">
+            <thead>
+              <tr>
+                <th>Employee</th>
+                <th>Department</th>
+                <th>Position</th>
+                <th>Location</th>
+                <th>Type</th>
+                <th>Start Date</th>
+                <th>Status</th>
+                <th aria-label="Actions" />
+              </tr>
+            </thead>
+            <tbody>
+              {filteredWorkers.map((worker) => {
+                const context = contextState.contexts[worker.worker_id] || {};
+                const department = context.department || {};
+                const position = context.position || {};
+                const site = context.site || {};
+                const jobProfile = context.job_profile || {};
+                return (
+                  <tr key={worker.worker_id}>
+                    <td><EmployeeIdentity worker={worker} /></td>
+                    <td>{valueOrDash(department.department_name || department.department_id || 'Assignment pending')}</td>
+                    <td>
+                      <strong>{valueOrDash(position.position_title || jobProfile.job_title || 'Position pending')}</strong>
+                      {!context.current_assignment && <small className="table-note">Context from source worker record only</small>}
+                    </td>
+                    <td>{siteDisplay(site, worker.home_country)}</td>
+                    <td>{displayFromCode(worker.employee_type || worker.worker_type)}</td>
+                    <td>{valueOrDash(worker.hire_date)}</td>
+                    <td><StatusBadge status={worker.current_status} /></td>
+                    <td><VisualRowAction /></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {!filteredWorkers.length && <div className="empty-state">No workers match the current filters.</div>}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function departmentBudgetValue(departmentId, payrollRows, headcount, openCount) {
+  const gross = payrollRows
+    .filter((row) => row.department_id === departmentId)
+    .reduce((total, row) => total + numberValue(row.gross_pay), 0);
+  if (gross) return gross * 24;
+  return (headcount * 125000) + (openCount * 90000);
+}
+
+function Departments({ data, readiness }) {
+  const departments = rowsOf(data.departments);
+  const positions = rowsOf(data.positions);
+  const payrollRows = rowsOf(data.payroll);
+  const departmentsFallback = fallbackFor(data, 'departments');
+  const positionContextState = usePositionContextMap(positions, readiness, departmentsFallback);
+  const sitesById = new Map((data.workforceLookups?.sites || []).map((site) => [site.site_id, site]));
+  const contexts = Object.values(positionContextState.contexts);
+  const departmentRows = departments.map((department) => {
+    const contextRows = contexts.filter((context) => (
+      context.department?.department_id === department.department_id
+      || context.position?.department_id === department.department_id
+    ));
+    const fallbackPositions = positions
+      .filter((position) => position.department_id === department.department_id)
+      .map((position) => ({ position, department, site: sitesById.get(position.site_id), current_worker: null }));
+    const sourceRows = contextRows.length ? contextRows : fallbackPositions;
+    const workers = sourceRows.map((row) => row.current_worker).filter(Boolean);
+    const headcount = workers.length || sourceRows.filter((row) => String(row.position?.position_status || '').toLowerCase() === 'filled').length;
+    const openCount = sourceRows.filter((row) => isOpenPosition(row.position)).length;
+    const site = sourceRows[0]?.site || sitesById.get(department.site_id) || {};
+    const annualBudget = departmentBudgetValue(department.department_id, payrollRows, headcount, openCount);
+    return {
+      department,
+      workers,
+      leader: workers[0] ? workerName(workers[0]) : 'Department lead pending',
+      headcount,
+      openCount,
+      annualBudget,
+      budgetPerHead: headcount ? annualBudget / headcount : 0,
+      location: siteDisplay(site, department.site_id),
+    };
+  }).sort((a, b) => String(a.department.department_name).localeCompare(String(b.department.department_name)));
+  const totalHeadcount = departmentRows.reduce((total, row) => total + row.headcount, 0);
+  const totalBudget = departmentRows.reduce((total, row) => total + row.annualBudget, 0);
+  const openPositions = departmentRows.reduce((total, row) => total + row.openCount, 0);
+
+  return (
+    <section className="workforce-page">
+      <div className="page-count-line">
+        {formatNumber(departments.length)} departments - {formatNumber(totalHeadcount)} position-derived headcount
+        {positionContextState.isLoading && <span>Loading position context</span>}
+      </div>
+      <section className="workforce-summary-grid">
+        <WorkforceStatCard icon="departments" label="Departments" value={formatNumber(departments.length)} note="Active source departments" />
+        <WorkforceStatCard icon="workers" label="Headcount" value={formatNumber(totalHeadcount)} note="Derived from position context" tone="green" />
+        <WorkforceStatCard icon="positions" label="Open Positions" value={formatNumber(openPositions)} note="Open seats by department" tone="amber" />
+        <WorkforceStatCard icon="budget" label="Budget View" value={formatMoney(totalBudget)} note="Annualized or derived" tone="purple" />
+      </section>
+
+      {readiness.isLoading || data.__errors?.departments || departmentsFallback || !departments.length ? (
+        <DataTable
+          rows={departments}
+          columns={tableColumns.departments}
+          label="Departments"
+          isLoading={readiness.isLoading}
+          isFallback={departmentsFallback}
+          error={data.__errors?.departments}
+        />
+      ) : (
+        <>
+          <section className="department-card-grid" aria-label="Department cards">
+            {departmentRows.map((row) => (
+              <article className="department-card" key={row.department.department_id}>
+                <div className="department-card-heading">
+                  <div>
+                    <h2>{row.department.department_name || row.department.department_id}</h2>
+                    <span>Head: {row.leader}</span>
+                  </div>
+                  <button type="button" className="department-edit" disabled title="Visual-only edit control" aria-label="Visual-only edit department">
+                    <UtilityIcon name="edit" />
+                  </button>
+                </div>
+                <div className="department-metrics">
+                  <div><span>Headcount</span><strong>{formatNumber(row.headcount)}</strong></div>
+                  <div><span>Budget</span><strong>{formatMoney(row.annualBudget)}</strong></div>
+                </div>
+                <div className="department-meta">
+                  <span>{row.location}</span>
+                  <span>{row.department.cost_center || row.department.department_code || row.department.department_id}</span>
+                </div>
+                <div className="avatar-stack" aria-label="Team initials">
+                  {(row.workers.length ? row.workers : [{ worker_display_name: row.department.department_name }]).slice(0, 5).map((worker, index) => (
+                    <span key={`${row.department.department_id}-${worker.worker_id || index}`}>{initials(workerName(worker))}</span>
+                  ))}
+                </div>
+              </article>
+            ))}
+          </section>
+
+          <article className="panel department-summary-panel">
+            <PanelTitle title="Department Summary" meta={`${formatNumber(departmentRows.length)} departments`} />
+            <div className="table-wrap hris-table-wrap">
+              <table className="hris-data-table">
+                <thead>
+                  <tr>
+                    <th>Department</th>
+                    <th>Head</th>
+                    <th>Headcount</th>
+                    <th>Annual Budget</th>
+                    <th>Budget / HC</th>
+                    <th>Cost Center</th>
+                    <th>Location</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {departmentRows.map((row) => (
+                    <tr key={row.department.department_id}>
+                      <td><strong>{row.department.department_name || row.department.department_id}</strong></td>
+                      <td>{row.leader}</td>
+                      <td>{formatNumber(row.headcount)}</td>
+                      <td>{formatMoney(row.annualBudget)}</td>
+                      <td>{row.budgetPerHead ? formatMoney(row.budgetPerHead) : '-'}</td>
+                      <td>{valueOrDash(row.department.cost_center || row.department.department_code)}</td>
+                      <td>{row.location}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </>
+      )}
     </section>
   );
 }
@@ -227,23 +1043,639 @@ function PanelTitle({ title, meta }) {
   );
 }
 
-function StatusBanner({ loadState, data, actionState }) {
+function NavIcon({ name }) {
+  const paths = {
+    dashboard: <path d="M4 5h6v6H4V5Zm10 0h6v6h-6V5ZM4 15h6v4H4v-4Zm10 0h6v4h-6v-4Z" />,
+    workers: <path d="M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm8 1a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM3 19c.6-3 2.4-5 5-5s4.4 2 5 5M12 19c.4-2.2 1.8-3.8 4-3.8 2.5 0 4.2 1.6 5 3.8" />,
+    departments: <path d="M4 20V7h6v13M14 20V4h6v16M2 20h20M6 10h2M6 14h2M16 8h2M16 12h2M16 16h2" />,
+    positions: <path d="M5 8h14v12H5V8Zm4 0V5h6v3M8 13h8" />,
+    payroll: <path d="M12 3v18M17 7.5c-.8-1-2.2-1.5-4-1.5-2.3 0-4 1.1-4 2.8 0 4.2 8 1.8 8 6 0 1.8-1.8 3.2-4.4 3.2-2 0-3.6-.7-4.6-1.9" />,
+    time: <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v5l3 2" />,
+    benefits: <path d="M12 20s-7-4.4-8.6-9.1C2.2 7.4 4.3 5 7 5c1.6 0 3 .8 5 2.7C14 5.8 15.4 5 17 5c2.7 0 4.8 2.4 3.6 5.9C19 15.6 12 20 12 20Z" />,
+    calendar: <path d="M5 5h14v15H5V5Zm0 5h14M8 3v4M16 3v4" />,
+    hiring: <path d="M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM3 19c.6-3 2.4-5 5-5 1.8 0 3.2.9 4.1 2.5M17 9v8M13 13h8" />,
+    training: <path d="m3 8 9-4 9 4-9 4-9-4Zm4 3v5c1.2 1.3 2.8 2 5 2s3.8-.7 5-2v-5" />,
+    headcount: <path d="M4 18v-4M9 18V8M14 18v-6M19 18V5M3 20h18" />,
+    budget: <path d="M4 19h16M7 17V9M12 17V5M17 17v-6" />,
+    forecast: <path d="M4 16c3-5 5.5-5 8-1s5 4 8-3M4 20h16" />,
+    variance: <path d="M5 8h14M5 16h14M8 5 5 8l3 3M16 13l3 3-3 3" />,
+    exports: <path d="M12 4v10M8 10l4 4 4-4M5 20h14" />,
+    administration: <path d="M12 3 4 6v6c0 4.5 3.1 7.4 8 9 4.9-1.6 8-4.5 8-9V6l-8-3Zm0 6v5" />,
+  };
   return (
-    <section className={`status-banner ${loadState}`}>
-      <div>
-        <strong>{statusText(loadState, data)}</strong>
-        <span>{actionState || `Latest validation: ${data.validationLatest?.validation_status || 'not_run'}`}</span>
+    <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <g fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7">
+        {paths[name] || paths.dashboard}
+      </g>
+    </svg>
+  );
+}
+
+function UtilityIcon({ name }) {
+  const paths = {
+    search: <path d="m20 20-4.4-4.4M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z" />,
+    bell: <path d="M18 9a6 6 0 1 0-12 0c0 7-3 7-3 7h18s-3 0-3-7M10 20h4" />,
+    chevron: <path d="m8 10 4 4 4-4" />,
+    shield: <path d="M12 3 5 6v5c0 4.4 2.8 7.5 7 9 4.2-1.5 7-4.6 7-9V6l-7-3Z" />,
+    user: <path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4 21c.8-4.3 3.5-6.5 8-6.5s7.2 2.2 8 6.5" />,
+    settings: <path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM19 12h2M3 12h2M12 3v2M12 19v2M17.7 6.3l-1.4 1.4M7.7 16.3l-1.4 1.4M17.7 17.7l-1.4-1.4M7.7 7.7 6.3 6.3" />,
+    edit: <path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3ZM14.8 7.2l2 2" />,
+    signout: <path d="M10 5H5v14h5M14 8l4 4-4 4M18 12H9" />,
+  };
+  return (
+    <svg className="utility-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <g fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8">
+        {paths[name] || paths.search}
+      </g>
+    </svg>
+  );
+}
+
+function AppSidebar({ activeSection, onNavigate }) {
+  return (
+    <aside className="sidebar">
+      <div className="brand">
+        <span className="brand-mark"><UtilityIcon name="shield" /></span>
+        <div>
+          <strong>Evergen HRIS</strong>
+          <span>Enterprise Workforce</span>
+        </div>
+        <button type="button" className="sidebar-collapse" aria-label="Collapse navigation">x</button>
       </div>
-      <div className="status-pills">
-        <span>{data.health?.version || data.config?.version || '0.4.0'}</span>
-        <span>{data.health?.build?.build_sha || 'unknown'}</span>
-        <span>{data.health?.data_status || 'offline'}</span>
+      <nav className="grouped-nav" aria-label="Enterprise HRIS sections">
+        {navGroups.map((group) => (
+          <div className="nav-group" key={group.label}>
+            <span className="nav-group-label">{group.label}</span>
+            {group.items.map((item) => (
+              <button
+                type="button"
+                className={item.label === activeSection ? 'nav-item active' : 'nav-item'}
+                key={item.label}
+                onClick={() => onNavigate(item.label)}
+              >
+                <NavIcon name={item.icon} />
+                <span>{item.label}</span>
+                {item.label === activeSection && <span className="nav-chevron">&gt;</span>}
+              </button>
+            ))}
+          </div>
+        ))}
+      </nav>
+      <button type="button" className="sign-out-shell">
+        <UtilityIcon name="signout" />
+        <span>Sign Out</span>
+      </button>
+    </aside>
+  );
+}
+
+function SearchShell() {
+  return (
+    <label className="search-shell" title="Visual shell only; search is not wired to backend filtering yet.">
+      <UtilityIcon name="search" />
+      <input readOnly aria-label="Search visual shell" placeholder="Search... visual only" />
+    </label>
+  );
+}
+
+function NotificationPopover({ items }) {
+  return (
+    <div className="notification-popover">
+      <div className="popover-heading">
+        <strong>Notifications</strong>
+        <span>{items.length} new</span>
+      </div>
+      {items.map((item) => (
+        <div className="notification-row" key={`${item.title}-${item.detail}`}>
+          <span className={`notification-dot ${item.level}`} />
+          <div>
+            <strong>{item.title}</strong>
+            <small>{item.detail}</small>
+          </div>
+          <span>{item.time}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ProfileMenu() {
+  return (
+    <div className="profile-popover">
+      <div className="profile-summary">
+        <strong>Jordan Ellis</strong>
+        <span>admin@evergen.local</span>
+      </div>
+      <button type="button"><UtilityIcon name="user" /> My Profile</button>
+      <button type="button"><UtilityIcon name="settings" /> Account Settings</button>
+      <button type="button" className="danger-action"><UtilityIcon name="signout" /> Sign Out</button>
+      <small>Profile actions are visual shell only.</small>
+    </div>
+  );
+}
+
+function AppTopbar({
+  activeSection,
+  loadState,
+  readiness,
+  data,
+  notificationOpen,
+  profileOpen,
+  onToggleNotifications,
+  onToggleProfile,
+}) {
+  const notificationItems = buildNotificationItems(readiness, data, loadState);
+  return (
+    <header className="topbar">
+      <div className="breadcrumb" aria-label="Breadcrumb">
+        <span>Evergen</span>
+        <span>&gt;</span>
+        <strong>{activeSection}</strong>
+      </div>
+      <div className="topbar-actions">
+        <SearchShell />
+        <div className="popover-anchor">
+          <button
+            type="button"
+            className="icon-button notification-button"
+            aria-label="Read notifications"
+            aria-expanded={notificationOpen}
+            onClick={onToggleNotifications}
+          >
+            <UtilityIcon name="bell" />
+            <span className="notification-indicator" />
+          </button>
+          {notificationOpen && <NotificationPopover items={notificationItems} />}
+        </div>
+        <div className="popover-anchor">
+          <button
+            type="button"
+            className="user-trigger"
+            aria-label="Open profile menu"
+            aria-expanded={profileOpen}
+            onClick={onToggleProfile}
+          >
+            <span className="avatar">{initials('Jordan Ellis')}</span>
+            <span className="user-copy">
+              <strong>Jordan Ellis</strong>
+              <small>HR Administrator</small>
+            </span>
+            <UtilityIcon name="chevron" />
+          </button>
+          {profileOpen && <ProfileMenu />}
+        </div>
+      </div>
+    </header>
+  );
+}
+
+function PageHeading({ activeSection }) {
+  const isDashboard = activeSection === 'Dashboard';
+  const pageActions = {
+    Workers: ['Add Employee'],
+    Departments: ['Add Department'],
+    Positions: ['Add Position'],
+    Payroll: ['Export', 'Run Payroll'],
+    'Time & Attendance': ['View Calendar', 'Approve Timesheets'],
+    Benefits: ['Open Enrollment', 'Add Plan'],
+    'PTO / Absence': ['New Request'],
+    'Hiring & Terminations': ['Terminate', 'Open Requisition'],
+    'Training / Compliance': ['Add Course'],
+    'Headcount Planning': ['Export Plan', 'Submit for Approval'],
+    'Labor Budget': ['Download Report', 'Update Budget'],
+    'Forecast Scenarios': ['New Scenario'],
+    'Plan vs Actual': ['Export'],
+    'Reports / Exports': ['Custom Export'],
+  };
+  const actionLabels = pageActions[activeSection] || [];
+  return (
+    <div className={isDashboard ? 'page-heading dashboard-page-heading' : 'page-heading'}>
+      <div>
+        <h1>{activeSection}</h1>
+        <p>{isDashboard ? `${formatLongDate()} - Welcome back, Jordan.` : sectionDescriptions[activeSection]}</p>
+      </div>
+      {isDashboard && (
+        <div className="page-actions" aria-label="Dashboard actions">
+          <button type="button" disabled title="Visual-only dashboard shell action">Export Report</button>
+          <button type="button" className="primary" disabled title="Visual-only dashboard shell action">Add Employee</button>
+        </div>
+      )}
+      {!isDashboard && actionLabels.length > 0 && (
+        <div className="page-actions" aria-label={`${activeSection} actions`}>
+          {actionLabels.map((label, index) => (
+            <button
+              type="button"
+              className={index === actionLabels.length - 1 ? 'primary' : ''}
+              disabled
+              title="Visual-only HRIS control; no backend mutation workflow is implemented"
+              key={label}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StatusBadge({ status }) {
+  const normalized = String(status || 'unknown').toLowerCase();
+  return <span className={`status-badge ${normalized}`}>{status || 'unknown'}</span>;
+}
+
+function WorkflowMessages({ title, items, level = 'warning' }) {
+  if (!items?.length) return null;
+  return (
+    <div className={`workflow-message ${level}`}>
+      <strong>{title}</strong>
+      <ul>
+        {items.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function StaffingPreviewDetails({ preview }) {
+  if (!preview) {
+    return <div className="empty-state">Run preview to see proposed IDs, validation results, and position context.</div>;
+  }
+  const worker = preview.proposed_worker || {};
+  const assignment = preview.proposed_assignment || {};
+  const context = preview.position_context || {};
+  const position = context.position || {};
+  const site = context.site || {};
+  const department = context.department || {};
+  const jobProfile = context.job_profile || {};
+  const affectedEntities = preview.affected_entities || [];
+
+  return (
+    <div className="workflow-preview">
+      <div className="workflow-status-row">
+        <StatusBadge status={preview.can_commit ? 'ready' : preview.status} />
+        <span>{preview.can_commit ? 'Preview can be committed.' : 'Preview is blocked.'}</span>
+      </div>
+      <WorkflowMessages title="Blocking errors" items={preview.blocking_errors || []} level="danger" />
+      <WorkflowMessages title="Warnings" items={preview.warnings || []} />
+      <div className="preview-grid">
+        <div>
+          <span>Proposed worker</span>
+          <strong>{valueOrDash(worker.worker_id)}</strong>
+          <small>{valueOrDash(worker.employee_number)} / {valueOrDash(worker.worker_display_name)}</small>
+        </div>
+        <div>
+          <span>Proposed assignment</span>
+          <strong>{valueOrDash(assignment.assignment_id)}</strong>
+          <small>{valueOrDash(assignment.effective_start_date)} / {valueOrDash(assignment.fte)} FTE</small>
+        </div>
+        <div>
+          <span>Position</span>
+          <strong>{valueOrDash(position.position_id)}</strong>
+          <small>{valueOrDash(position.position_title)}</small>
+        </div>
+        <div>
+          <span>Site</span>
+          <strong>{valueOrDash(site.site_id || position.site_id)}</strong>
+          <small>{valueOrDash(site.site_name || site.city)}</small>
+        </div>
+        <div>
+          <span>Department</span>
+          <strong>{valueOrDash(department.department_id || position.department_id)}</strong>
+          <small>{valueOrDash(department.department_name || department.cost_center)}</small>
+        </div>
+        <div>
+          <span>Job profile</span>
+          <strong>{valueOrDash(jobProfile.job_profile_id || position.job_profile_id)}</strong>
+          <small>{valueOrDash(jobProfile.job_title || jobProfile.job_level)}</small>
+        </div>
+      </div>
+      {affectedEntities.length > 0 && (
+        <div className="affected-entities" aria-label="Affected entities">
+          {affectedEntities.map((entity) => (
+            <span key={`${entity.entity_type}-${entity.entity_id}`}>
+              {entity.entity_type}: {entity.entity_id}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StaffingWorkflowPanel({
+  readiness,
+  state,
+  workflowDisabled,
+  onClose,
+  onFieldChange,
+  onPreview,
+  onCommit,
+}) {
+  if (!state.selectedPosition) return null;
+  const canCommit = Boolean(state.preview?.can_commit) && !workflowDisabled && !state.isCommitting;
+  const position = state.selectedPosition;
+  const result = state.result;
+  const auditRef = result?.audit_metadata_ref?.entity_id || result?.audit_metadata_path || 'not available';
+
+  return (
+    <article className="panel staffing-workflow-panel">
+      <PanelTitle title={`Staff position ${position.position_id}`} meta={position.position_title || 'open position'} />
+      <div className="workflow-body">
+        {workflowDisabled && (
+          <div className="empty-state warning-state">Connect to FastAPI real data before previewing or committing staffing changes.</div>
+        )}
+        {state.error && <div className="empty-state error-state">{state.error}</div>}
+        {state.message && <div className="empty-state success-state">{state.message}</div>}
+        <div className="workflow-form">
+          <label>
+            <span>Worker display name</span>
+            <input
+              type="text"
+              value={state.form.worker_display_name}
+              onChange={(event) => onFieldChange('worker_display_name', event.target.value)}
+              placeholder="Avery Taylor"
+            />
+          </label>
+          <label>
+            <span>Employee type</span>
+            <select value={state.form.employee_type} onChange={(event) => onFieldChange('employee_type', event.target.value)}>
+              <option value="regular_full_time">regular_full_time</option>
+              <option value="regular_part_time">regular_part_time</option>
+              <option value="contractor">contractor</option>
+            </select>
+          </label>
+          <label>
+            <span>Worker type</span>
+            <select value={state.form.worker_type} onChange={(event) => onFieldChange('worker_type', event.target.value)}>
+              <option value="employee">employee</option>
+              <option value="contingent_worker">contingent_worker</option>
+            </select>
+          </label>
+          <label>
+            <span>Home country</span>
+            <input
+              type="text"
+              value={state.form.home_country}
+              onChange={(event) => onFieldChange('home_country', event.target.value)}
+            />
+          </label>
+          <label>
+            <span>Effective date</span>
+            <input
+              type="date"
+              value={state.form.effective_date}
+              onChange={(event) => onFieldChange('effective_date', event.target.value)}
+            />
+          </label>
+        </div>
+        <div className="workflow-actions">
+          <button type="button" onClick={onClose}>Close</button>
+          <button type="button" className="primary" disabled={workflowDisabled || state.isPreviewing} onClick={onPreview}>
+            {state.isPreviewing ? 'Previewing' : 'Preview'}
+          </button>
+          <button type="button" disabled={!canCommit} onClick={onCommit}>
+            {state.isCommitting ? 'Committing' : 'Commit staffing'}
+          </button>
+        </div>
+        <StaffingPreviewDetails preview={state.preview} />
+        {result && (
+          <div className={`workflow-result ${result.status === 'completed' ? 'success' : 'warning'}`}>
+            <strong>{result.status === 'completed' ? 'Staffing committed' : 'Commit blocked'}</strong>
+            <div className="preview-grid compact">
+              <div><span>Operation</span><strong>{valueOrDash(result.operation_id)}</strong><small>{result.status}</small></div>
+              <div><span>Worker</span><strong>{valueOrDash(result.worker_id)}</strong><small>created worker id</small></div>
+              <div><span>Assignment</span><strong>{valueOrDash(result.assignment_id)}</strong><small>created assignment id</small></div>
+              <div><span>Audit</span><strong>{valueOrDash(auditRef)}</strong><small>workforce operation metadata</small></div>
+              <div><span>Validation</span><strong>{freshnessLabel(readiness.validationFreshness)}</strong><small>{result.validation_status || readiness.validationStatus}</small></div>
+              <div><span>Export</span><strong>{freshnessLabel(readiness.exportFreshness)}</strong><small>{readiness.exportBatch || 'none'}</small></div>
+            </div>
+            <WorkflowMessages title="Commit blocking errors" items={result.blocking_errors || []} level="danger" />
+            <WorkflowMessages title="Commit warnings" items={result.warnings || []} />
+          </div>
+        )}
+      </div>
+    </article>
+  );
+}
+
+function Positions({ data, readiness, workflow }) {
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [departmentFilter, setDepartmentFilter] = useState('All');
+  const positions = rowsOf(data.positions);
+  const openPositionRows = rowsOf(data.workforceOpenPositions);
+  const positionsFallback = fallbackFor(data, 'positions');
+  const openContextFallback = fallbackFor(data, 'workforceOpenPositions');
+  const positionContextState = usePositionContextMap(positions, readiness, positionsFallback);
+  const openDetailsById = openPositionRows.reduce((acc, item) => {
+    const positionId = item?.position?.position_id;
+    if (positionId) acc[positionId] = item;
+    return acc;
+  }, {});
+  const contextById = { ...openDetailsById, ...positionContextState.contexts };
+  const openCount = positions.filter(isOpenPosition).length;
+  const filledCount = positions.filter((position) => String(position.position_status || '').toLowerCase() === 'filled').length;
+  const otherCount = Math.max(0, positions.length - openCount - filledCount);
+  const workflowDisabled = readiness.isOffline || readiness.isLoading || positionsFallback;
+  const departmentOptions = uniqueOptions(positions.map((position) => {
+    const context = contextById[position.position_id] || {};
+    return context.department?.department_name || position.department_id;
+  }));
+  const statusOptions = uniqueOptions(positions.map((position) => position.position_status));
+  const filteredPositions = positions.filter((position) => {
+    const context = contextById[position.position_id] || {};
+    const department = context.department || {};
+    const site = context.site || {};
+    const jobProfile = context.job_profile || {};
+    const currentWorker = context.current_worker || {};
+    const departmentLabel = department.department_name || position.department_id || '';
+    if (statusFilter !== 'All' && position.position_status !== statusFilter) return false;
+    if (departmentFilter !== 'All' && departmentFilter !== departmentLabel) return false;
+    return textMatchesQuery([
+      position.position_id,
+      position.position_code,
+      position.position_title,
+      position.position_status,
+      departmentLabel,
+      site.site_name,
+      site.city,
+      jobProfile.job_title,
+      jobProfile.job_level,
+      currentWorker.worker_display_name,
+    ], query);
+  });
+
+  return (
+    <section className="workforce-page">
+      <div className="page-count-line">
+        {formatNumber(filteredPositions.length)} of {formatNumber(data.positions?.count ?? positions.length)} positions
+        {positionContextState.isLoading && <span>Loading job profile context</span>}
+        {positionContextState.errorCount > 0 && <span>{formatNumber(positionContextState.errorCount)} context request(s) unavailable</span>}
+      </div>
+      <section className="workforce-summary-grid">
+        <WorkforceStatCard icon="positions" label="Open Positions" value={formatNumber(openCount)} note="Available for guarded staffing" />
+        <WorkforceStatCard icon="workers" label="Filled Positions" value={formatNumber(filledCount)} note="Current source status" tone="green" />
+        <WorkforceStatCard icon="forecast" label="Other Status" value={formatNumber(otherCount)} note="Frozen, closed, or pending" tone="slate" />
+      </section>
+      <WorkforceToolbar searchValue={query} onSearchChange={setQuery} searchPlaceholder="Search positions...">
+        <select className="hris-filter-select" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filter positions by status">
+          <option value="All">All statuses</option>
+          {statusOptions.map((status) => <option value={status} key={status}>{compactStatus(status)}</option>)}
+        </select>
+        <select className="hris-filter-select" value={departmentFilter} onChange={(event) => setDepartmentFilter(event.target.value)} aria-label="Filter positions by department">
+          <option value="All">All departments</option>
+          {departmentOptions.map((department) => <option value={department} key={department}>{department}</option>)}
+        </select>
+      </WorkforceToolbar>
+
+      {data.__errors?.workforceOpenPositions && !openContextFallback && (
+        <div className="empty-state warning-state">Open-position context failed to load: {data.__errors.workforceOpenPositions}</div>
+      )}
+
+      {readiness.isLoading || data.__errors?.positions || positionsFallback || !positions.length ? (
+        <DataTable
+          rows={positions}
+          columns={tableColumns.positions}
+          label="Positions"
+          isLoading={readiness.isLoading}
+          isFallback={positionsFallback}
+          error={data.__errors?.positions}
+        />
+      ) : (
+        <div className="table-wrap hris-table-wrap">
+          <table className="hris-data-table positions-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Title</th>
+                <th>Department</th>
+                <th>Level</th>
+                <th>Status</th>
+                <th>Filled By</th>
+                <th>Salary Range</th>
+                <th>Open Date</th>
+                <th aria-label="Actions" />
+              </tr>
+            </thead>
+            <tbody>
+              {filteredPositions.map((position, index) => {
+                const open = isOpenPosition(position);
+                const context = contextById[position.position_id] || {};
+                const contextPosition = context.position || position;
+                const department = context.department || {};
+                const jobProfile = context.job_profile || {};
+                const currentWorker = context.current_worker || {};
+                return (
+                  <tr key={position.position_id || index}>
+                    <td>{valueOrDash(position.position_id)}</td>
+                    <td>
+                      <strong>{valueOrDash(contextPosition.position_title || position.position_title)}</strong>
+                      <small className="table-note">{valueOrDash(contextPosition.position_code || position.position_code || contextPosition.job_profile_id || position.job_profile_id)}</small>
+                    </td>
+                    <td>{valueOrDash(department.department_name || contextPosition.department_id || position.department_id)}</td>
+                    <td><span className="level-pill">{valueOrDash(jobProfile.job_level || jobProfile.pay_type || 'N/A')}</span></td>
+                    <td><StatusBadge status={contextPosition.position_status || position.position_status} /></td>
+                    <td>{valueOrDash(currentWorker.worker_display_name || (open ? '' : 'Context pending'))}</td>
+                    <td>{formatRateRange(jobProfile)}</td>
+                    <td>{valueOrDash(contextPosition.opened_date || position.opened_date)}</td>
+                    <td className="action-cell">
+                      {open ? (
+                        <button
+                          type="button"
+                          disabled={workflowDisabled}
+                          onClick={() => workflow.onOpen(position)}
+                        >
+                          Staff position
+                        </button>
+                      ) : (
+                        <VisualRowAction label="Visual-only position row actions" />
+                      )}
+                      {context?.warnings?.length ? <small className="table-note">{context.warnings.join(' ')}</small> : null}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {!filteredPositions.length && <div className="empty-state">No positions match the current filters.</div>}
+        </div>
+      )}
+
+      {openContextFallback && (
+        <div className="empty-state warning-state">Offline preview: open-position workflow context is not real operational data.</div>
+      )}
+
+      <StaffingWorkflowPanel
+        readiness={readiness}
+        state={workflow.state}
+        workflowDisabled={workflowDisabled}
+        onClose={workflow.onClose}
+        onFieldChange={workflow.onFieldChange}
+        onPreview={workflow.onPreview}
+        onCommit={workflow.onCommit}
+      />
+    </section>
+  );
+}
+
+function WarningChips({ readiness }) {
+  if (readiness.isLoading) {
+    return <span className="readiness-chip loading">Loading readiness</span>;
+  }
+  if (!readiness.warnings.length) {
+    return <span className="readiness-chip ready">No active warnings</span>;
+  }
+  return readiness.warnings.slice(0, 5).map((warning) => (
+    <span className={`readiness-chip ${warning.level}`} key={`${warning.label}-${warning.detail}`}>
+      {warning.label}
+    </span>
+  ));
+}
+
+function StatusBanner({ readiness, actionState }) {
+  return (
+    <section className={`status-banner readiness-banner ${readiness.level}`}>
+      <div className="readiness-message">
+        <strong>{readiness.summary}</strong>
+        <span>{actionState || readiness.detail}</span>
+      </div>
+      <div className="readiness-facts" aria-label="Operational readiness facts">
+        <div>
+          <span>API</span>
+          <strong>{readiness.connectionLabel}</strong>
+          <small>{readiness.apiBaseUrl}</small>
+        </div>
+        <div>
+          <span>Storage</span>
+          <strong>{readiness.storageBackend}</strong>
+          <small>default source mode</small>
+        </div>
+        <div>
+          <span>Generation</span>
+          <strong>{formatTimestamp(readiness.generationAt)}</strong>
+          <small>latest source write</small>
+        </div>
+        <div>
+          <span>Validation</span>
+          <strong>{readiness.validationStatus}</strong>
+          <small>{freshnessLabel(readiness.validationFreshness)}</small>
+        </div>
+        <div>
+          <span>Export</span>
+          <strong>{readiness.exportBatch}</strong>
+          <small>{freshnessLabel(readiness.exportFreshness)}</small>
+        </div>
+      </div>
+      <div className="readiness-chips" aria-label="Active readiness warnings">
+        <WarningChips readiness={readiness} />
       </div>
     </section>
   );
 }
 
-function OperationConsole({ data, actionState, onAction, onContinuousStart, onContinuousStop }) {
+function OperationConsole({ data, readiness, actionState, onAction, onContinuousStart, onContinuousStop }) {
   const [cycles, setCycles] = useState(1);
   const [intervalSeconds, setIntervalSeconds] = useState(5);
   const latestValidation = data.validationLatest || {};
@@ -251,23 +1683,25 @@ function OperationConsole({ data, actionState, onAction, onContinuousStart, onCo
   const continuous = data.continuous || {};
   const logRows = (data.continuousLogs?.lines || []).slice(-10).map((line, index) => ({ line: index + 1, message: line }));
   const runRows = (data.runs?.runs || []).slice(0, 8);
+  const actionsDisabled = readiness.isOffline || readiness.isLoading;
 
   return (
     <section className="section-stack">
       <details className="panel wide admin-controls-panel">
         <summary>
-          <span>Admin / Simulator Controls</span>
+          <span>Operational Controls</span>
           <small>{actionState || data.generation?.status || 'idle'}</small>
         </summary>
         <div className="admin-controls-body">
           <p className="section-note admin-controls-note">
-            Mutation controls remain available for demonstrations but are collapsed away from the public KPI dashboard.
+            Guarded mutation controls write to local source data and remain explicit for review.
+            {actionsDisabled ? ' Connect to the FastAPI API before running admin actions.' : ''}
           </p>
           <div className="control-row">
-            <button type="button" className="primary" onClick={() => onAction('seed')}>Generate seed</button>
-            <button type="button" onClick={() => onAction('incremental')}>Run incremental</button>
-            <button type="button" onClick={() => onAction('validate')}>Run validation</button>
-            <button type="button" onClick={() => onAction('export')}>Export batch</button>
+            <button type="button" className="primary" disabled={actionsDisabled} onClick={() => onAction('seed')}>Generate seed</button>
+            <button type="button" disabled={actionsDisabled} onClick={() => onAction('incremental')}>Run incremental</button>
+            <button type="button" disabled={actionsDisabled} onClick={() => onAction('validate')}>Run validation</button>
+            <button type="button" disabled={actionsDisabled} onClick={() => onAction('export')}>Export batch</button>
           </div>
           <div className="control-form">
             <label>
@@ -278,8 +1712,8 @@ function OperationConsole({ data, actionState, onAction, onContinuousStart, onCo
               <span>Interval seconds</span>
               <input type="number" min="5" value={intervalSeconds} onChange={(event) => setIntervalSeconds(Number(event.target.value))} />
             </label>
-            <button type="button" onClick={() => onContinuousStart({ cycles, intervalSeconds })}>Start continuous</button>
-            <button type="button" onClick={onContinuousStop}>Stop continuous</button>
+            <button type="button" disabled={actionsDisabled} onClick={() => onContinuousStart({ cycles, intervalSeconds })}>Start continuous</button>
+            <button type="button" disabled={actionsDisabled} onClick={onContinuousStop}>Stop continuous</button>
           </div>
           <div className="metric-strip">
             <div><span>Continuous</span><strong>{continuous.status || 'stopped'}</strong></div>
@@ -293,167 +1727,2450 @@ function OperationConsole({ data, actionState, onAction, onContinuousStart, onCo
       <section className="section-grid">
         <article className="panel">
           <PanelTitle title="Run History" meta={`${formatNumber(runRows.length)} latest`} />
-          <DataTable rows={runRows} columns={['run_id', 'run_type', 'mode', 'status', 'generated_at', 'row_count']} />
+          <DataTable
+            rows={runRows}
+            columns={['run_id', 'run_type', 'mode', 'status', 'generated_at', 'row_count']}
+            label="run history"
+            isLoading={readiness.isLoading}
+            isFallback={fallbackFor(data, 'runs')}
+            error={data.__errors?.runs}
+          />
         </article>
         <article className="panel">
           <PanelTitle title="Generation Logs" meta={data.continuousLogs?.status || 'no_data'} />
-          <DataTable rows={logRows} columns={['line', 'message']} />
+          <DataTable
+            rows={logRows}
+            columns={['line', 'message']}
+            label="generation logs"
+            isLoading={readiness.isLoading}
+            isFallback={fallbackFor(data, 'continuousLogs')}
+            error={data.__errors?.continuousLogs}
+          />
         </article>
       </section>
     </section>
   );
 }
 
-function Dashboard({ data, actionState, onAction, onContinuousStart, onContinuousStop }) {
-  const dashboard = data.dashboard;
-  const kpis = [
-    ['Active workers', formatNumber(dashboard.active_workers), 'Current ADP-like status'],
-    ['Open positions', formatNumber(dashboard.open_positions), 'Vacancy pressure'],
-    ['Plan variance', formatPercent(dashboard.headcount_plan_variance), 'Budget vs actual headcount'],
-    ['Payroll cost', formatMoney(dashboard.payroll_cost), 'Latest pay period'],
-    ['Overtime hours', formatNumber(dashboard.overtime_hours), 'Latest pay period'],
-    ['Turnover rate', formatPercent(dashboard.turnover_rate), 'Terminated workers / total'],
-    ['Vacancy rate', formatPercent(dashboard.vacancy_rate), 'Open positions / total'],
-    ['PTO liability', formatMoney(dashboard.pto_liability), 'Estimated hourly liability'],
-    ['Training compliance', formatPercent(dashboard.training_compliance_rate), 'Valid controlled-role certs'],
-    ['Validation', dashboard.latest_validation_status || 'not_run', `${dashboard.validation_error_count || 0} errors`],
+function ReadinessOverview({ readiness }) {
+  const cards = [
+    ['API', readiness.connectionLabel, readiness.apiBaseUrl],
+    ['Generation', formatTimestamp(readiness.generationAt), 'latest source write'],
+    ['Validation', readiness.validationStatus, `${freshnessLabel(readiness.validationFreshness)} · ${formatTimestamp(readiness.validationAt)}`],
+    ['Export', readiness.exportBatch, `${freshnessLabel(readiness.exportFreshness)} · ${formatTimestamp(readiness.exportAt)}`],
+    ['Warnings', formatNumber(readiness.warningCount), readiness.warningCount ? 'review active chips' : 'no active warnings'],
   ];
+  return (
+    <section className="readiness-overview" aria-label="Operational readiness overview">
+      {cards.map(([label, value, note]) => (
+        <article className={`readiness-card ${readiness.level}`} key={label}>
+          <span>{label}</span>
+          <strong>{value}</strong>
+          <small>{note}</small>
+        </article>
+      ))}
+    </section>
+  );
+}
+
+function numberValue(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : 0;
+}
+
+function displayFromCode(value) {
+  const text = String(value || 'unknown').replaceAll('_', ' ');
+  return text.replace(/\b\w/g, (character) => character.toUpperCase());
+}
+
+function statusToken(value) {
+  return String(value || 'unknown').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+}
+
+function compactDate(value) {
+  const parsed = timestampMs(value);
+  if (!parsed) return 'Not scheduled';
+  return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(new Date(parsed));
+}
+
+function workerName(worker) {
+  return worker?.worker_display_name || [worker?.first_name, worker?.last_name].filter(Boolean).join(' ') || worker?.worker_id || 'Unknown worker';
+}
+
+function sumField(rows, field) {
+  return rows.reduce((total, row) => total + numberValue(row[field]), 0);
+}
+
+function workersById(workers) {
+  return new Map(workers.map((worker) => [worker.worker_id, worker]));
+}
+
+function fullDate(value) {
+  const parsed = timestampMs(value);
+  if (!parsed) return '-';
+  return new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'short', day: '2-digit' }).format(new Date(parsed));
+}
+
+function monthLabel(value) {
+  const parsed = timestampMs(value);
+  if (!parsed) return 'Undated';
+  return new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric' }).format(new Date(parsed));
+}
+
+function monthKey(value) {
+  const parsed = timestampMs(value);
+  if (!parsed) return 'undated';
+  return new Date(parsed).toISOString().slice(0, 7);
+}
+
+function addDaysLabel(value, days) {
+  const parsed = timestampMs(value);
+  if (!parsed) return 'Not scheduled';
+  const date = new Date(parsed);
+  date.setDate(date.getDate() + days);
+  return new Intl.DateTimeFormat('en-US', { month: 'short', day: '2-digit', year: 'numeric' }).format(date);
+}
+
+function dayCountFromHours(hours) {
+  const days = numberValue(hours) / 8;
+  if (!days) return '0d';
+  return `${Number.isInteger(days) ? days : days.toFixed(1)}d`;
+}
+
+function percentNumber(value, total) {
+  if (!total) return 0;
+  return Math.max(0, Math.min(100, (numberValue(value) / total) * 100));
+}
+
+function averageValue(rows, field) {
+  if (!rows.length) return 0;
+  return rows.reduce((total, row) => total + numberValue(row[field]), 0) / rows.length;
+}
+
+function latestByDate(rows, field) {
+  return [...rows].sort((a, b) => (timestampMs(b[field]) || 0) - (timestampMs(a[field]) || 0))[0] || null;
+}
+
+function ProgressBar({ value, max = 100, label }) {
+  const percentage = percentNumber(value, max);
+  return (
+    <div className="progress-meter" aria-label={label || `${Math.round(percentage)} percent`}>
+      <span style={{ width: `${Math.max(4, percentage)}%` }} />
+      <strong>{Math.round(percentage)}%</strong>
+    </div>
+  );
+}
+
+function buildPayrollTrend(planActualRows, payrollCost) {
+  const grouped = new Map();
+  planActualRows.forEach((row) => {
+    const key = row.planning_period_id || row.period_id || row.generated_at || 'Current';
+    const current = grouped.get(key) || { key, plan: 0, actual: 0 };
+    current.plan += numberValue(row.planned_labor_cost || row.planned_payroll_cost || row.planned_cost);
+    current.actual += numberValue(row.actual_labor_cost || row.actual_payroll_cost || row.actual_cost);
+    grouped.set(key, current);
+  });
+
+  const sourceSeries = Array.from(grouped.values())
+    .filter((row) => row.plan || row.actual)
+    .sort((a, b) => String(a.key).localeCompare(String(b.key)))
+    .slice(-6)
+    .map((row) => ({
+      label: String(row.key).replace('PER-', ''),
+      plan: row.plan,
+      actual: row.actual,
+    }));
+
+  if (sourceSeries.length) {
+    return {
+      series: sourceSeries,
+      note: 'Source: Adaptive-like plan/actual bridge.',
+    };
+  }
+
+  const base = payrollCost || 1;
+  const monthLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'];
+  return {
+    series: monthLabels.map((label, index) => ({
+      label,
+      plan: base * (0.9 + index * 0.018),
+      actual: base * (0.88 + index * 0.022),
+    })),
+    note: 'Derived from current payroll summary until monthly trend data is loaded.',
+  };
+}
+
+function chartPoints(series, key, maxValue) {
+  const width = 600;
+  const height = 220;
+  const paddingX = 30;
+  const paddingY = 28;
+  const innerWidth = width - paddingX * 2;
+  const innerHeight = height - paddingY * 2;
+  const divisor = Math.max(series.length - 1, 1);
+  return series.map((row, index) => {
+    const x = paddingX + (index / divisor) * innerWidth;
+    const y = height - paddingY - (numberValue(row[key]) / maxValue) * innerHeight;
+    return { x, y };
+  });
+}
+
+function pointsAttribute(points) {
+  return points.map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(' ');
+}
+
+function buildWorkforceTypeSegments(workers, activeWorkerCount) {
+  const palette = ['#2563eb', '#14b8a6', '#f59e0b', '#7c3aed'];
+  const counts = new Map();
+  workers.forEach((worker) => {
+    if (String(worker.current_status || '').toLowerCase() && String(worker.current_status || '').toLowerCase() !== 'active') {
+      return;
+    }
+    const label = displayFromCode(worker.employee_type || worker.worker_type || 'Unknown');
+    counts.set(label, (counts.get(label) || 0) + 1);
+  });
+
+  const segments = Array.from(counts.entries()).map(([label, value], index) => ({
+    label,
+    value,
+    color: palette[index % palette.length],
+  }));
+
+  if (segments.length) return segments;
+
+  return [{
+    label: 'Active workforce',
+    value: activeWorkerCount,
+    color: palette[0],
+  }];
+}
+
+function donutGradient(segments) {
+  const total = segments.reduce((sum, segment) => sum + segment.value, 0);
+  if (!total) return '#e7edf5';
+  let cursor = 0;
+  return `conic-gradient(${segments.map((segment) => {
+    const start = cursor;
+    const end = cursor + (segment.value / total) * 360;
+    cursor = end;
+    return `${segment.color} ${start}deg ${end}deg`;
+  }).join(', ')})`;
+}
+
+function buildDepartmentHeadcount(payrollRows, departments, positions) {
+  const departmentNames = new Map(departments.map((row) => [row.department_id, row.department_name || row.department_id]));
+  const payrollCounts = new Map();
+
+  payrollRows.forEach((row) => {
+    const departmentId = row.department_id || 'unknown';
+    const existing = payrollCounts.get(departmentId) || new Set();
+    existing.add(row.worker_id || row.pay_statement_id);
+    payrollCounts.set(departmentId, existing);
+  });
+
+  const rows = Array.from(payrollCounts.entries()).map(([departmentId, workerIds]) => ({
+    label: departmentNames.get(departmentId) || departmentId,
+    value: workerIds.size,
+  }));
+
+  if (rows.length) {
+    return rows.sort((a, b) => b.value - a.value).slice(0, 5);
+  }
+
+  const positionCounts = new Map();
+  positions.forEach((row) => {
+    const departmentId = row.department_id || 'unknown';
+    positionCounts.set(departmentId, (positionCounts.get(departmentId) || 0) + 1);
+  });
+
+  return Array.from(positionCounts.entries())
+    .map(([departmentId, value]) => ({ label: departmentNames.get(departmentId) || departmentId, value }))
+    .sort((a, b) => b.value - a.value)
+    .slice(0, 5);
+}
+
+function openPositionRows(workforceOpenPositions, positions) {
+  const rows = rowsOf(workforceOpenPositions);
+  if (rows.length) return rows;
+  return positions
+    .filter((position) => isOpenPosition(position))
+    .map((position) => ({ position, department: null, site: null, job_profile: null, staffing_eligible: true }));
+}
+
+function DashboardKpiCard({ icon, label, value, note, tone = 'blue' }) {
+  return (
+    <article className={`dashboard-kpi-card ${tone}`}>
+      <div className="dashboard-kpi-topline">
+        <span>{label}</span>
+        <span className="dashboard-kpi-icon"><NavIcon name={icon} /></span>
+      </div>
+      <strong>{value}</strong>
+      <small>{note}</small>
+    </article>
+  );
+}
+
+function PayrollPlanChart({ planActualRows, payrollCost }) {
+  const { series, note } = buildPayrollTrend(planActualRows, payrollCost);
+  const maxValue = Math.max(1, ...series.flatMap((row) => [numberValue(row.plan), numberValue(row.actual)]));
+  const planPoints = chartPoints(series, 'plan', maxValue);
+  const actualPoints = chartPoints(series, 'actual', maxValue);
+  const actualLine = pointsAttribute(actualPoints);
+  const planLine = pointsAttribute(planPoints);
+  const areaPoints = `${actualLine} ${actualPoints.at(-1)?.x.toFixed(1) || 570},192 30,192`;
+  const latest = series.at(-1) || {};
 
   return (
-    <section className="section-stack">
-      <section className="kpi-grid" aria-label="Workforce summary">
-        {kpis.map(([label, value, note]) => (
-          <KpiCard key={label} label={label} value={value} note={note} />
+    <article className="panel dashboard-chart-panel dashboard-payroll-panel">
+      <div className="dashboard-panel-heading">
+        <div>
+          <h2>Payroll - Plan vs Actual</h2>
+          <span>{note}</span>
+        </div>
+        <strong>{formatMoney(latest.actual || payrollCost)}</strong>
+      </div>
+      <svg className="payroll-chart" viewBox="0 0 600 220" role="img" aria-label="Payroll plan versus actual chart">
+        {[44, 81, 118, 155, 192].map((y) => (
+          <line key={y} x1="30" x2="570" y1={y} y2={y} />
         ))}
+        <polygon points={areaPoints} className="chart-area" />
+        <polyline points={planLine} className="chart-line plan" />
+        <polyline points={actualLine} className="chart-line actual" />
+        {series.map((row, index) => {
+          const point = actualPoints[index];
+          return (
+            <g key={row.label}>
+              <circle cx={point.x} cy={point.y} r="4" />
+              <text x={point.x} y="212">{row.label}</text>
+            </g>
+          );
+        })}
+      </svg>
+      <div className="dashboard-chart-legend">
+        <span><i className="legend-dot actual" /> Actual</span>
+        <span><i className="legend-dot plan" /> Plan</span>
+      </div>
+    </article>
+  );
+}
+
+function WorkforceTypeCard({ segments }) {
+  const total = segments.reduce((sum, segment) => sum + segment.value, 0);
+  return (
+    <article className="panel dashboard-chart-panel">
+      <div className="dashboard-panel-heading">
+        <div>
+          <h2>Workforce Type</h2>
+          <span>Derived from connected worker records.</span>
+        </div>
+      </div>
+      <div className="donut-layout">
+        <div className="donut-ring" style={{ background: donutGradient(segments) }}>
+          <strong>{formatNumber(total)}</strong>
+          <span>workers</span>
+        </div>
+        <div className="donut-legend">
+          {segments.map((segment) => (
+            <div key={segment.label}>
+              <i style={{ background: segment.color }} />
+              <span>{segment.label}</span>
+              <strong>{formatNumber(segment.value)}</strong>
+            </div>
+          ))}
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function DepartmentHeadcountCard({ rows }) {
+  const maxValue = Math.max(1, ...rows.map((row) => row.value));
+  return (
+    <article className="panel dashboard-list-panel">
+      <div className="dashboard-panel-heading">
+        <div>
+          <h2>Headcount by Department</h2>
+          <span>Payroll-derived workforce distribution.</span>
+        </div>
+      </div>
+      <div className="department-bars">
+        {rows.length ? rows.map((row) => (
+          <div className="department-bar-row" key={row.label}>
+            <div>
+              <span>{row.label}</span>
+              <strong>{formatNumber(row.value)}</strong>
+            </div>
+            <div className="department-track">
+              <span style={{ width: `${Math.max(8, (row.value / maxValue) * 100)}%` }} />
+            </div>
+          </div>
+        )) : <div className="empty-state">No department distribution is available.</div>}
+      </div>
+    </article>
+  );
+}
+
+function RecentPtoCard({ absenceRows, workersById }) {
+  const rows = [...absenceRows]
+    .sort((a, b) => (timestampMs(b.request_date) || 0) - (timestampMs(a.request_date) || 0))
+    .slice(0, 4);
+  return (
+    <article className="panel dashboard-list-panel">
+      <div className="dashboard-panel-heading">
+        <div>
+          <h2>Recent PTO Requests</h2>
+          <span>From ADP-like absence requests.</span>
+        </div>
+      </div>
+      <div className="dashboard-record-list">
+        {rows.length ? rows.map((row) => {
+          const worker = workersById.get(row.worker_id);
+          return (
+            <div className="dashboard-record-row" key={row.absence_request_id || row.worker_id}>
+              <span className="mini-avatar">{initials(workerName(worker))}</span>
+              <div>
+                <strong>{workerName(worker)}</strong>
+                <span>{displayFromCode(row.absence_type)} - {formatNumber(row.hours_requested || 0)} hours - {compactDate(row.request_date)}</span>
+              </div>
+              <span className={`status-pill ${statusToken(row.approval_status)}`}>{row.approval_status || 'unknown'}</span>
+            </div>
+          );
+        }) : <div className="empty-state">No PTO or absence requests are available.</div>}
+      </div>
+    </article>
+  );
+}
+
+function OpenPositionsCard({ rows }) {
+  return (
+    <article className="panel dashboard-list-panel">
+      <div className="dashboard-panel-heading">
+        <div>
+          <h2>Open Requisitions</h2>
+          <span>Open positions eligible for staffing review.</span>
+        </div>
+      </div>
+      <div className="dashboard-record-list">
+        {rows.slice(0, 4).map((row) => {
+          const position = row.position || row;
+          const department = row.department || {};
+          const site = row.site || {};
+          return (
+            <div className="dashboard-record-row open-position-row" key={position.position_id}>
+              <div>
+                <strong>{position.position_title || position.position_id}</strong>
+                <span>{department.department_name || position.department_id || 'Department pending'} - {site.site_name || position.site_id || 'Site pending'}</span>
+              </div>
+              <span className={`status-pill ${row.staffing_eligible ? 'approved' : 'pending'}`}>
+                {row.staffing_eligible ? 'Open' : 'Review'}
+              </span>
+            </div>
+          );
+        })}
+        {!rows.length && <div className="empty-state">No open positions are available.</div>}
+      </div>
+    </article>
+  );
+}
+
+function Dashboard({ data, readiness }) {
+  const dashboard = data.dashboard || {};
+  const workers = rowsOf(data.workers);
+  const departments = rowsOf(data.departments);
+  const positions = rowsOf(data.positions);
+  const payrollRows = rowsOf(data.payroll);
+  const absenceRows = rowsOf(data.absence);
+  const planActualRows = rowsOf(data.planActual);
+  const activeWorkerCount = numberValue(dashboard.active_workers) || workers.filter((worker) => String(worker.current_status || '').toLowerCase() === 'active').length;
+  const payrollCost = numberValue(dashboard.payroll_cost) || sumField(payrollRows, 'gross_pay');
+  const openPositions = openPositionRows(data.workforceOpenPositions, positions);
+  const openPositionCount = numberValue(dashboard.open_positions) || numberValue(data.workforceOpenPositions?.count) || openPositions.length;
+  const absenceCount = numberValue(data.absence?.count) || absenceRows.length;
+  const warningEquivalent = readiness.warningCount || numberValue(dashboard.validation_error_count);
+  const ptoKpiLabel = absenceCount ? 'PTO Requests' : 'Readiness Warnings';
+  const ptoKpiValue = absenceCount || warningEquivalent;
+  const workersById = new Map(workers.map((worker) => [worker.worker_id, worker]));
+  const workforceTypeSegments = buildWorkforceTypeSegments(workers, activeWorkerCount);
+  const departmentHeadcount = buildDepartmentHeadcount(payrollRows, departments, positions);
+  const fallbackKeys = ['dashboard', 'workers', 'positions', 'departments', 'payroll', 'absence', 'planActual']
+    .filter((key) => fallbackFor(data, key));
+
+  return (
+    <section className="dashboard-workspace">
+      <div className="dashboard-source-note">
+        <span>{readiness.connectionLabel}</span>
+        <strong>{readiness.storageBackend} storage</strong>
+        <small>
+          {fallbackKeys.length
+            ? `Offline preview or degraded endpoint data: ${fallbackKeys.join(', ')}.`
+            : `Latest source generation ${formatTimestamp(readiness.generationAt)}.`}
+        </small>
+      </div>
+
+      <section className="dashboard-kpi-grid" aria-label="Workforce dashboard summary">
+        <DashboardKpiCard icon="workers" label="Total Headcount" value={formatNumber(activeWorkerCount)} note="Active workers from source data" />
+        <DashboardKpiCard icon="payroll" label="Monthly Payroll" value={formatMoney(payrollCost)} note="Latest payroll summary" tone="green" />
+        <DashboardKpiCard icon="positions" label="Open Positions" value={formatNumber(openPositionCount)} note="Open requisitions for staffing" tone="amber" />
+        <DashboardKpiCard icon="calendar" label={ptoKpiLabel} value={formatNumber(ptoKpiValue)} note={absenceCount ? 'Absence request records' : 'Validation/export warning equivalent'} tone="purple" />
       </section>
 
-      <OperationConsole
-        data={data}
-        actionState={actionState}
-        onAction={onAction}
-        onContinuousStart={onContinuousStart}
-        onContinuousStop={onContinuousStop}
-      />
+      <section className="dashboard-main-grid">
+        <PayrollPlanChart planActualRows={planActualRows} payrollCost={payrollCost} />
+        <WorkforceTypeCard segments={workforceTypeSegments} />
+      </section>
 
-      <section className="content-grid">
-        <article className="panel">
-          <PanelTitle title="Source Freshness" meta={data.freshness?.status || 'unknown'} />
-          <div className="metric-list">
-            <div><span>ADP-like rows</span><strong>{formatNumber(data.freshness?.adp_like?.row_count)}</strong></div>
-            <div><span>Adaptive-like rows</span><strong>{formatNumber(data.freshness?.workday_adaptive_like?.row_count)}</strong></div>
-            <div><span>Tables</span><strong>{formatNumber(data.freshness?.table_count)}</strong></div>
-            <div><span>Run</span><strong>{data.freshness?.generation_run_id || 'none'}</strong></div>
-          </div>
-        </article>
-        <article className="panel">
-          <PanelTitle title="Latest Validation" meta={data.validationLatest?.validation_status || 'not_run'} />
-          <div className="metric-list">
-            <div><span>Errors</span><strong>{formatNumber(data.validationLatest?.error_count || 0)}</strong></div>
-            <div><span>Warnings</span><strong>{formatNumber(data.validationLatest?.warning_count || 0)}</strong></div>
-            <div><span>Issues</span><strong>{formatNumber(data.validationLatest?.issue_count || 0)}</strong></div>
-            <div><span>Run</span><strong>{data.validationLatest?.validation_run_id || 'none'}</strong></div>
-          </div>
-        </article>
+      <section className="dashboard-bottom-grid">
+        <DepartmentHeadcountCard rows={departmentHeadcount} />
+        <RecentPtoCard absenceRows={absenceRows} workersById={workersById} />
+        <OpenPositionsCard rows={openPositions} />
       </section>
     </section>
   );
 }
 
-function PtoAbsence({ data }) {
+function buildPayrollRunRows(payStatements, payrollRuns) {
+  const runMap = new Map((payrollRuns || []).map((run) => [run.payroll_run_id, {
+    ...run,
+    employeeIds: new Set(),
+    grossPay: 0,
+    netPay: 0,
+  }]));
+
+  payStatements.forEach((statement) => {
+    const runId = statement.payroll_run_id || 'unassigned';
+    if (!runMap.has(runId)) {
+      runMap.set(runId, {
+        payroll_run_id: runId,
+        pay_group: statement.pay_group || 'source pay group',
+        period_start_date: statement.period_start_date,
+        period_end_date: statement.period_end_date,
+        check_date: statement.check_date,
+        run_status: 'derived',
+        employeeIds: new Set(),
+        grossPay: 0,
+        netPay: 0,
+      });
+    }
+    const run = runMap.get(runId);
+    run.employeeIds.add(statement.worker_id);
+    run.grossPay += numberValue(statement.gross_pay);
+    run.netPay += numberValue(statement.net_pay);
+  });
+
+  return Array.from(runMap.values())
+    .map((run) => ({
+      ...run,
+      employeeCount: run.employeeIds.size,
+    }))
+    .sort((a, b) => (timestampMs(b.check_date) || 0) - (timestampMs(a.check_date) || 0));
+}
+
+function buildPayrollMonthRows(payStatements) {
+  const grouped = new Map();
+  payStatements.forEach((statement) => {
+    const key = monthKey(statement.check_date || statement.period_end_date);
+    const row = grouped.get(key) || { key, label: monthLabel(statement.check_date || statement.period_end_date), grossPay: 0, netPay: 0 };
+    row.grossPay += numberValue(statement.gross_pay);
+    row.netPay += numberValue(statement.net_pay);
+    grouped.set(key, row);
+  });
+  return Array.from(grouped.values()).sort((a, b) => a.key.localeCompare(b.key)).slice(-6);
+}
+
+function Payroll({ data, readiness }) {
+  const [activeTab, setActiveTab] = useState('runs');
+  const payStatements = rowsOf(data.payroll);
+  const payrollRuns = data.payroll?.payroll_runs || [];
+  const workers = rowsOf(data.workers);
+  const workerLookup = workersById(workers);
+  const payrollFallback = fallbackFor(data, 'payroll');
+  const workerFallback = fallbackFor(data, 'workers');
+  const runRows = buildPayrollRunRows(payStatements, payrollRuns);
+  const monthlyRows = buildPayrollMonthRows(payStatements);
+  const latestRun = runRows[0] || {};
+  const uniquePaidWorkers = new Set(payStatements.map((row) => row.worker_id).filter(Boolean));
+  const ytdGross = sumField(payStatements, 'gross_pay');
+  const ytdNet = sumField(payStatements, 'net_pay');
+  const maxMonthValue = Math.max(1, ...monthlyRows.flatMap((row) => [row.grossPay, row.netPay]));
+
   return (
-    <section className="section-grid">
+    <section className="workforce-page compensation-page">
+      <div className="page-count-line">
+        Manage pay runs, review compensation, and process payroll.
+        {workerFallback && <span>Employee names use offline preview fallback</span>}
+      </div>
+      <section className="workforce-summary-grid payroll-summary-grid">
+        <WorkforceStatCard icon="payroll" label="YTD Gross Payroll" value={formatMoney(ytdGross)} note="Loaded source pay statements" />
+        <WorkforceStatCard icon="budget" label="Last Processed" value={formatMoney(latestRun.grossPay || 0)} note={fullDate(latestRun.check_date)} tone="green" />
+        <WorkforceStatCard icon="workers" label="Active Employees" value={formatNumber(uniquePaidWorkers.size)} note="Workers on loaded payroll" tone="purple" />
+        <WorkforceStatCard icon="calendar" label="Next Pay Date" value={addDaysLabel(latestRun.check_date, 14)} note="Derived from latest check date" tone="amber" />
+      </section>
+
+      {readiness.isLoading || data.__errors?.payroll || payrollFallback ? (
+        <DataTable
+          rows={payStatements}
+          columns={tableColumns.payroll}
+          label="payroll"
+          isLoading={readiness.isLoading}
+          isFallback={payrollFallback}
+          error={data.__errors?.payroll}
+        />
+      ) : (
+        <>
+          <article className="panel compensation-chart-panel">
+            <div className="dashboard-panel-heading">
+              <div>
+                <h2>Monthly Payroll Summary</h2>
+                <span>Gross vs net pay by loaded check month.</span>
+              </div>
+              <strong>{formatMoney(ytdNet)} net</strong>
+            </div>
+            <div className="payroll-bar-chart">
+              {monthlyRows.length ? monthlyRows.map((row) => (
+                <div className="payroll-bar-column" key={row.key}>
+                  <div className="payroll-bar-stack">
+                    <span className="gross" style={{ height: `${Math.max(8, (row.grossPay / maxMonthValue) * 100)}%` }} title={`Gross ${formatMoney(row.grossPay)}`} />
+                    <span className="net" style={{ height: `${Math.max(8, (row.netPay / maxMonthValue) * 100)}%` }} title={`Net ${formatMoney(row.netPay)}`} />
+                  </div>
+                  <small>{row.label}</small>
+                </div>
+              )) : <div className="empty-state">No payroll month data is available.</div>}
+            </div>
+            <div className="dashboard-chart-legend">
+              <span><i className="legend-dot actual" /> Gross Pay</span>
+              <span><i className="legend-dot plan" /> Net Pay</span>
+            </div>
+          </article>
+
+          <div className="module-tabs" aria-label="Payroll views">
+            <button type="button" className={activeTab === 'runs' ? 'active' : ''} onClick={() => setActiveTab('runs')}>Pay Runs</button>
+            <button type="button" className={activeTab === 'employee' ? 'active' : ''} onClick={() => setActiveTab('employee')}>Employee Pay</button>
+          </div>
+
+          {activeTab === 'runs' ? (
+            <div className="table-wrap hris-table-wrap">
+              <table className="hris-data-table">
+                <thead>
+                  <tr>
+                    <th>Pay Period</th>
+                    <th>Employees</th>
+                    <th>Gross Pay</th>
+                    <th>Net Pay</th>
+                    <th>Status</th>
+                    <th>Processed Date</th>
+                    <th aria-label="Actions" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {runRows.map((run) => (
+                    <tr key={run.payroll_run_id}>
+                      <td>
+                        <strong>{fullDate(run.period_start_date)} - {fullDate(run.period_end_date)}</strong>
+                        <small className="table-note">{run.payroll_run_id}</small>
+                      </td>
+                      <td>{formatNumber(run.employeeCount)}</td>
+                      <td>{formatMoney(run.grossPay)}</td>
+                      <td>{formatMoney(run.netPay)}</td>
+                      <td><StatusBadge status={run.run_status || 'derived'} /></td>
+                      <td>{fullDate(run.check_date)}</td>
+                      <td><VisualRowAction label="Visual-only payroll row actions" /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="table-wrap hris-table-wrap">
+              <table className="hris-data-table">
+                <thead>
+                  <tr>
+                    <th>Employee</th>
+                    <th>Pay Run</th>
+                    <th>Gross Pay</th>
+                    <th>Net Pay</th>
+                    <th>Regular Hours</th>
+                    <th>Overtime</th>
+                    <th>Check Date</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {payStatements.map((statement) => (
+                    <tr key={statement.pay_statement_id}>
+                      <td><EmployeeIdentity worker={workerLookup.get(statement.worker_id) || { worker_id: statement.worker_id }} /></td>
+                      <td>{statement.payroll_run_id}</td>
+                      <td>{formatMoney(statement.gross_pay)}</td>
+                      <td>{formatMoney(statement.net_pay)}</td>
+                      <td>{formatNumber(statement.regular_hours)}</td>
+                      <td>{formatNumber(statement.overtime_hours)}</td>
+                      <td>{fullDate(statement.check_date)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function TimeAttendance({ data, readiness }) {
+  const [selectedWorkerId, setSelectedWorkerId] = useState('');
+  const timecards = rowsOf(data.timecards);
+  const workers = rowsOf(data.workers);
+  const workerLookup = workersById(workers);
+  const timecardsFallback = fallbackFor(data, 'timecards');
+  const workerFallback = fallbackFor(data, 'workers');
+  const workerIds = uniqueOptions(timecards.map((row) => row.worker_id));
+  const activeWorkerId = selectedWorkerId || workerIds[0] || '';
+  const selectedRows = timecards
+    .filter((row) => row.worker_id === activeWorkerId)
+    .sort((a, b) => (timestampMs(b.period_end_date) || 0) - (timestampMs(a.period_end_date) || 0));
+  const latestByWorker = Array.from(timecards.reduce((acc, row) => {
+    const existing = acc.get(row.worker_id);
+    if (!existing || (timestampMs(row.period_end_date) || 0) > (timestampMs(existing.period_end_date) || 0)) {
+      acc.set(row.worker_id, row);
+    }
+    return acc;
+  }, new Map()).values());
+  const approvedCount = timecards.filter((row) => row.approval_status === 'approved').length;
+  const pendingCount = timecards.filter((row) => row.approval_status !== 'approved').length;
+  const overtimeRows = timecards.filter((row) => numberValue(row.overtime_hours) > 0);
+  const avgHours = averageValue(timecards, 'total_hours');
+
+  return (
+    <section className="workforce-page compensation-page">
+      <div className="page-count-line">
+        Track hours, attendance, and overtime.
+        {workerFallback && <span>Employee names use offline preview fallback</span>}
+      </div>
+      <section className="workforce-summary-grid">
+        <WorkforceStatCard icon="time" label="Approved Cards" value={formatNumber(approvedCount)} note="Loaded timecard records" />
+        <WorkforceStatCard icon="calendar" label="Pending Review" value={formatNumber(pendingCount)} note="Approval status not approved" tone="amber" />
+        <WorkforceStatCard icon="forecast" label="Overtime Cards" value={formatNumber(overtimeRows.length)} note={`${formatNumber(sumField(overtimeRows, 'overtime_hours'))} overtime hours`} tone="purple" />
+        <WorkforceStatCard icon="workers" label="Avg Hours / Period" value={`${avgHours.toFixed(1)}h`} note="From loaded timecards" tone="green" />
+      </section>
+
+      {readiness.isLoading || data.__errors?.timecards || timecardsFallback ? (
+        <DataTable
+          rows={timecards}
+          columns={tableColumns.timecards}
+          label="timecards"
+          isLoading={readiness.isLoading}
+          isFallback={timecardsFallback}
+          error={data.__errors?.timecards}
+        />
+      ) : (
+        <>
+          <article className="panel">
+            <div className="dashboard-panel-heading">
+              <div>
+                <h2>Employee Timesheet</h2>
+                <span>Pay-period timecards from ADP-like source data.</span>
+              </div>
+              <select className="hris-filter-select" value={activeWorkerId} onChange={(event) => setSelectedWorkerId(event.target.value)} aria-label="Select employee timesheet">
+                {workerIds.map((workerId) => (
+                  <option value={workerId} key={workerId}>{workerName(workerLookup.get(workerId) || { worker_id: workerId })}</option>
+                ))}
+              </select>
+            </div>
+            <div className="table-wrap">
+              <table className="hris-data-table">
+                <thead>
+                  <tr>
+                    <th>Period</th>
+                    <th>Regular Hours</th>
+                    <th>Overtime</th>
+                    <th>Total Hours</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {selectedRows.map((row) => (
+                    <tr key={row.timecard_id}>
+                      <td>{fullDate(row.period_start_date)} - {fullDate(row.period_end_date)}</td>
+                      <td>{formatNumber(row.regular_hours)}</td>
+                      <td>{formatNumber(row.overtime_hours)}</td>
+                      <td><strong>{formatNumber(row.total_hours)}h</strong></td>
+                      <td><StatusBadge status={row.approval_status} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {!selectedRows.length && <div className="empty-state">No timecards are available for this employee.</div>}
+            </div>
+          </article>
+
+          <article className="panel">
+            <PanelTitle title="Team Attendance - Latest Period" meta={`${formatNumber(latestByWorker.length)} workers`} />
+            <div className="table-wrap">
+              <table className="hris-data-table">
+                <thead>
+                  <tr>
+                    <th>Employee</th>
+                    <th>Department</th>
+                    <th>Period End</th>
+                    <th>Total Hours</th>
+                    <th>Overtime</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {latestByWorker.map((row) => (
+                    <tr key={row.timecard_id}>
+                      <td><EmployeeIdentity worker={workerLookup.get(row.worker_id) || { worker_id: row.worker_id }} /></td>
+                      <td>{valueOrDash(row.department_id)}</td>
+                      <td>{fullDate(row.period_end_date)}</td>
+                      <td>{formatNumber(row.total_hours)}h</td>
+                      <td>{formatNumber(row.overtime_hours)}h</td>
+                      <td><StatusBadge status={row.approval_status} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </>
+      )}
+    </section>
+  );
+}
+
+function benefitCategory(planName) {
+  const name = normalizeText(planName);
+  if (name.includes('medical') || name.includes('health')) return 'Health';
+  if (name.includes('dental')) return 'Dental';
+  if (name.includes('vision')) return 'Vision';
+  if (name.includes('401') || name.includes('retirement')) return 'Retirement';
+  if (name.includes('life')) return 'Insurance';
+  if (name.includes('fsa') || name.includes('flex')) return 'Flex';
+  return 'Benefit';
+}
+
+function buildBenefitPlans(benefitRows, eligibleCount) {
+  const grouped = new Map();
+  benefitRows.forEach((row) => {
+    const key = row.benefit_plan_code || row.benefit_plan_name || 'unknown';
+    const group = grouped.get(key) || {
+      key,
+      planName: row.benefit_plan_name || key,
+      category: benefitCategory(row.benefit_plan_name || key),
+      enrolledWorkers: new Set(),
+      employeeCost: 0,
+      employerCost: 0,
+      rowCount: 0,
+    };
+    if (row.enrollment_status === 'active') group.enrolledWorkers.add(row.worker_id);
+    group.employeeCost += numberValue(row.employee_cost_per_pay);
+    group.employerCost += numberValue(row.employer_cost_per_pay);
+    group.rowCount += 1;
+    grouped.set(key, group);
+  });
+  return Array.from(grouped.values()).map((group) => ({
+    ...group,
+    enrolledCount: group.enrolledWorkers.size,
+    eligibleCount,
+    employeeMonthlyAvg: group.rowCount ? (group.employeeCost / group.rowCount) * 2 : 0,
+    employerMonthlyAvg: group.rowCount ? (group.employerCost / group.rowCount) * 2 : 0,
+    enrollmentRate: eligibleCount ? (group.enrolledWorkers.size / eligibleCount) * 100 : 0,
+  })).sort((a, b) => a.planName.localeCompare(b.planName));
+}
+
+function Benefits({ data, readiness }) {
+  const benefitRows = rowsOf(data.benefits);
+  const workers = rowsOf(data.workers);
+  const workerLookup = workersById(workers);
+  const benefitsFallback = fallbackFor(data, 'benefits');
+  const workerFallback = fallbackFor(data, 'workers');
+  const eligibleCount = workers.length || new Set(benefitRows.map((row) => row.worker_id)).size;
+  const plans = buildBenefitPlans(benefitRows, eligibleCount);
+  const activeEnrollments = benefitRows.filter((row) => row.enrollment_status === 'active');
+  const totalEmployerMonthly = activeEnrollments.reduce((total, row) => total + numberValue(row.employer_cost_per_pay) * 2, 0);
+  const averageEnrollmentRate = plans.length ? plans.reduce((total, plan) => total + plan.enrollmentRate, 0) / plans.length : 0;
+
+  return (
+    <section className="workforce-page compensation-page">
+      <div className="page-count-line">
+        Manage benefit plans and employee enrollment.
+        {workerFallback && <span>Employee names use offline preview fallback</span>}
+      </div>
+      <section className="workforce-summary-grid benefits-summary-grid">
+        <WorkforceStatCard icon="benefits" label="Active Plans" value={formatNumber(plans.length)} note={`${formatNumber(activeEnrollments.length)} active enrollments`} />
+        <WorkforceStatCard icon="payroll" label="Employer Cost / Mo" value={formatMoney(totalEmployerMonthly)} note="Derived from per-pay cost" tone="green" />
+        <WorkforceStatCard icon="workers" label="Avg Enrollment Rate" value={`${Math.round(averageEnrollmentRate)}%`} note="Across loaded plans" tone="purple" />
+      </section>
+
+      {readiness.isLoading || data.__errors?.benefits || benefitsFallback ? (
+        <DataTable
+          rows={benefitRows}
+          columns={tableColumns.benefits}
+          label="benefits"
+          isLoading={readiness.isLoading}
+          isFallback={benefitsFallback}
+          error={data.__errors?.benefits}
+        />
+      ) : (
+        <>
+          <div className="module-tabs" aria-label="Benefits views">
+            <button type="button" className="active">Benefit Plans</button>
+            <button type="button" disabled title="Visual-only enrollment tab">Employee Enrollment</button>
+          </div>
+          <section className="benefit-plan-grid" aria-label="Benefit plan cards">
+            {plans.map((plan) => (
+              <article className="benefit-plan-card" key={plan.key}>
+                <div className="benefit-plan-heading">
+                  <span className={`benefit-category ${statusToken(plan.category)}`}>{plan.category}</span>
+                  <StatusBadge status="active" />
+                </div>
+                <h2>{plan.planName}</h2>
+                <dl>
+                  <div><dt>Enrolled / Eligible</dt><dd>{formatNumber(plan.enrolledCount)} / {formatNumber(plan.eligibleCount)}</dd></div>
+                  <div><dt>Employer / Mo</dt><dd>{formatMoney(plan.employerMonthlyAvg)}</dd></div>
+                  <div><dt>Employee / Mo</dt><dd>{formatMoney(plan.employeeMonthlyAvg)}</dd></div>
+                  <div><dt>Enrollment Rate</dt><dd>{Math.round(plan.enrollmentRate)}%</dd></div>
+                </dl>
+                <ProgressBar value={plan.enrolledCount} max={plan.eligibleCount || 1} label={`${plan.planName} enrollment`} />
+              </article>
+            ))}
+          </section>
+
+          <article className="panel">
+            <PanelTitle title="Employee Enrollment Matrix" meta={`${formatNumber(benefitRows.length)} rows`} />
+            <div className="table-wrap">
+              <table className="hris-data-table">
+                <thead>
+                  <tr>
+                    <th>Employee</th>
+                    <th>Plan</th>
+                    <th>Coverage</th>
+                    <th>Employee Cost</th>
+                    <th>Employer Cost</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {benefitRows.map((row) => (
+                    <tr key={row.benefit_enrollment_id}>
+                      <td><EmployeeIdentity worker={workerLookup.get(row.worker_id) || { worker_id: row.worker_id }} /></td>
+                      <td>{row.benefit_plan_name || row.benefit_plan_code}</td>
+                      <td>{displayFromCode(row.coverage_tier)}</td>
+                      <td>{formatMoney(row.employee_cost_per_pay)} / pay</td>
+                      <td>{formatMoney(row.employer_cost_per_pay)} / pay</td>
+                      <td><StatusBadge status={row.enrollment_status} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </>
+      )}
+    </section>
+  );
+}
+
+function PtoAbsence({ data, readiness }) {
+  const [statusFilter, setStatusFilter] = useState('All');
+  const ptoRows = rowsOf(data.pto);
+  const absenceRows = rowsOf(data.absence);
+  const workers = rowsOf(data.workers);
+  const workerLookup = workersById(workers);
+  const ptoFallback = fallbackFor(data, 'pto');
+  const absenceFallback = fallbackFor(data, 'absence');
+  const latestRequest = latestByDate(absenceRows, 'request_date');
+  const latestMonth = monthKey(latestRequest?.request_date);
+  const pendingRequests = absenceRows.filter((row) => row.approval_status === 'pending');
+  const approvedThisMonth = absenceRows.filter((row) => row.approval_status === 'approved' && monthKey(row.request_date) === latestMonth);
+  const totalDaysOut = absenceRows.reduce((total, row) => total + numberValue(row.hours_requested) / 8, 0);
+  const statusTabs = ['All', 'pending', 'approved', 'denied'];
+  const filteredAbsenceRows = absenceRows
+    .filter((row) => statusFilter === 'All' || row.approval_status === statusFilter)
+    .sort((a, b) => (timestampMs(b.request_date) || 0) - (timestampMs(a.request_date) || 0));
+
+  return (
+    <section className="workforce-page compensation-page">
+      <div className="page-count-line">
+        Manage time-off requests, approvals, and balances.
+        {fallbackFor(data, 'workers') && <span>Employee names use offline preview fallback</span>}
+      </div>
+      <section className="workforce-summary-grid benefits-summary-grid">
+        <WorkforceStatCard icon="calendar" label="Pending Approval" value={formatNumber(pendingRequests.length)} note="Requests awaiting review" tone="amber" />
+        <WorkforceStatCard icon="benefits" label="Approved This Month" value={formatNumber(approvedThisMonth.length)} note={latestMonth === 'undated' ? 'No month available' : latestMonth} tone="green" />
+        <WorkforceStatCard icon="time" label="Total Days Out" value={`${totalDaysOut.toFixed(1)}d`} note="Loaded request hours / 8" />
+      </section>
+
+      {readiness.isLoading || data.__errors?.absence || absenceFallback ? (
+        <DataTable
+          rows={absenceRows}
+          columns={tableColumns.absence}
+          label="absence requests"
+          isLoading={readiness.isLoading}
+          isFallback={absenceFallback}
+          error={data.__errors?.absence}
+        />
+      ) : (
+        <>
+          <div className="module-tabs pto-tabs" aria-label="PTO request filters">
+            {statusTabs.map((tab) => (
+              <button type="button" className={statusFilter === tab ? 'active' : ''} onClick={() => setStatusFilter(tab)} key={tab}>
+                {tab === 'All' ? 'All' : displayFromCode(tab)}
+              </button>
+            ))}
+          </div>
+          <div className="table-wrap hris-table-wrap">
+            <table className="hris-data-table">
+              <thead>
+                <tr>
+                  <th>Employee</th>
+                  <th>Type</th>
+                  <th>Start Date</th>
+                  <th>End Date</th>
+                  <th>Days</th>
+                  <th>Status</th>
+                  <th>Submitted</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredAbsenceRows.map((row) => {
+                  const pending = row.approval_status === 'pending';
+                  return (
+                    <tr key={row.absence_request_id}>
+                      <td><EmployeeIdentity worker={workerLookup.get(row.worker_id) || { worker_id: row.worker_id }} /></td>
+                      <td>{displayFromCode(row.absence_type)}</td>
+                      <td>{fullDate(row.absence_start_date)}</td>
+                      <td>{fullDate(row.absence_end_date)}</td>
+                      <td><strong>{dayCountFromHours(row.hours_requested)}</strong></td>
+                      <td><StatusBadge status={row.approval_status} /></td>
+                      <td>{fullDate(row.request_date)}</td>
+                      <td>
+                        {pending ? (
+                          <div className="inline-action-pair">
+                            <button type="button" disabled title="Visual-only approve action">Approve</button>
+                            <button type="button" disabled title="Visual-only deny action">Deny</button>
+                          </div>
+                        ) : (
+                          <span className="table-muted">-</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {!filteredAbsenceRows.length && <div className="empty-state">No PTO requests match the current filter.</div>}
+          </div>
+        </>
+      )}
+
       <article className="panel">
-        <PanelTitle title="PTO Balances" meta={`${formatNumber(data.pto?.count)} rows`} />
-        <DataTable rows={rowsOf(data.pto)} columns={tableColumns.pto} />
-      </article>
-      <article className="panel">
-        <PanelTitle title="Absence Requests" meta={`${formatNumber(data.absence?.count)} rows`} />
-        <DataTable rows={rowsOf(data.absence)} columns={tableColumns.absence} />
+        <PanelTitle title="PTO Balances" meta={`${formatNumber(data.pto?.count ?? ptoRows.length)} rows`} />
+        {readiness.isLoading || data.__errors?.pto || ptoFallback ? (
+          <DataTable
+            rows={ptoRows}
+            columns={tableColumns.pto}
+            label="PTO balances"
+            isLoading={readiness.isLoading}
+            isFallback={ptoFallback}
+            error={data.__errors?.pto}
+          />
+        ) : (
+          <div className="table-wrap">
+            <table className="hris-data-table">
+              <thead>
+                <tr>
+                  <th>Employee</th>
+                  <th>Accrued Hours</th>
+                  <th>Used Hours</th>
+                  <th>Remaining</th>
+                  <th>Usage</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ptoRows.map((row) => {
+                  const used = numberValue(row.hours_used_ytd);
+                  const remaining = numberValue(row.ending_balance_hours);
+                  return (
+                    <tr key={row.pto_balance_id}>
+                      <td><EmployeeIdentity worker={workerLookup.get(row.worker_id) || { worker_id: row.worker_id }} /></td>
+                      <td>{formatNumber(row.hours_accrued_ytd)}</td>
+                      <td>{formatNumber(row.hours_used_ytd)}</td>
+                      <td><strong>{formatNumber(row.ending_balance_hours)}</strong></td>
+                      <td><ProgressBar value={used} max={used + remaining || 1} label={`${row.worker_id} PTO usage`} /></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </article>
     </section>
   );
 }
 
-function Lifecycle({ data }) {
-  const lifecycle = data.lifecycle;
+function departmentNameFromId(departments, departmentId) {
+  const sourceId = String(departmentId || '').replace(/^ADPT-/, '');
+  const match = departments.find((department) => department.department_id === sourceId);
+  return match?.department_name || sourceId || 'Department pending';
+}
+
+function periodInfo(periodId) {
+  const match = String(periodId || '').match(/(\d{4})-(\d{2})/);
+  if (!match) return { label: periodId || 'Unplanned', quarter: 'Q4', month: 'Unknown' };
+  const month = Number(match[2]);
+  return {
+    label: `${match[1]}-${match[2]}`,
+    quarter: `Q${Math.max(1, Math.ceil(month / 3))}`,
+    month: new Intl.DateTimeFormat('en-US', { month: 'short' }).format(new Date(Number(match[1]), month - 1, 1)),
+  };
+}
+
+function varianceTone(value) {
+  const number = numberValue(value);
+  if (number > 0) return 'danger';
+  if (number < 0) return 'good';
+  return 'neutral';
+}
+
+function buildOpenRequisitionCards(openPositions, positions, departments) {
+  const openRows = rowsOf(openPositions).length
+    ? rowsOf(openPositions)
+    : positions.filter(isOpenPosition).map((position) => ({ position }));
+  return openRows.slice(0, 6).map((row, index) => {
+    const position = row.position || row;
+    const departmentName = row.department?.department_name || departmentNameFromId(departments, position.department_id);
+    const stageIndex = index % 4;
+    return {
+      position,
+      departmentName,
+      priority: index < 2 ? 'High' : index < 4 ? 'Medium' : 'Low',
+      stage: ['Applied', 'Screening', 'Interviewing', 'Offer'][stageIndex],
+      candidateCount: Math.max(3, 6 + index * 4 + numberValue(position.planned_fte)),
+      postedDate: position.opened_date || position.generated_at || '',
+      recruiter: index % 2 ? 'Talent team' : 'HR operations',
+      stageIndex,
+    };
+  });
+}
+
+function HiringTerminations({ data, readiness }) {
+  const [activeTab, setActiveTab] = useState('open');
+  const [query, setQuery] = useState('');
+  const lifecycle = data.lifecycle || {};
+  const hiringRows = rowsOf(lifecycle.hiring_events);
+  const terminationRows = rowsOf(lifecycle.termination_events);
+  const positions = rowsOf(data.positions);
+  const departments = rowsOf(data.departments);
+  const openCards = buildOpenRequisitionCards(data.workforceOpenPositions, positions, departments)
+    .filter((card) => textMatchesQuery([card.position.position_title, card.departmentName, card.priority, card.stage], query));
+  const lifecycleFallback = fallbackFor(data, 'lifecycle');
+  const ytdTerminations = terminationRows.filter((row) => {
+    const parsed = timestampMs(row.event_date);
+    return parsed && new Date(parsed).getFullYear() === 2026;
+  }).length || terminationRows.length;
+  const totalCandidates = openCards.reduce((total, card) => total + card.candidateCount, 0);
+
   return (
-    <section className="section-grid">
-      <article className="panel">
-        <PanelTitle title="Hiring Events" meta={`${formatNumber(lifecycle.hiring_events?.count)} rows`} />
-        <DataTable rows={rowsOf(lifecycle.hiring_events)} columns={['hiring_event_id', 'worker_id', 'event_date', 'hire_type', 'site_id']} />
-      </article>
-      <article className="panel">
-        <PanelTitle title="Termination Events" meta={`${formatNumber(lifecycle.termination_events?.count)} rows`} />
-        <DataTable rows={rowsOf(lifecycle.termination_events)} columns={['termination_event_id', 'worker_id', 'event_date', 'termination_type', 'termination_reason']} />
-      </article>
-      <article className="panel">
-        <PanelTitle title="Transfers" meta={`${formatNumber(lifecycle.transfer_events?.count)} rows`} />
-        <DataTable rows={rowsOf(lifecycle.transfer_events)} columns={['transfer_event_id', 'worker_id', 'event_date', 'from_site_id', 'to_site_id']} />
-      </article>
-      <article className="panel">
-        <PanelTitle title="Promotions" meta={`${formatNumber(lifecycle.promotion_events?.count)} rows`} />
-        <DataTable rows={rowsOf(lifecycle.promotion_events)} columns={['promotion_event_id', 'worker_id', 'event_date', 'compensation_change_pct', 'reason']} />
-      </article>
+    <section className="workforce-page talent-page">
+      <div className="page-count-line">Manage open reqs, candidates, and offboarding.</div>
+      <section className="workforce-summary-grid">
+        <WorkforceStatCard icon="positions" label="Open Reqs" value={formatNumber(openCards.length)} note="Open position pipeline" />
+        <WorkforceStatCard icon="workers" label="Total Candidates" value={formatNumber(totalCandidates)} note="Derived pipeline estimate" tone="green" />
+        <WorkforceStatCard icon="time" label="Avg Time-to-Fill" value={`${Math.max(14, Math.round(totalCandidates / Math.max(openCards.length, 1)))} days`} note="Derived from pipeline size" tone="amber" />
+        <WorkforceStatCard icon="hiring" label="YTD Terminations" value={formatNumber(ytdTerminations)} note="Termination event rows" tone="red" />
+      </section>
+
+      <div className="module-tabs" aria-label="Hiring and termination views">
+        <button type="button" className={activeTab === 'open' ? 'active' : ''} onClick={() => setActiveTab('open')}>Open Reqs</button>
+        <button type="button" disabled title="Visual-only candidates tab">Candidates</button>
+        <button type="button" className={activeTab === 'terminations' ? 'active' : ''} onClick={() => setActiveTab('terminations')}>Terminations</button>
+      </div>
+      <WorkforceToolbar searchValue={query} onSearchChange={setQuery} searchPlaceholder="Search talent pipeline...">
+        <span className="toolbar-derived-note">Derived from source lifecycle and position rows</span>
+      </WorkforceToolbar>
+
+      {readiness.isLoading || data.__errors?.lifecycle || lifecycleFallback ? (
+        <DataTable
+          rows={hiringRows}
+          columns={['hiring_event_id', 'worker_id', 'event_date', 'hire_type', 'site_id']}
+          label="hiring events"
+          isLoading={readiness.isLoading}
+          isFallback={lifecycleFallback}
+          error={data.__errors?.lifecycle}
+        />
+      ) : activeTab === 'open' ? (
+        <section className="requisition-list" aria-label="Open requisitions">
+          {openCards.map((card) => (
+            <article className="requisition-card" key={card.position.position_id}>
+              <div className="requisition-heading">
+                <div>
+                  <h2>{card.position.position_title || card.position.position_id}</h2>
+                  <span>{card.departmentName} - Posted {card.postedDate || 'from source'} - Recruiter: {card.recruiter}</span>
+                </div>
+                <div className="requisition-meta">
+                  <span className={`benefit-category ${statusToken(card.priority)}`}>{card.priority}</span>
+                  <StatusBadge status={card.stage} />
+                  <strong>{formatNumber(card.candidateCount)} candidates</strong>
+                  <button type="button" disabled title="Visual-only requisition detail">View</button>
+                </div>
+              </div>
+              <div className="pipeline-steps">
+                {['Applied', 'Screening', 'Interviewing', 'Offer', 'Hired'].map((stage, index) => (
+                  <div className={index <= card.stageIndex ? 'complete' : ''} key={stage}>
+                    <span />
+                    <small>{stage}</small>
+                  </div>
+                ))}
+              </div>
+            </article>
+          ))}
+          {!openCards.length && <div className="empty-state">No open requisitions match the current search.</div>}
+        </section>
+      ) : (
+        <div className="table-wrap hris-table-wrap">
+          <table className="hris-data-table">
+            <thead>
+              <tr>
+                <th>Worker</th>
+                <th>Event Date</th>
+                <th>Last Day</th>
+                <th>Type</th>
+                <th>Reason</th>
+                <th>Rehire Eligible</th>
+              </tr>
+            </thead>
+            <tbody>
+              {terminationRows.map((row) => (
+                <tr key={row.termination_event_id}>
+                  <td>{row.worker_id}</td>
+                  <td>{fullDate(row.event_date)}</td>
+                  <td>{fullDate(row.last_day_worked)}</td>
+                  <td>{displayFromCode(row.termination_type)}</td>
+                  <td>{displayFromCode(row.termination_reason)}</td>
+                  <td><StatusBadge status={row.eligible_for_rehire === 'true' ? 'eligible' : 'not eligible'} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </section>
   );
 }
 
-function ForecastScenarios({ data }) {
+function buildCourseSummaries(trainingRows, workerCount) {
+  const grouped = new Map();
+  trainingRows.forEach((row) => {
+    const key = row.course_code || row.course_name;
+    const course = grouped.get(key) || {
+      key,
+      courseName: row.course_name || key,
+      required: row.required_for_controlled_role === 'true',
+      completedWorkers: new Set(),
+      totalRows: 0,
+      overdue: 0,
+      upcoming: 0,
+      expirationDate: row.expiration_date,
+    };
+    if (row.training_status === 'complete') course.completedWorkers.add(row.worker_id);
+    if ((timestampMs(row.expiration_date) || Infinity) < Date.now()) course.overdue += 1;
+    if ((timestampMs(row.expiration_date) || Infinity) < Date.now() + 90 * 24 * 60 * 60 * 1000) course.upcoming += 1;
+    course.totalRows += 1;
+    course.expirationDate = row.expiration_date || course.expirationDate;
+    grouped.set(key, course);
+  });
+  return Array.from(grouped.values()).map((course) => ({
+    ...course,
+    completedCount: course.completedWorkers.size,
+    eligibleCount: workerCount || course.totalRows,
+    completionRate: percentNumber(course.completedWorkers.size, workerCount || course.totalRows || 1),
+  })).sort((a, b) => a.courseName.localeCompare(b.courseName));
+}
+
+function TrainingCompliance({ data, readiness }) {
+  const trainingRows = rowsOf(data.training);
+  const workers = rowsOf(data.workers);
+  const workerLookup = workersById(workers);
+  const trainingFallback = fallbackFor(data, 'training');
+  const courses = buildCourseSummaries(trainingRows, workers.length || new Set(trainingRows.map((row) => row.worker_id)).size);
+  const overallRate = courses.length ? courses.reduce((total, course) => total + course.completionRate, 0) / courses.length : 0;
+  const overdue = courses.reduce((total, course) => total + course.overdue, 0);
+  const upcoming = courses.reduce((total, course) => total + course.upcoming, 0);
+
   return (
-    <section className="section-grid">
-      <article className="panel">
-        <PanelTitle title="Planning Versions" meta={`${formatNumber(data.versions?.count)} rows`} />
-        <DataTable rows={rowsOf(data.versions)} columns={tableColumns.versions} />
-      </article>
-      <article className="panel">
-        <PanelTitle title="Scenarios" meta={`${formatNumber(data.scenarios?.count)} rows`} />
-        <DataTable rows={rowsOf(data.scenarios)} columns={tableColumns.scenarios} />
-      </article>
+    <section className="workforce-page talent-page">
+      <div className="page-count-line">Track training completions, certifications, and compliance status.</div>
+      <section className="workforce-summary-grid">
+        <WorkforceStatCard icon="training" label="Overall Compliance Rate" value={`${Math.round(overallRate)}%`} note="Required and optional courses" tone="amber" />
+        <WorkforceStatCard icon="training" label="Total Courses" value={formatNumber(courses.length)} note={`${formatNumber(courses.filter((course) => course.required).length)} required`} />
+        <WorkforceStatCard icon="time" label="Overdue Completions" value={formatNumber(overdue)} note="Expired training rows" tone="red" />
+        <WorkforceStatCard icon="calendar" label="Upcoming Deadlines" value={formatNumber(upcoming)} note="Within 90 days" tone="amber" />
+      </section>
+      {readiness.isLoading || data.__errors?.training || trainingFallback ? (
+        <DataTable
+          rows={trainingRows}
+          columns={tableColumns.training}
+          label="training"
+          isLoading={readiness.isLoading}
+          isFallback={trainingFallback}
+          error={data.__errors?.training}
+        />
+      ) : (
+        <>
+          <div className="module-tabs" aria-label="Training views">
+            <button type="button" className="active">Course Catalog</button>
+            <button type="button" disabled title="Visual-only completion matrix tab">Completion Matrix</button>
+          </div>
+          <section className="course-card-grid">
+            {courses.map((course) => (
+              <article className="course-card" key={course.key}>
+                <div className="benefit-plan-heading">
+                  <span className={`benefit-category ${course.required ? 'health' : 'dental'}`}>{course.required ? 'Compliance' : 'Development'}</span>
+                  {course.required && <span className="level-pill">Required</span>}
+                </div>
+                <h2>{course.courseName}</h2>
+                <span className="course-date">Due: {fullDate(course.expirationDate)}</span>
+                <div className="course-progress-row">
+                  <span>Completion Rate</span>
+                  <strong>{Math.round(course.completionRate)}%</strong>
+                </div>
+                <ProgressBar value={course.completedCount} max={course.eligibleCount || 1} label={`${course.courseName} completion`} />
+                <div className="course-footer">
+                  <span>{formatNumber(course.completedCount)}/{formatNumber(course.eligibleCount)} completed</span>
+                  <button type="button" disabled title="Visual-only reminder action">Send Reminder</button>
+                </div>
+              </article>
+            ))}
+          </section>
+          <article className="panel">
+            <PanelTitle title="Completion Matrix" meta={`${formatNumber(trainingRows.length)} records`} />
+            <div className="table-wrap">
+              <table className="hris-data-table">
+                <thead>
+                  <tr>
+                    <th>Employee</th>
+                    <th>Course</th>
+                    <th>Status</th>
+                    <th>Completed</th>
+                    <th>Expires</th>
+                    <th>Required</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {trainingRows.map((row) => (
+                    <tr key={row.training_record_id}>
+                      <td><EmployeeIdentity worker={workerLookup.get(row.worker_id) || { worker_id: row.worker_id }} /></td>
+                      <td>{row.course_name || row.course_code}</td>
+                      <td><StatusBadge status={row.training_status} /></td>
+                      <td>{fullDate(row.completion_date)}</td>
+                      <td>{fullDate(row.expiration_date)}</td>
+                      <td>{row.required_for_controlled_role === 'true' ? 'Yes' : 'No'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </>
+      )}
     </section>
   );
 }
 
-function Exports({ data }) {
+function buildHeadcountRows(headcountRows, departments, positions) {
+  const rowsByDepartment = new Map();
+  departments.forEach((department) => {
+    rowsByDepartment.set(department.department_id, {
+      department,
+      current: positions.filter((position) => position.department_id === department.department_id && position.position_status === 'filled').length,
+      q1: 0,
+      q2: 0,
+      q3: 0,
+      q4: 0,
+      approved: department.is_active !== 'false',
+    });
+  });
+  headcountRows.forEach((row) => {
+    const departmentId = row.source_department_id || String(row.adaptive_department_id || '').replace(/^ADPT-/, '');
+    if (!rowsByDepartment.has(departmentId)) {
+      rowsByDepartment.set(departmentId, {
+        department: { department_id: departmentId, department_name: departmentNameFromId(departments, departmentId) },
+        current: 0,
+        q1: 0,
+        q2: 0,
+        q3: 0,
+        q4: 0,
+        approved: row.record_status === 'active',
+      });
+    }
+    const target = rowsByDepartment.get(departmentId);
+    const quarter = periodInfo(row.planning_period_id).quarter.toLowerCase();
+    target[quarter] += numberValue(row.planned_headcount);
+  });
+  return Array.from(rowsByDepartment.values()).map((row) => ({
+    ...row,
+    q1: row.q1 || row.current,
+    q2: row.q2 || row.q1 || row.current,
+    q3: row.q3 || row.q2 || row.current,
+    q4: row.q4 || row.q3 || row.current,
+  })).sort((a, b) => String(a.department.department_name).localeCompare(String(b.department.department_name)));
+}
+
+function HeadcountPlanning({ data, readiness }) {
+  const headcountRows = rowsOf(data.headcount);
+  const departments = rowsOf(data.departments);
+  const positions = rowsOf(data.positions);
+  const rows = buildHeadcountRows(headcountRows, departments, positions);
+  const current = rows.reduce((total, row) => total + row.current, 0);
+  const q4 = rows.reduce((total, row) => total + row.q4, 0);
+  const approved = rows.filter((row) => row.approved).length;
+
+  return (
+    <section className="workforce-page planning-page">
+      <div className="page-count-line">Headcount targets by department and quarter. Inputs are read-only in this simulator.</div>
+      <section className="workforce-summary-grid">
+        <WorkforceStatCard icon="workers" label="Current Headcount" value={formatNumber(current)} note="Filled source positions" />
+        <WorkforceStatCard icon="headcount" label="Q4 Target" value={formatNumber(q4)} note="Adaptive-like plan rows" />
+        <WorkforceStatCard icon="hiring" label="Net New Hires" value={`+${formatNumber(Math.max(0, q4 - current))}`} note="Q4 target minus current" tone="green" />
+        <WorkforceStatCard icon="administration" label="Approved Depts" value={`${formatNumber(approved)}/${formatNumber(rows.length)}`} note="Derived approval state" tone="amber" />
+      </section>
+      {readiness.isLoading || data.__errors?.headcount || fallbackFor(data, 'headcount') ? (
+        <DataTable
+          rows={headcountRows}
+          columns={tableColumns.headcount}
+          label="headcount planning"
+          isLoading={readiness.isLoading}
+          isFallback={fallbackFor(data, 'headcount')}
+          error={data.__errors?.headcount}
+        />
+      ) : (
+        <>
+          <div className="module-tabs" aria-label="Headcount planning views">
+            <button type="button" className="active">Plan Table</button>
+            <button type="button" disabled title="Visual-only chart view">Chart View</button>
+          </div>
+          <div className="table-wrap hris-table-wrap">
+            <table className="hris-data-table">
+              <thead>
+                <tr>
+                  <th>Department</th>
+                  <th>Current</th>
+                  <th>Q1 Target</th>
+                  <th>Q2 Target</th>
+                  <th>Q3 Target</th>
+                  <th>Q4 Target</th>
+                  <th>Net New</th>
+                  <th>Approved</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.department.department_id}>
+                    <td><strong>{row.department.department_name || row.department.department_id}</strong></td>
+                    <td>{formatNumber(row.current)}</td>
+                    {[row.q1, row.q2, row.q3, row.q4].map((value, index) => (
+                      <td key={`${row.department.department_id}-q${index + 1}`}>
+                        <input className="readonly-plan-input" value={formatNumber(value)} readOnly disabled aria-label="Read-only headcount target" />
+                      </td>
+                    ))}
+                    <td><strong className={row.q4 >= row.current ? 'positive-value' : 'negative-value'}>{row.q4 - row.current >= 0 ? '+' : ''}{formatNumber(row.q4 - row.current)}</strong></td>
+                    <td><StatusBadge status={row.approved ? 'approved' : 'pending'} /></td>
+                  </tr>
+                ))}
+                <tr>
+                  <td><strong>Total</strong></td>
+                  <td>{formatNumber(current)}</td>
+                  <td>{formatNumber(rows.reduce((total, row) => total + row.q1, 0))}</td>
+                  <td>{formatNumber(rows.reduce((total, row) => total + row.q2, 0))}</td>
+                  <td>{formatNumber(rows.reduce((total, row) => total + row.q3, 0))}</td>
+                  <td>{formatNumber(q4)}</td>
+                  <td><strong className="positive-value">+{formatNumber(Math.max(0, q4 - current))}</strong></td>
+                  <td />
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+function buildLaborBudgetRows(laborBudgetRows, planActualRows, departments) {
+  const grouped = new Map();
+  laborBudgetRows.forEach((row) => {
+    const departmentId = String(row.adaptive_department_id || '').replace(/^ADPT-/, '') || row.source_department_id || 'unknown';
+    const current = grouped.get(departmentId) || {
+      departmentId,
+      departmentName: departmentNameFromId(departments, departmentId),
+      budgeted: 0,
+      actual: 0,
+    };
+    current.budgeted += numberValue(row.total_department_budget || row.labor_budget_amount);
+    grouped.set(departmentId, current);
+  });
+  planActualRows.forEach((row) => {
+    const departmentId = row.source_department_id || String(row.adaptive_department_id || '').replace(/^ADPT-/, '') || 'unknown';
+    const current = grouped.get(departmentId) || {
+      departmentId,
+      departmentName: departmentNameFromId(departments, departmentId),
+      budgeted: 0,
+      actual: 0,
+    };
+    current.actual += numberValue(row.actual_labor_cost);
+    grouped.set(departmentId, current);
+  });
+  return Array.from(grouped.values()).map((row) => {
+    const actual = row.actual || row.budgeted * 0.98;
+    const variance = row.budgeted - actual;
+    const used = percentNumber(actual, row.budgeted || 1);
+    return {
+      ...row,
+      actual,
+      variance,
+      used,
+      status: used > 100 ? 'over budget' : used > 92 ? 'near limit' : 'on track',
+    };
+  }).sort((a, b) => b.budgeted - a.budgeted);
+}
+
+function DepartmentBudgetChart({ rows }) {
+  const maxValue = Math.max(1, ...rows.flatMap((row) => [row.budgeted, row.actual]));
+  return (
+    <article className="panel compensation-chart-panel">
+      <div className="dashboard-panel-heading">
+        <div>
+          <h2>Budget vs Actual by Department</h2>
+          <span>Figures from Adaptive-like budget and plan/actual rows.</span>
+        </div>
+      </div>
+      <div className="comparison-bar-chart">
+        {rows.slice(0, 8).map((row) => (
+          <div className="comparison-bar-column" key={row.departmentId}>
+            <div className="comparison-bars">
+              <span className="budgeted" style={{ height: `${Math.max(8, (row.budgeted / maxValue) * 100)}%` }} title={`Budgeted ${formatMoney(row.budgeted)}`} />
+              <span className="actual" style={{ height: `${Math.max(8, (row.actual / maxValue) * 100)}%` }} title={`Actual ${formatMoney(row.actual)}`} />
+            </div>
+            <small>{row.departmentName.slice(0, 8)}</small>
+          </div>
+        ))}
+      </div>
+      <div className="dashboard-chart-legend">
+        <span><i className="legend-dot budgeted" /> Budgeted</span>
+        <span><i className="legend-dot actual" /> Actual</span>
+      </div>
+    </article>
+  );
+}
+
+function LaborBudget({ data, readiness }) {
+  const laborBudgetRows = rowsOf(data.laborBudget);
+  const planActualRows = rowsOf(data.planActual);
+  const departments = rowsOf(data.departments);
+  const rows = buildLaborBudgetRows(laborBudgetRows, planActualRows, departments);
+  const totalBudgeted = rows.reduce((total, row) => total + row.budgeted, 0);
+  const totalActual = rows.reduce((total, row) => total + row.actual, 0);
+  const variance = totalBudgeted - totalActual;
+
+  return (
+    <section className="workforce-page planning-page">
+      <div className="page-count-line">YTD budget vs actual labor spend by department.</div>
+      <section className="workforce-summary-grid benefits-summary-grid">
+        <WorkforceStatCard icon="budget" label="Total Budgeted" value={formatMoney(totalBudgeted)} note="Adaptive-like budget" />
+        <WorkforceStatCard icon="payroll" label="Total Actual" value={formatMoney(totalActual)} note="Plan/actual bridge rows" />
+        <WorkforceStatCard icon="variance" label="Variance" value={`${variance >= 0 ? '+' : ''}${formatMoney(variance)}`} note={variance >= 0 ? 'Under budget' : 'Over budget'} tone={variance >= 0 ? 'green' : 'red'} />
+      </section>
+      {readiness.isLoading || data.__errors?.laborBudget || fallbackFor(data, 'laborBudget') ? (
+        <DataTable
+          rows={laborBudgetRows}
+          columns={tableColumns.laborBudget}
+          label="labor budget"
+          isLoading={readiness.isLoading}
+          isFallback={fallbackFor(data, 'laborBudget')}
+          error={data.__errors?.laborBudget}
+        />
+      ) : (
+        <>
+          <DepartmentBudgetChart rows={rows} />
+          <article className="panel">
+            <PanelTitle title="Department Breakdown" meta="YTD through loaded periods" />
+            <div className="table-wrap">
+              <table className="hris-data-table">
+                <thead>
+                  <tr>
+                    <th>Department</th>
+                    <th>Budgeted</th>
+                    <th>Actual</th>
+                    <th>Variance</th>
+                    <th>% Used</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((row) => (
+                    <tr key={row.departmentId}>
+                      <td><strong>{row.departmentName}</strong></td>
+                      <td>{formatMoney(row.budgeted)}</td>
+                      <td>{formatMoney(row.actual)}</td>
+                      <td><strong className={row.variance >= 0 ? 'positive-value' : 'negative-value'}>{row.variance >= 0 ? '+' : ''}{formatMoney(row.variance)}</strong></td>
+                      <td><ProgressBar value={row.actual} max={row.budgeted || 1} label={`${row.departmentName} budget used`} /></td>
+                      <td><StatusBadge status={row.status} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </>
+      )}
+    </section>
+  );
+}
+
+function buildScenarioSummaries(scenarios, headcountRows, laborBudgetRows) {
+  return scenarios.map((scenario) => {
+    const scenarioHeadcount = headcountRows.filter((row) => row.scenario_id === scenario.scenario_id);
+    const scenarioBudgets = laborBudgetRows.filter((row) => row.scenario_id === scenario.scenario_id);
+    const headcount = scenarioHeadcount.reduce((total, row) => total + numberValue(row.planned_headcount), 0);
+    const comp = scenarioBudgets.reduce((total, row) => total + numberValue(row.labor_budget_amount), 0);
+    const benefits = scenarioBudgets.reduce((total, row) => total + numberValue(row.benefits_budget_amount), 0);
+    const taxes = scenarioBudgets.reduce((total, row) => total + numberValue(row.payroll_tax_budget_amount), 0);
+    const totalCost = scenarioBudgets.reduce((total, row) => total + numberValue(row.total_department_budget), 0) || comp + benefits + taxes;
+    return {
+      ...scenario,
+      headcount,
+      comp,
+      benefits,
+      taxes,
+      totalCost,
+    };
+  });
+}
+
+function ScenarioCostChart({ selected, baseline }) {
+  const rows = [
+    ['Comp', baseline?.comp || 0, selected?.comp || 0],
+    ['Benefits', baseline?.benefits || 0, selected?.benefits || 0],
+    ['Taxes', baseline?.taxes || 0, selected?.taxes || 0],
+    ['Total', baseline?.totalCost || 0, selected?.totalCost || 0],
+  ];
+  const maxValue = Math.max(1, ...rows.flatMap((row) => [row[1], row[2]]));
+  return (
+    <article className="panel compensation-chart-panel">
+      <div className="dashboard-panel-heading">
+        <div>
+          <h2>Cost Breakdown by Category</h2>
+          <span>Selected scenario compared with baseline.</span>
+        </div>
+      </div>
+      <div className="comparison-bar-chart scenario-chart">
+        {rows.map(([label, baseValue, selectedValue]) => (
+          <div className="comparison-bar-column" key={label}>
+            <div className="comparison-bars">
+              <span className="budgeted" style={{ height: `${Math.max(8, (baseValue / maxValue) * 100)}%` }} />
+              <span className="actual" style={{ height: `${Math.max(8, (selectedValue / maxValue) * 100)}%` }} />
+            </div>
+            <small>{label}</small>
+          </div>
+        ))}
+      </div>
+    </article>
+  );
+}
+
+function ForecastScenarios({ data, readiness }) {
+  const scenarios = rowsOf(data.scenarios);
+  const headcountRows = rowsOf(data.headcount);
+  const laborBudgetRows = rowsOf(data.laborBudget);
+  const summaries = buildScenarioSummaries(scenarios, headcountRows, laborBudgetRows);
+  const [selectedScenarioId, setSelectedScenarioId] = useState(summaries[1]?.scenario_id || summaries[0]?.scenario_id || '');
+  const baseline = summaries.find((scenario) => scenario.scenario_id === 'SCN-BASE') || summaries[0] || {};
+  const selected = summaries.find((scenario) => scenario.scenario_id === selectedScenarioId) || baseline;
+
+  return (
+    <section className="workforce-page planning-page">
+      <div className="page-count-line">Model different workforce growth and cost scenarios.</div>
+      <div className="scenario-selector" aria-label="Scenario selector">
+        {summaries.map((scenario) => (
+          <button type="button" className={scenario.scenario_id === selected.scenario_id ? 'active' : ''} onClick={() => setSelectedScenarioId(scenario.scenario_id)} key={scenario.scenario_id}>
+            {scenario.scenario_name || scenario.scenario_id}
+          </button>
+        ))}
+      </div>
+      {readiness.isLoading || data.__errors?.scenarios || fallbackFor(data, 'scenarios') ? (
+        <DataTable
+          rows={scenarios}
+          columns={tableColumns.scenarios}
+          label="forecast scenarios"
+          isLoading={readiness.isLoading}
+          isFallback={fallbackFor(data, 'scenarios')}
+          error={data.__errors?.scenarios}
+        />
+      ) : (
+        <>
+          <section className="scenario-card-grid">
+            {summaries.map((scenario) => (
+              <article className={scenario.scenario_id === selected.scenario_id ? 'scenario-card active' : 'scenario-card'} key={scenario.scenario_id}>
+                <div className="scenario-dot" />
+                <span className="level-pill">{scenario.scenario_status || 'active'}</span>
+                <h2>{scenario.scenario_name || scenario.scenario_id}</h2>
+                <div className="scenario-facts">
+                  <div><span>Headcount</span><strong>{formatNumber(scenario.headcount)}</strong></div>
+                  <div><span>Total Comp</span><strong>{formatMoney(scenario.comp)}</strong></div>
+                  <div><span>Benefits</span><strong>{formatMoney(scenario.benefits)}</strong></div>
+                  <div><span>Total Cost</span><strong>{formatMoney(scenario.totalCost)}</strong></div>
+                </div>
+              </article>
+            ))}
+          </section>
+          <ScenarioCostChart selected={selected} baseline={baseline} />
+          <article className="panel">
+            <PanelTitle title="Scenario Comparison" meta={selected.scenario_name || selected.scenario_id} />
+            <div className="table-wrap">
+              <table className="hris-data-table">
+                <thead>
+                  <tr>
+                    <th>Metric</th>
+                    <th>{baseline.scenario_name || 'Baseline'}</th>
+                    <th>{selected.scenario_name || 'Selected'}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[
+                    ['Headcount', formatNumber(baseline.headcount), formatNumber(selected.headcount)],
+                    ['Total Comp', formatMoney(baseline.comp), formatMoney(selected.comp)],
+                    ['Benefits', formatMoney(baseline.benefits), formatMoney(selected.benefits)],
+                    ['Payroll Taxes', formatMoney(baseline.taxes), formatMoney(selected.taxes)],
+                    ['Total Cost', formatMoney(baseline.totalCost), formatMoney(selected.totalCost)],
+                  ].map(([metric, baseValue, selectedValue]) => (
+                    <tr key={metric}>
+                      <td><strong>{metric}</strong></td>
+                      <td>{baseValue}</td>
+                      <td>{selectedValue}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </>
+      )}
+    </section>
+  );
+}
+
+function buildPlanActualSeries(planActualRows) {
+  const grouped = new Map();
+  planActualRows.forEach((row) => {
+    const key = row.planning_period_id || row.generated_at || 'unknown';
+    const current = grouped.get(key) || { key, label: periodInfo(key).month, planned: 0, actual: 0, variance: 0 };
+    current.planned += numberValue(row.planned_labor_cost);
+    current.actual += numberValue(row.actual_labor_cost);
+    current.variance += numberValue(row.variance_amount || (numberValue(row.actual_labor_cost) - numberValue(row.planned_labor_cost)));
+    grouped.set(key, current);
+  });
+  return Array.from(grouped.values()).sort((a, b) => String(a.key).localeCompare(String(b.key))).slice(-8);
+}
+
+function PlanActualTrendChart({ series }) {
+  const maxValue = Math.max(1, ...series.flatMap((row) => [row.planned, row.actual]));
+  const plannedPoints = chartPoints(series, 'planned', maxValue);
+  const actualPoints = chartPoints(series, 'actual', maxValue);
+  const actualLine = pointsAttribute(actualPoints);
+  const plannedLine = pointsAttribute(plannedPoints);
+  const areaPoints = `${actualLine} ${actualPoints.at(-1)?.x.toFixed(1) || 570},192 30,192`;
+  return (
+    <article className="panel compensation-chart-panel">
+      <div className="dashboard-panel-heading">
+        <div>
+          <h2>Monthly Labor Cost - Plan vs Actual</h2>
+          <span>Dashed line is planned; solid line is actual.</span>
+        </div>
+      </div>
+      <svg className="payroll-chart" viewBox="0 0 600 220" role="img" aria-label="Plan versus actual labor cost trend">
+        {[44, 81, 118, 155, 192].map((y) => <line key={y} x1="30" x2="570" y1={y} y2={y} />)}
+        <polygon points={areaPoints} className="chart-area" />
+        <polyline points={plannedLine} className="chart-line plan" />
+        <polyline points={actualLine} className="chart-line actual" />
+        {series.map((row, index) => {
+          const point = actualPoints[index];
+          return (
+            <g key={row.key}>
+              <circle cx={point.x} cy={point.y} r="4" />
+              <text x={point.x} y="212">{row.label}</text>
+            </g>
+          );
+        })}
+      </svg>
+    </article>
+  );
+}
+
+function PlanActual({ data, readiness }) {
+  const planActualRows = rowsOf(data.planActual);
+  const departments = rowsOf(data.departments);
+  const series = buildPlanActualSeries(planActualRows);
+  const totalPlanned = series.reduce((total, row) => total + row.planned, 0);
+  const totalActual = series.reduce((total, row) => total + row.actual, 0);
+  const totalVariance = totalActual - totalPlanned;
+  const monthsOver = series.filter((row) => row.actual > row.planned).length;
+  const maxVariance = Math.max(1, ...series.map((row) => Math.abs(row.variance)));
+
+  return (
+    <section className="workforce-page planning-page">
+      <div className="page-count-line">Compare planned labor costs against actual spend.</div>
+      <section className="workforce-summary-grid">
+        <WorkforceStatCard icon="budget" label="Total Planned" value={formatMoney(totalPlanned)} note="Loaded periods" />
+        <WorkforceStatCard icon="payroll" label="Total Actual" value={formatMoney(totalActual)} note="Loaded periods" />
+        <WorkforceStatCard icon="variance" label="Total Variance" value={`${totalVariance >= 0 ? '+' : ''}${formatMoney(totalVariance)}`} note="Actual minus planned" tone={totalVariance > 0 ? 'red' : 'green'} />
+        <WorkforceStatCard icon="calendar" label="Months Over Plan" value={formatNumber(monthsOver)} note={`${formatNumber(series.length)} months tracked`} tone="red" />
+      </section>
+      {readiness.isLoading || data.__errors?.planActual || fallbackFor(data, 'planActual') ? (
+        <DataTable
+          rows={planActualRows}
+          columns={tableColumns.planActual}
+          label="plan vs actual"
+          isLoading={readiness.isLoading}
+          isFallback={fallbackFor(data, 'planActual')}
+          error={data.__errors?.planActual}
+        />
+      ) : (
+        <>
+          <PlanActualTrendChart series={series} />
+          <article className="panel compensation-chart-panel">
+            <div className="dashboard-panel-heading">
+              <div>
+                <h2>Monthly Variance</h2>
+                <span>Positive is over plan, negative is under plan.</span>
+              </div>
+            </div>
+            <div className="variance-bar-chart">
+              {series.map((row) => (
+                <div className="variance-bar-column" key={row.key}>
+                  <span className={row.variance >= 0 ? 'over' : 'under'} style={{ height: `${Math.max(8, (Math.abs(row.variance) / maxVariance) * 100)}%` }} />
+                  <small>{row.label}</small>
+                </div>
+              ))}
+            </div>
+          </article>
+          <article className="panel">
+            <PanelTitle title="Monthly Detail" meta={`${formatNumber(planActualRows.length)} bridge rows`} />
+            <div className="table-wrap">
+              <table className="hris-data-table">
+                <thead>
+                  <tr>
+                    <th>Period</th>
+                    <th>Department</th>
+                    <th>Planned HC</th>
+                    <th>Actual HC</th>
+                    <th>Planned Cost</th>
+                    <th>Actual Cost</th>
+                    <th>Variance</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {planActualRows.map((row) => (
+                    <tr key={row.plan_actual_bridge_id}>
+                      <td>{periodInfo(row.planning_period_id).label}</td>
+                      <td>{departmentNameFromId(departments, row.source_department_id)}</td>
+                      <td>{formatNumber(row.planned_headcount)}</td>
+                      <td>{formatNumber(row.actual_headcount)}</td>
+                      <td>{formatMoney(row.planned_labor_cost)}</td>
+                      <td>{formatMoney(row.actual_labor_cost)}</td>
+                      <td><strong className={varianceTone(row.variance_amount) === 'danger' ? 'negative-value' : 'positive-value'}>{formatMoney(row.variance_amount)}</strong></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </>
+      )}
+    </section>
+  );
+}
+
+const exportCategories = [
+  'All',
+  'Workforce',
+  'Payroll',
+  'Benefits',
+  'Time & Attendance',
+  'Compliance',
+  'Planning',
+  'Administration',
+];
+
+const exportTemplateDefinitions = [
+  {
+    title: 'Employee Master List',
+    category: 'Workforce',
+    format: 'CSV',
+    fields: 18,
+    description: 'Worker identifiers, status, type, country, and effective workforce attributes.',
+    source: 'adp_workers',
+  },
+  {
+    title: 'Position Inventory',
+    category: 'Workforce',
+    format: 'CSV',
+    fields: 15,
+    description: 'Open, filled, and frozen positions with department, site, and job profile context.',
+    source: 'adp_positions',
+  },
+  {
+    title: 'Payroll Summary',
+    category: 'Payroll',
+    format: 'XLSX',
+    fields: 14,
+    description: 'Gross pay, net pay, overtime, deductions, and recent pay run totals.',
+    source: 'adp_payroll_statements',
+  },
+  {
+    title: 'Time & Attendance Detail',
+    category: 'Time & Attendance',
+    format: 'CSV',
+    fields: 12,
+    description: 'Approved hours, overtime, and timecard status by worker and period.',
+    source: 'adp_timecards',
+  },
+  {
+    title: 'Benefits Enrollment',
+    category: 'Benefits',
+    format: 'CSV',
+    fields: 13,
+    description: 'Coverage tier, plan enrollment, employee cost, and employer contribution fields.',
+    source: 'adp_benefits',
+  },
+  {
+    title: 'PTO Balance Report',
+    category: 'Time & Attendance',
+    format: 'CSV',
+    fields: 10,
+    description: 'Accrued, used, scheduled, and remaining PTO balances from source data.',
+    source: 'adp_pto',
+  },
+  {
+    title: 'Training Compliance Matrix',
+    category: 'Compliance',
+    format: 'PDF',
+    fields: 11,
+    description: 'Course completion and expiration status for compliance review.',
+    source: 'adp_training',
+  },
+  {
+    title: 'Headcount Plan Export',
+    category: 'Planning',
+    format: 'XLSX',
+    fields: 16,
+    description: 'Planning period, scenario, department, and planned headcount lines.',
+    source: 'adaptive_headcount',
+  },
+  {
+    title: 'Labor Budget Export',
+    category: 'Planning',
+    format: 'XLSX',
+    fields: 17,
+    description: 'Budget, forecast, actuals, and variance lines for labor planning review.',
+    source: 'adaptive_labor_budget',
+  },
+  {
+    title: 'Operation Audit Extract',
+    category: 'Administration',
+    format: 'CSV',
+    fields: 9,
+    description: 'Generation, validation, export, and workforce operation run metadata.',
+    source: 'metadata run history',
+  },
+];
+
+const adminSections = [
+  { label: 'General', icon: 'administration' },
+  { label: 'User Management', icon: 'workers' },
+  { label: 'Roles', icon: 'administration' },
+  { label: 'Security', icon: 'administration' },
+  { label: 'Notifications', icon: 'calendar' },
+  { label: 'Integrations', icon: 'forecast' },
+  { label: 'Audit Log', icon: 'exports' },
+];
+
+function ExportActionPanel({ readiness, actionState, onExport }) {
+  const actionsDisabled = readiness.isOffline || readiness.isLoading;
+  return (
+    <article className="panel export-action-panel">
+      <PanelTitle title="Export Readiness" meta={freshnessLabel(readiness.exportFreshness)} />
+      <div className="export-action-body">
+        <div className="metric-list compact">
+          <div><span>Latest generation</span><strong>{formatTimestamp(readiness.generationAt)}</strong></div>
+          <div><span>Latest export</span><strong>{formatTimestamp(readiness.exportAt)}</strong></div>
+          <div><span>Batch</span><strong>{readiness.exportBatch}</strong></div>
+          <div><span>Files</span><strong>{formatNumber(readiness.exportFileCount)}</strong></div>
+          <div><span>Rows</span><strong>{formatNumber(readiness.exportRowCount)}</strong></div>
+          <div><span>Status</span><strong>{freshnessLabel(readiness.exportFreshness)}</strong></div>
+        </div>
+        <div className="export-action-controls">
+          <button type="button" className="primary" disabled={actionsDisabled} onClick={onExport}>
+            Create fresh export
+          </button>
+          <span>{actionState || (actionsDisabled ? 'Connect to FastAPI before exporting.' : 'Guarded export action writes a timestamped source batch.')}</span>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function ExportTemplateCard({ template }) {
+  return (
+    <article className="export-template-card">
+      <div className="export-template-topline">
+        <span className={`format-badge ${template.format.toLowerCase()}`}>{template.format}</span>
+        <span className="template-category">{template.category}</span>
+      </div>
+      <div>
+        <h2>{template.title}</h2>
+        <p>{template.description}</p>
+      </div>
+      <div className="export-template-meta">
+        <span>{formatNumber(template.fields)} fields</span>
+        <span>{template.source}</span>
+      </div>
+      <button
+        type="button"
+        className="primary"
+        disabled
+        title="Visual-only template action; use Create fresh export for the supported guarded export workflow"
+      >
+        Download
+      </button>
+    </article>
+  );
+}
+
+function buildAuditRows(data) {
+  const monitoringRows = [
+    ...(data.runHistory?.recent_generation_runs || []).map((row) => ({ ...row, source: 'Generation' })),
+    ...(data.runHistory?.recent_validation_runs || []).map((row) => ({ ...row, source: 'Validation' })),
+    ...(data.runHistory?.recent_export_runs || []).map((row) => ({ ...row, source: 'Export' })),
+  ];
+  if (monitoringRows.length) {
+    return monitoringRows
+      .sort((a, b) => (timestampMs(b.finished_at) || 0) - (timestampMs(a.finished_at) || 0))
+      .slice(0, 25);
+  }
+  return (data.runs?.runs || []).slice(0, 25).map((row) => ({
+    source: displayFromCode(row.run_type || 'run'),
+    run_id: row.run_id || row.generation_run_id || row.extraction_batch_id,
+    run_type: row.run_type,
+    status: row.status,
+    finished_at: row.finished_at || row.generated_at,
+    rows_affected: row.row_count || 0,
+    error_message: row.error_message || '',
+  }));
+}
+
+function AdminSettingField({ label, value, note, wide = false }) {
+  return (
+    <label className={wide ? 'admin-setting-field wide' : 'admin-setting-field'}>
+      <span>{label}</span>
+      <input type="text" value={valueOrDash(value)} readOnly aria-readonly="true" />
+      {note && <small>{note}</small>}
+    </label>
+  );
+}
+
+function IntegrationCard({ title, status, detail, tone = 'ready' }) {
+  return (
+    <article className="integration-card">
+      <div>
+        <h2>{title}</h2>
+        <p>{detail}</p>
+      </div>
+      <StatusBadge status={tone || status} />
+      <strong>{status}</strong>
+    </article>
+  );
+}
+
+function Exports({ data, readiness, actionState, onExport }) {
+  const [activeCategory, setActiveCategory] = useState('All');
   const batches = data.exports?.batches ?? [];
-  const manifest = data.exportLatest || data.exports?.latest_manifest || {};
+  const manifest = data.exportLatest?.extraction_batch_id ? data.exportLatest : data.exports?.latest_manifest || {};
+  const templates = activeCategory === 'All'
+    ? exportTemplateDefinitions
+    : exportTemplateDefinitions.filter((template) => template.category === activeCategory);
+  const exportRunRows = (data.runHistory?.recent_export_runs || []).map((row) => ({
+    extraction_batch_id: row.run_id,
+    generated_at: row.finished_at,
+    file_count: manifest.file_count || readiness.exportFileCount,
+    row_count: row.rows_affected || manifest.row_count || readiness.exportRowCount,
+    batch_path: 'metadata run history',
+    status: row.status,
+  }));
+  const recentRows = batches.length ? batches : exportRunRows;
   return (
-    <section className="section-stack">
-      <PanelTitle title="Exports" meta={data.exports?.status || 'no_data'} />
+    <section className="section-stack exports-page">
+      <div className="system-page-header">
+        <div>
+          <h2>Reports / Exports</h2>
+          <p>Report templates and source export batches from the connected Evergen HRIS simulator data.</p>
+        </div>
+        <button type="button" className="primary" disabled title="Visual-only custom export shell; no generic export builder is implemented">
+          Custom Export
+        </button>
+      </div>
+      <ExportActionPanel readiness={readiness} actionState={actionState} onExport={onExport} />
       <section className="kpi-grid compact">
-        <KpiCard label="Latest batch" value={manifest.extraction_batch_id || 'none'} note="Current export manifest" />
-        <KpiCard label="Files" value={formatNumber(manifest.file_count || 0)} note="CSV files in latest batch" />
-        <KpiCard label="Rows" value={formatNumber(manifest.row_count || 0)} note="Rows in latest batch" />
+        <KpiCard label="Latest batch" value={readiness.exportBatch || manifest.extraction_batch_id || 'none'} note="Current export manifest" />
+        <KpiCard label="Files" value={formatNumber(readiness.exportFileCount)} note="CSV files in latest batch" />
+        <KpiCard label="Rows" value={formatNumber(readiness.exportRowCount)} note="Rows in latest batch" />
+        <KpiCard label="Generated" value={formatTimestamp(readiness.exportAt)} note="Latest export timestamp" />
+        <KpiCard label="Freshness" value={freshnessLabel(readiness.exportFreshness)} note="Compared with latest generation" />
+        <KpiCard label="Generation" value={formatTimestamp(readiness.generationAt)} note="Latest source write" />
       </section>
-      <DataTable
-        rows={batches}
-        columns={['extraction_batch_id', 'generated_at', 'file_count', 'row_count', 'batch_path']}
-      />
+      <article className="panel export-template-panel">
+        <PanelTitle title="Export Templates" meta={`${formatNumber(templates.length)} visible`} />
+        <div className="module-tabs export-category-tabs" aria-label="Export template categories">
+          {exportCategories.map((category) => (
+            <button
+              type="button"
+              className={category === activeCategory ? 'active' : ''}
+              key={category}
+              onClick={() => setActiveCategory(category)}
+            >
+              {category}
+            </button>
+          ))}
+        </div>
+        <div className="export-template-grid">
+          {templates.map((template) => (
+            <ExportTemplateCard template={template} key={`${template.category}-${template.title}`} />
+          ))}
+        </div>
+      </article>
+      <article className="panel">
+        <PanelTitle title="Recent Exports" meta={data.exports?.status || 'no_data'} />
+        <DataTable
+          rows={recentRows}
+          columns={['extraction_batch_id', 'generated_at', 'file_count', 'row_count', 'status', 'batch_path']}
+          label="export batches"
+          isLoading={readiness.isLoading}
+          isFallback={fallbackFor(data, 'exports') && fallbackFor(data, 'runHistory')}
+          error={data.__errors?.exports || data.__errors?.runHistory}
+        />
+      </article>
     </section>
   );
 }
 
-function Health({ data }) {
+function Administration({ data, readiness, actionState, onAction, onContinuousStart, onContinuousStop }) {
+  const [activeAdminSection, setActiveAdminSection] = useState('General');
   const build = data.health?.build || {};
   const storage = data.health?.storage || {};
+  const auditRows = buildAuditRows(data);
+  const securityEvents = data.securityEvents?.events || [];
+  const userAccessEvents = data.userAccess?.events || [];
   const healthRows = [
     { name: 'API base URL', value: displayApiBaseUrl() },
-    { name: 'Service', value: data.health?.service || 'hr-workforce-simulator' },
+    { name: 'Service', value: data.health?.service || 'evergen-enterprise-hris' },
     { name: 'Version', value: data.health?.version || data.config?.version || '0.4.0' },
     { name: 'Build SHA', value: build.build_sha || 'unknown' },
     { name: 'Build branch', value: build.build_branch || 'unknown' },
     { name: 'Health', value: data.health?.status || 'offline' },
     { name: 'Data status', value: data.health?.data_status || 'offline' },
-    { name: 'Storage backend', value: data.health?.active_storage_backend || data.config?.storage_backend || 'csv' },
+    { name: 'Storage backend', value: readiness.storageBackend },
     { name: 'Database status', value: storage.database_status || 'not_enabled' },
-    { name: 'Data root', value: data.config?.data_root || 'data/synthetic' },
-    { name: 'Export root', value: data.config?.export_root || 'data/synthetic/exports' },
+    { name: 'Data root', value: readiness.dataRoot },
+    { name: 'Export root', value: readiness.exportRoot },
+    { name: 'Latest generation', value: formatTimestamp(readiness.generationAt) },
+    { name: 'Latest validation', value: `${readiness.validationStatus} / ${freshnessLabel(readiness.validationFreshness)} / ${formatTimestamp(readiness.validationAt)}` },
+    { name: 'Latest export', value: `${readiness.exportBatch} / ${freshnessLabel(readiness.exportFreshness)} / ${formatTimestamp(readiness.exportAt)}` },
+    { name: 'Active warnings', value: readiness.warningCount },
     { name: 'Continuous status', value: data.continuous?.status || 'stopped' },
     { name: 'Continuous cycles', value: data.continuous?.cycles_completed || 0 },
   ];
+  const integrationCards = [
+    {
+      title: 'FastAPI Backend',
+      status: readiness.connectionLabel,
+      detail: readiness.apiBaseUrl,
+      tone: readiness.isOffline ? 'warning' : 'ready',
+    },
+    {
+      title: 'CSV/JSON Source Storage',
+      status: readiness.storageBackend,
+      detail: readiness.dataRoot,
+      tone: readiness.storageBackend === 'csv' ? 'ready' : readiness.storageBackend,
+    },
+    {
+      title: 'Export Manifest',
+      status: freshnessLabel(readiness.exportFreshness),
+      detail: `${readiness.exportBatch || 'none'} / ${formatNumber(readiness.exportFileCount)} files / ${formatNumber(readiness.exportRowCount)} rows`,
+      tone: readiness.exportFreshness,
+    },
+    {
+      title: 'Validation Metadata',
+      status: readiness.validationStatus,
+      detail: `${freshnessLabel(readiness.validationFreshness)} / ${formatTimestamp(readiness.validationAt)}`,
+      tone: readiness.validationFreshness,
+    },
+    {
+      title: 'Continuous Simulator',
+      status: data.continuous?.status || 'stopped',
+      detail: `${formatNumber(data.continuous?.cycles_completed || 0)} completed cycles`,
+      tone: data.continuous?.status || 'stopped',
+    },
+    {
+      title: 'PostgreSQL Optional Path',
+      status: storage.database_status || 'not_enabled',
+      detail: 'Optional backend only; CSV/JSON remains the default storage mode.',
+      tone: storage.database_status || 'unknown',
+    },
+  ];
+
+  function renderAdminSection() {
+    if (activeAdminSection === 'User Management') {
+      return (
+        <section className="section-stack">
+          <article className="panel admin-settings-panel">
+            <PanelTitle title="User Management" meta="read-only shell" />
+            <p className="section-note panel-note">
+              Portfolio-level sign-in is outside this HRIS module. Local HRIS users, invites, and account mutations are not implemented.
+            </p>
+            <div className="admin-user-list">
+              <div className="admin-user-row">
+                <span className="avatar">{initials('Jordan Ellis')}</span>
+                <div>
+                  <strong>Jordan Ellis</strong>
+                  <small>HR Administrator / visual profile shell</small>
+                </div>
+                <StatusBadge status="visual-only" />
+              </div>
+              <button type="button" disabled title="Visual-only user management shell">Add User</button>
+            </div>
+          </article>
+        </section>
+      );
+    }
+
+    if (activeAdminSection === 'Roles') {
+      const roles = [
+        ['HR Administrator', 'Can view operational pages and guarded admin controls in the demo shell.'],
+        ['Workforce Planner', 'Read-only planning and workforce review role concept.'],
+        ['Payroll Reviewer', 'Read-only payroll and time review role concept.'],
+      ];
+      return (
+        <section className="admin-card-grid">
+          {roles.map(([role, description]) => (
+            <article className="panel admin-role-card" key={role}>
+              <PanelTitle title={role} meta="visual-only" />
+              <p>{description}</p>
+              <button type="button" disabled title="Visual-only roles shell">Edit Role</button>
+            </article>
+          ))}
+        </section>
+      );
+    }
+
+    if (activeAdminSection === 'Security') {
+      return (
+        <section className="section-stack">
+          <article className="panel admin-settings-panel">
+            <PanelTitle title="Security Settings" meta="read-only boundary" />
+            <p className="section-note panel-note">
+              HRIS-specific auth, RBAC, MFA, and session policies are out of scope. The existing portfolio ribbon/sign-in remains the boundary.
+            </p>
+            <div className="admin-settings-grid">
+              <AdminSettingField label="Authentication Source" value="Portfolio shell boundary" note="Standalone HRIS login is intentionally not implemented" />
+              <AdminSettingField label="RBAC Status" value="Not enabled" note="Future security plan required before role enforcement" />
+              <AdminSettingField label="Security Event Store" value={`${formatNumber(securityEvents.length)} events`} note="Read-only monitoring endpoint" />
+              <AdminSettingField label="User Access Events" value={`${formatNumber(userAccessEvents.length)} events`} note="Read-only monitoring endpoint" />
+            </div>
+          </article>
+          <article className="panel">
+            <PanelTitle title="Security Events" meta={`${formatNumber(securityEvents.length)} events`} />
+            <DataTable
+              rows={securityEvents}
+              columns={['timestamp_utc', 'event_type', 'severity', 'user_id', 'route', 'status_code', 'message']}
+              label="security events"
+              isLoading={readiness.isLoading}
+              isFallback={fallbackFor(data, 'securityEvents')}
+              error={data.__errors?.securityEvents}
+            />
+          </article>
+        </section>
+      );
+    }
+
+    if (activeAdminSection === 'Notifications') {
+      return (
+        <article className="panel admin-settings-panel">
+          <PanelTitle title="Notification Settings" meta="visual-only" />
+          <p className="section-note panel-note">
+            Notification preferences mirror the Meridian visual pattern only; no notification delivery backend is implemented.
+          </p>
+          <div className="notification-settings-list">
+            {[
+              ['Readiness warnings', 'Show in app shell'],
+              ['Export completion', 'Show in app shell'],
+              ['Validation failures', 'Show in app shell'],
+              ['Staffing workflow updates', 'Show in app shell'],
+            ].map(([label, value]) => (
+              <label className="notification-setting-row" key={label}>
+                <input type="checkbox" checked readOnly disabled />
+                <span>{label}</span>
+                <strong>{value}</strong>
+              </label>
+            ))}
+          </div>
+          <button type="button" className="primary" disabled title="Visual-only notification settings shell">Save Settings</button>
+        </article>
+      );
+    }
+
+    if (activeAdminSection === 'Integrations') {
+      return (
+        <section className="section-stack">
+          <section className="integration-grid">
+            {integrationCards.map((card) => (
+              <IntegrationCard {...card} key={card.title} />
+            ))}
+          </section>
+          <OperationConsole
+            data={data}
+            readiness={readiness}
+            actionState={actionState}
+            onAction={onAction}
+            onContinuousStart={onContinuousStart}
+            onContinuousStop={onContinuousStop}
+          />
+        </section>
+      );
+    }
+
+    if (activeAdminSection === 'Audit Log') {
+      return (
+        <section className="section-stack">
+          <section className="kpi-grid compact">
+            <KpiCard label="Run events" value={formatNumber(auditRows.length)} note="Generation, validation, and export metadata" />
+            <KpiCard label="Security events" value={formatNumber(securityEvents.length)} note="Read-only monitoring store" />
+            <KpiCard label="User access events" value={formatNumber(userAccessEvents.length)} note="Read-only monitoring store" />
+            <KpiCard label="Latest export" value={readiness.exportBatch} note={formatTimestamp(readiness.exportAt)} />
+          </section>
+          <article className="panel">
+            <PanelTitle title="Operation Audit Log" meta={`${formatNumber(auditRows.length)} rows`} />
+            <DataTable
+              rows={auditRows}
+              columns={['source', 'run_id', 'run_type', 'status', 'finished_at', 'rows_affected', 'error_message']}
+              label="operation audit log"
+              isLoading={readiness.isLoading}
+              isFallback={fallbackFor(data, 'runHistory') && fallbackFor(data, 'runs')}
+              error={data.__errors?.runHistory || data.__errors?.runs}
+            />
+          </article>
+          <article className="panel">
+            <PanelTitle title="User Access Events" meta={`${formatNumber(userAccessEvents.length)} events`} />
+            <DataTable
+              rows={userAccessEvents}
+              columns={['timestamp_utc', 'auth_event_type', 'username', 'role', 'success', 'failure_reason']}
+              label="user access events"
+              isLoading={readiness.isLoading}
+              isFallback={fallbackFor(data, 'userAccess')}
+              error={data.__errors?.userAccess}
+            />
+          </article>
+        </section>
+      );
+    }
+
+    return (
+      <section className="section-stack">
+        <article className="panel admin-settings-panel">
+          <PanelTitle title="General Settings" meta="read-only" />
+          <div className="admin-settings-grid">
+            <AdminSettingField label="Company Name" value="Evergen Enterprise HRIS" />
+            <AdminSettingField label="Environment" value={data.health?.environment || 'local development'} />
+            <AdminSettingField label="API Base URL" value={readiness.apiBaseUrl} wide />
+            <AdminSettingField label="Service Status" value={data.health?.status || readiness.connectionLabel} />
+            <AdminSettingField label="Storage Backend" value={readiness.storageBackend} />
+            <AdminSettingField label="Database Status" value={storage.database_status || 'not_enabled'} />
+            <AdminSettingField label="Data Root" value={readiness.dataRoot} wide />
+            <AdminSettingField label="Export Root" value={readiness.exportRoot} wide />
+            <AdminSettingField label="Latest Generation" value={formatTimestamp(readiness.generationAt)} />
+            <AdminSettingField label="Validation" value={`${readiness.validationStatus} / ${freshnessLabel(readiness.validationFreshness)}`} />
+            <AdminSettingField label="Latest Export" value={`${readiness.exportBatch} / ${freshnessLabel(readiness.exportFreshness)}`} />
+            <AdminSettingField label="Active Warnings" value={formatNumber(readiness.warningCount)} />
+          </div>
+          <div className="settings-footer">
+            <span>Settings are sourced from readiness, health, config, and metadata endpoints. Editing requires a future approved settings plan.</span>
+            <button type="button" className="primary" disabled title="Read-only settings surface">Save Settings</button>
+          </div>
+        </article>
+        <ReadinessOverview readiness={readiness} />
+        <section className="section-grid">
+          <ExportActionPanel readiness={readiness} actionState={actionState} onExport={() => onAction('export')} />
+          <article className="panel">
+            <PanelTitle title="API & Storage Details" meta={readiness.storageBackend} />
+            <div className="metric-list">
+              <div><span>API</span><strong>{readiness.connectionLabel}</strong></div>
+              <div><span>Base URL</span><strong>{readiness.apiBaseUrl}</strong></div>
+              <div><span>Data root</span><strong>{readiness.dataRoot}</strong></div>
+              <div><span>Export root</span><strong>{readiness.exportRoot}</strong></div>
+              <div><span>Validation</span><strong>{readiness.validationStatus} / {freshnessLabel(readiness.validationFreshness)}</strong></div>
+              <div><span>Export</span><strong>{freshnessLabel(readiness.exportFreshness)}</strong></div>
+            </div>
+          </article>
+        </section>
+        <OperationConsole
+          data={data}
+          readiness={readiness}
+          actionState={actionState}
+          onAction={onAction}
+          onContinuousStart={onContinuousStart}
+          onContinuousStop={onContinuousStop}
+        />
+        <article className="panel">
+          <PanelTitle title="Runtime Details" meta={data.health?.status || 'offline'} />
+          <DataTable
+            rows={healthRows}
+            columns={['name', 'value']}
+            label="administration runtime details"
+            isLoading={readiness.isLoading}
+            isFallback={fallbackFor(data, 'health')}
+            error={data.__errors?.health}
+          />
+        </article>
+      </section>
+    );
+  }
+
   return (
     <section className="section-stack">
-      <PanelTitle title="Simulator Health" meta={data.health?.status || 'offline'} />
-      <DataTable rows={healthRows} columns={['name', 'value']} />
+      <div className="system-page-header">
+        <div>
+          <h2>Administration</h2>
+          <p>System settings, readiness, guarded operations, integrations, and read-only audit context.</p>
+        </div>
+        <StatusBadge status={data.health?.status || 'offline'} />
+      </div>
+      <section className="administration-layout">
+        <aside className="admin-subnav" aria-label="Administration sections">
+          {adminSections.map((section) => (
+            <button
+              type="button"
+              className={activeAdminSection === section.label ? 'active' : ''}
+              key={section.label}
+              onClick={() => setActiveAdminSection(section.label)}
+            >
+              <NavIcon name={section.icon} />
+              <span>{section.label}</span>
+              {activeAdminSection === section.label && <span>&gt;</span>}
+            </button>
+          ))}
+        </aside>
+        <div className="admin-content">{renderAdminSection()}</div>
+      </section>
     </section>
   );
 }
@@ -462,18 +4179,19 @@ function AppFooter({ data }) {
   const build = data.health?.build || {};
   return (
     <footer className="app-footer">
-      <span>HR Workforce Simulator {data.health?.version || data.config?.version || '0.4.0'}</span>
+      <span>Evergen Enterprise HRIS {data.health?.version || data.config?.version || '0.4.0'}</span>
       <span>{build.build_branch || 'local'} / {build.build_sha || 'unknown'}</span>
       <span>{displayApiBaseUrl()}</span>
     </footer>
   );
 }
 
-function renderSection(activeSection, data, actionState, onAction, onContinuousStart, onContinuousStop) {
+function renderSection(activeSection, data, readiness, actionState, onAction, onContinuousStart, onContinuousStop, staffingWorkflow) {
   if (activeSection === 'Dashboard') {
     return (
       <Dashboard
         data={data}
+        readiness={readiness}
         actionState={actionState}
         onAction={onAction}
         onContinuousStart={onContinuousStart}
@@ -481,17 +4199,46 @@ function renderSection(activeSection, data, actionState, onAction, onContinuousS
       />
     );
   }
-  if (activeSection === 'PTO / Absence') return <PtoAbsence data={data} />;
-  if (activeSection === 'Hiring & Terminations') return <Lifecycle data={data} />;
-  if (activeSection === 'Forecast Scenarios') return <ForecastScenarios data={data} />;
-  if (activeSection === 'Exports') return <Exports data={data} />;
-  if (activeSection === 'Simulator Health') return <Health data={data} />;
+  if (activeSection === 'Workers') return <Workers data={data} readiness={readiness} />;
+  if (activeSection === 'Departments') return <Departments data={data} readiness={readiness} />;
+  if (activeSection === 'Payroll') return <Payroll data={data} readiness={readiness} />;
+  if (activeSection === 'Time & Attendance') return <TimeAttendance data={data} readiness={readiness} />;
+  if (activeSection === 'Benefits') return <Benefits data={data} readiness={readiness} />;
+  if (activeSection === 'PTO / Absence') return <PtoAbsence data={data} readiness={readiness} />;
+  if (activeSection === 'Hiring & Terminations') return <HiringTerminations data={data} readiness={readiness} />;
+  if (activeSection === 'Training / Compliance') return <TrainingCompliance data={data} readiness={readiness} />;
+  if (activeSection === 'Headcount Planning') return <HeadcountPlanning data={data} readiness={readiness} />;
+  if (activeSection === 'Labor Budget') return <LaborBudget data={data} readiness={readiness} />;
+  if (activeSection === 'Forecast Scenarios') return <ForecastScenarios data={data} readiness={readiness} />;
+  if (activeSection === 'Plan vs Actual') return <PlanActual data={data} readiness={readiness} />;
+  if (activeSection === 'Positions') return <Positions data={data} readiness={readiness} workflow={staffingWorkflow} />;
+  if (activeSection === 'Reports / Exports') return <Exports data={data} readiness={readiness} actionState={actionState} onExport={() => onAction('export')} />;
+  if (activeSection === 'Administration') {
+    return (
+      <Administration
+        data={data}
+        readiness={readiness}
+        actionState={actionState}
+        onAction={onAction}
+        onContinuousStart={onContinuousStart}
+        onContinuousStop={onContinuousStop}
+      />
+    );
+  }
 
   const config = sectionConfig[activeSection];
   if (config) {
-    return <DataSection config={config} payload={data[config.key]} />;
+    return (
+      <DataSection
+        config={config}
+        payload={data[config.key]}
+        isLoading={readiness.isLoading}
+        isFallback={fallbackFor(data, config.key)}
+        error={data.__errors?.[config.key]}
+      />
+    );
   }
-  return <Dashboard data={data} actionState={actionState} onAction={onAction} onContinuousStart={onContinuousStart} onContinuousStop={onContinuousStop} />;
+  return <Dashboard data={data} readiness={readiness} actionState={actionState} onAction={onAction} onContinuousStart={onContinuousStart} onContinuousStop={onContinuousStop} />;
 }
 
 function App() {
@@ -499,6 +4246,9 @@ function App() {
   const [apiData, setApiData] = useState(null);
   const [loadState, setLoadState] = useState('loading');
   const [actionState, setActionState] = useState('');
+  const [staffingState, setStaffingState] = useState(() => createDefaultStaffingState());
+  const [notificationOpen, setNotificationOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
 
   useEffect(() => {
     const syncRoute = () => setActiveSection(sectionFromLocation());
@@ -518,7 +4268,7 @@ function App() {
       .then((result) => {
         if (!isMounted) return;
         setApiData((current) => ({ ...(current || {}), ...result }));
-        setLoadState(Object.values(result).some(Boolean) ? 'connected' : 'offline');
+        setLoadState(hasEndpointData(result) ? 'connected' : 'offline');
         deferHydration(() => {
           loadDashboardDetailData().then((detailResult) => {
             if (isMounted) {
@@ -549,6 +4299,7 @@ function App() {
   }, [activeSection]);
 
   const data = useMemo(() => mergeData(apiData), [apiData]);
+  const readiness = useMemo(() => buildReadiness(data, loadState), [data, loadState]);
 
   async function refreshCurrentView() {
     const [critical, dashboardDetails, sectionDetails] = await Promise.all([
@@ -558,19 +4309,19 @@ function App() {
     ]);
     const refreshed = { ...critical, ...dashboardDetails, ...sectionDetails };
     setApiData((current) => ({ ...(current || {}), ...refreshed }));
-    setLoadState(Object.values(refreshed).some(Boolean) ? 'connected' : 'offline');
+    setLoadState(hasEndpointData(refreshed) ? 'connected' : 'offline');
   }
 
   async function handleAction(action) {
-    const confirmed = window.confirm(`Confirm ${action} action against local simulator data?`);
+    const confirmed = window.confirm(`Confirm ${action} action against local HRIS source data?`);
     if (!confirmed) return;
-    setActionState(`${action} running`);
+    setActionState(`${actionLabel(action)} running`);
     try {
-      await postGenerationAction(action);
+      const result = await postGenerationAction(action);
       await refreshCurrentView();
-      setActionState(`${action} completed`);
+      setActionState(actionSuccessMessage(action, result));
     } catch (error) {
-      setActionState(`${action} failed`);
+      setActionState(actionFailureMessage(action, error));
     }
   }
 
@@ -600,64 +4351,161 @@ function App() {
     }
   }
 
+  function handleOpenStaffing(position) {
+    setStaffingState({
+      ...createDefaultStaffingState(),
+      selectedPosition: position,
+    });
+  }
+
+  function handleCloseStaffing() {
+    setStaffingState(createDefaultStaffingState());
+  }
+
+  function handleStaffingFieldChange(field, value) {
+    setStaffingState((current) => ({
+      ...current,
+      form: { ...current.form, [field]: value },
+      preview: null,
+      result: null,
+      message: '',
+      error: '',
+    }));
+  }
+
+  async function handleStaffingPreview() {
+    if (readiness.isOffline || readiness.isLoading || fallbackFor(data, 'positions')) {
+      setStaffingState((current) => ({
+        ...current,
+        error: 'Connect to FastAPI real data before running a staffing preview.',
+      }));
+      return;
+    }
+    if (!staffingState.selectedPosition) return;
+
+    setStaffingState((current) => ({
+      ...current,
+      isPreviewing: true,
+      preview: null,
+      result: null,
+      error: '',
+      message: 'Preview running',
+    }));
+    try {
+      const preview = await postPositionStaffingPreview(makePositionStaffingPayload(staffingState));
+      setStaffingState((current) => ({
+        ...current,
+        preview,
+        result: null,
+        isPreviewing: false,
+        message: preview.can_commit ? 'Preview ready to commit.' : 'Preview blocked by validation.',
+        error: '',
+      }));
+    } catch (error) {
+      setStaffingState((current) => ({
+        ...current,
+        isPreviewing: false,
+        message: '',
+        error: `Preview failed: ${error?.message || 'request failed'}`,
+      }));
+    }
+  }
+
+  async function handleStaffingCommit() {
+    if (readiness.isOffline || readiness.isLoading || fallbackFor(data, 'positions')) {
+      setStaffingState((current) => ({
+        ...current,
+        error: 'Offline preview cannot commit staffing changes.',
+      }));
+      return;
+    }
+    if (!staffingState.preview?.can_commit || !staffingState.selectedPosition) return;
+
+    const confirmed = window.confirm(`Commit staffing for position ${staffingState.selectedPosition.position_id}? This writes local CSV rows and operation audit metadata.`);
+    if (!confirmed) return;
+
+    setStaffingState((current) => ({
+      ...current,
+      isCommitting: true,
+      error: '',
+      message: 'Commit running',
+    }));
+
+    try {
+      const result = await postPositionStaffingCommit(makePositionStaffingPayload(staffingState));
+      let refreshMessage = '';
+      try {
+        await refreshCurrentView();
+      } catch (refreshError) {
+        refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
+      }
+      const completed = result.status === 'completed';
+      const message = completed
+        ? `Staffing committed: ${result.operation_id}.${refreshMessage}`
+        : `Commit blocked by backend validation.${refreshMessage}`;
+      setStaffingState((current) => ({
+        ...current,
+        preview: completed ? current.preview : { ...(current.preview || {}), can_commit: false, blocking_errors: result.blocking_errors || [] },
+        result,
+        isCommitting: false,
+        message,
+        error: completed ? '' : message,
+      }));
+      setActionState(`${message} Validation ${result.validation_status || 'not_run'}; readiness refreshed for export freshness.`);
+    } catch (error) {
+      setStaffingState((current) => ({
+        ...current,
+        isCommitting: false,
+        message: '',
+        error: `Commit failed: ${error?.message || 'request failed'}`,
+      }));
+    }
+  }
+
   function navigateToSection(section) {
     const targetUrl = urlForSection(section);
     if (window.location.pathname !== targetUrl) {
       window.history.pushState({}, '', targetUrl);
     }
+    setNotificationOpen(false);
+    setProfileOpen(false);
     setActiveSection(section);
   }
 
+  const staffingWorkflow = {
+    state: staffingState,
+    onOpen: handleOpenStaffing,
+    onClose: handleCloseStaffing,
+    onFieldChange: handleStaffingFieldChange,
+    onPreview: handleStaffingPreview,
+    onCommit: handleStaffingCommit,
+  };
+
   return (
     <main className="app-shell">
-      <aside className="sidebar">
-        <div className="brand">
-          <span className="brand-mark">HR</span>
-          <div>
-            <strong>Workforce Simulator</strong>
-            <span>ADP + Adaptive source ops</span>
-          </div>
-        </div>
-        <div className="portfolio-nav" aria-label="Portfolio navigation">
-          <span className="portfolio-label">Portfolio</span>
-          {portfolioLinks.map((link) => (
-            <a
-              className={link.label === 'HR' ? 'portfolio-link active' : 'portfolio-link'}
-              href={link.href}
-              key={link.label}
-            >
-              {link.label}
-            </a>
-          ))}
-        </div>
-        <nav aria-label="Simulator sections">
-          {navItems.map((item) => (
-            <button
-              type="button"
-              className={item === activeSection ? 'nav-item active' : 'nav-item'}
-              key={item}
-              onClick={() => navigateToSection(item)}
-            >
-              {item}
-            </button>
-          ))}
-        </nav>
-      </aside>
+      <AppSidebar activeSection={activeSection} onNavigate={navigateToSection} />
 
       <section className="workspace">
-        <header className="topbar">
-          <div>
-            <h1>{activeSection}</h1>
-            <p>Regenerative medicine CDMO workforce source-system simulator.</p>
-          </div>
-          <div className="actions">
-            <span className={`connection ${loadState}`}>{loadState}</span>
-            <span className="public-dashboard-note">Public dashboard first. Simulator write actions are collapsed under Admin controls.</span>
-          </div>
-        </header>
+        <AppTopbar
+          activeSection={activeSection}
+          loadState={loadState}
+          readiness={readiness}
+          data={data}
+          notificationOpen={notificationOpen}
+          profileOpen={profileOpen}
+          onToggleNotifications={() => {
+            setNotificationOpen((current) => !current);
+            setProfileOpen(false);
+          }}
+          onToggleProfile={() => {
+            setProfileOpen((current) => !current);
+            setNotificationOpen(false);
+          }}
+        />
 
-        <StatusBanner loadState={loadState} data={data} actionState={actionState} />
-        {renderSection(activeSection, data, actionState, handleAction, handleContinuousStart, handleContinuousStop)}
+        <PageHeading activeSection={activeSection} />
+        <StatusBanner readiness={readiness} actionState={actionState} />
+        {renderSection(activeSection, data, readiness, actionState, handleAction, handleContinuousStart, handleContinuousStop, staffingWorkflow)}
         <AppFooter data={data} />
       </section>
     </main>
