@@ -34,8 +34,8 @@ const endpoints = {
   payroll: '/api/adp/payroll?limit=25',
   timecards: '/api/adp/timecards?limit=25',
   benefits: '/api/adp/benefits?limit=25',
-  pto: '/api/adp/pto?limit=25',
-  absence: '/api/adp/absence?limit=25',
+  pto: '/api/adp/pto?limit=1000',
+  absence: '/api/adp/absence?limit=1000',
   lifecycle: '/api/adp/lifecycle?limit=25',
   training: '/api/adp/training?limit=25',
   versions: '/api/adaptive/versions?limit=25',
@@ -256,6 +256,14 @@ export async function postWorkerTerminationPreview(payload) {
 
 export async function postWorkerTerminationCommit(payload) {
   return postWorkflowCommit('/api/workforce/worker-termination/commit', payload);
+}
+
+export async function postPtoAbsenceRequest(payload) {
+  return postWorkflowCommit('/api/workforce/pto-absence/request', payload);
+}
+
+export async function postPtoAbsenceDecision(payload) {
+  return postWorkflowCommit('/api/workforce/pto-absence/decision', payload);
 }
 
 export async function getWorkerAssignmentContext(workerId) {

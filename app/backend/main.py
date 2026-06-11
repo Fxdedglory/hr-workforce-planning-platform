@@ -28,6 +28,9 @@ from .services import (
     PositionStaffingPreview,
     PositionStaffingRequest,
     PositionStaffingResult,
+    PtoAbsenceDecisionRequest,
+    PtoAbsenceRequest,
+    PtoAbsenceResult,
     WorkforceContextNotFoundError,
     WorkforceCsvRepository,
     WorkforceService,
@@ -261,6 +264,26 @@ def _workflow_result_payload(
     payload = {
         "operation_id": result.operation_id,
         "operation_type": result.metadata.get("operation_type", default_operation_type),
+        "status": result.status,
+        "blocking_errors": result.metadata.get("blocking_errors", []),
+        "warnings": list(result.warnings),
+        "affected_entities": [asdict(ref) for ref in result.affected_entities],
+        "before_refs": [asdict(ref) for ref in result.before_refs],
+        "after_refs": [asdict(ref) for ref in result.after_refs],
+        "audit_metadata_ref": asdict(result.audit_ref) if result.audit_ref else None,
+        "audit_metadata_path": result.metadata.get("audit_metadata_path"),
+        "validation_status": result.metadata.get("validation_status", "not_run"),
+    }
+    for key, value in result.metadata.items():
+        if key not in payload:
+            payload[key] = value
+    return payload
+
+
+def _pto_absence_result_payload(result: PtoAbsenceResult) -> dict[str, Any]:
+    payload = {
+        "operation_id": result.operation_id,
+        "operation_type": result.metadata.get("operation_type", "pto_absence"),
         "status": result.status,
         "blocking_errors": result.metadata.get("blocking_errors", []),
         "warnings": list(result.warnings),
@@ -575,6 +598,34 @@ def workforce_worker_termination_commit(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     _invalidate_dashboard_summary_cache()
     return _workflow_result_payload(result, default_operation_type="worker_termination")
+
+
+@app.post("/api/workforce/pto-absence/request")
+def workforce_pto_absence_request(
+    request: PtoAbsenceRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    try:
+        result = _workforce_workflow_service().commit_pto_absence_request(request)
+    except WorkforceContextNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    _invalidate_dashboard_summary_cache()
+    return _pto_absence_result_payload(result)
+
+
+@app.post("/api/workforce/pto-absence/decision")
+def workforce_pto_absence_decision(
+    request: PtoAbsenceDecisionRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    try:
+        result = _workforce_workflow_service().commit_pto_absence_decision(request)
+    except WorkforceContextNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    _invalidate_dashboard_summary_cache()
+    return _pto_absence_result_payload(result)
 
 
 @app.get("/api/monitoring/health")

@@ -2480,14 +2480,41 @@ td {
 }
 
 .workflow-form input,
-.workflow-form select {
+.workflow-form select,
+.workflow-form textarea {
   width: 100%;
+}
+
+.workflow-form textarea {
+  min-height: 90px;
+  resize: vertical;
 }
 
 .workflow-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.55rem;
+}
+
+.workflow-modal-backdrop {
+  align-items: flex-start;
+  background: rgb(7 21 44 / 0.45);
+  display: flex;
+  inset: 0;
+  justify-content: center;
+  overflow: auto;
+  padding: 2rem;
+  position: fixed;
+  z-index: 60;
+}
+
+.workflow-modal {
+  max-width: 980px;
+  width: min(100%, 980px);
+}
+
+.pto-action-toolbar {
+  justify-content: flex-start;
 }
 
 .workflow-preview,

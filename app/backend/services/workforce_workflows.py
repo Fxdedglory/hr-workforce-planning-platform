@@ -10,6 +10,9 @@ from .models import (
     PositionStaffingPreview,
     PositionStaffingRequest,
     PositionStaffingResult,
+    PtoAbsenceDecisionRequest,
+    PtoAbsenceRequest,
+    PtoAbsenceResult,
     WorkforceOperationAudit,
     WorkerTerminationPreview,
     WorkerTerminationRequest,
@@ -875,6 +878,308 @@ class WorkforceWorkflowService:
             },
         )
 
+    def commit_pto_absence_request(self, request: PtoAbsenceRequest) -> PtoAbsenceResult:
+        worker = self.repository.find_worker(request.worker_id)
+        if worker is None:
+            raise WorkforceContextNotFoundError(f"Worker not found: {request.worker_id}")
+
+        absence_request_id = self.repository.generate_next_absence_request_id()
+        request_date = (request.request_date or self._today_utc_iso()).strip()
+        blocking_errors = self._pto_absence_request_errors(request, worker=worker, request_date=request_date)
+        operation_id = f"pto_absence_request_{absence_request_id}"
+        absence_ref = AffectedEntityRef("absence_request", absence_request_id, "adp_absence_requests")
+        worker_ref = AffectedEntityRef("worker", request.worker_id, "adp_workers")
+        warnings = ("PTO balance is not changed until a pending PTO request is approved.",)
+        if blocking_errors:
+            return PtoAbsenceResult(
+                operation_id=operation_id,
+                status="blocked",
+                warnings=warnings,
+                affected_entities=(worker_ref, absence_ref),
+                before_refs=(worker_ref,),
+                after_refs=(worker_ref, absence_ref),
+                metadata={
+                    "operation_type": "pto_absence_request",
+                    "can_commit": False,
+                    "blocking_errors": blocking_errors,
+                    "pto_balance_updated": False,
+                    "validation_status": "not_run",
+                },
+            )
+
+        timestamp = self._now_utc_iso()
+        row = self._with_source_metadata(
+            {
+                "absence_request_id": absence_request_id,
+                "worker_id": request.worker_id.strip(),
+                "absence_type": request.absence_type.strip(),
+                "request_date": request_date,
+                "absence_start_date": request.absence_start_date.strip(),
+                "absence_end_date": request.absence_end_date.strip(),
+                "hours_requested": self._hours(self._float_value(request.hours_requested)),
+                "approval_status": "pending",
+            },
+            source_record_id=absence_request_id,
+            operation_id=operation_id,
+            timestamp=timestamp,
+            record_status="active",
+        )
+        self.repository.append_rows("adp_absence_requests", [row])
+        audit_ref = AffectedEntityRef(
+            "workforce_operation",
+            operation_id,
+            "workforce_operations",
+            domain="metadata",
+        )
+        audit = WorkforceOperationAudit(
+            operation_id=operation_id,
+            operation_type="pto_absence_request",
+            status="completed",
+            trigger=request.trigger,
+            source=request.source,
+            occurred_at=timestamp,
+            effective_date=request.absence_start_date,
+            actor_label=request.actor_label,
+            request_id=request.request_id,
+            warnings=warnings,
+            affected_entities=(worker_ref, absence_ref),
+            before_refs=(worker_ref,),
+            after_refs=(worker_ref, absence_ref),
+            metadata={
+                "worker_id": request.worker_id,
+                "absence_request_id": absence_request_id,
+                "absence_type": request.absence_type,
+                "reason_notes": request.reason_notes,
+                "pto_balance_updated": False,
+                "validation_status": "not_run",
+            },
+        )
+        audit_path = self.repository.append_workforce_operation_audit(audit)
+        self._mark_workflow_freshness(
+            operation_id,
+            timestamp,
+            operation_type="pto_absence_request",
+            table_names=["adp_absence_requests"],
+        )
+        return PtoAbsenceResult(
+            operation_id=operation_id,
+            status="completed",
+            warnings=warnings,
+            affected_entities=(worker_ref, absence_ref),
+            before_refs=(worker_ref,),
+            after_refs=(worker_ref, absence_ref),
+            audit_ref=audit_ref,
+            metadata={
+                "operation_type": "pto_absence_request",
+                "can_commit": False,
+                "blocking_errors": [],
+                "created_absence_request": row,
+                "absence_request_id": absence_request_id,
+                "audit_metadata_path": str(audit_path),
+                "pto_balance_updated": False,
+                "validation_status": "not_run",
+            },
+        )
+
+    def commit_pto_absence_decision(self, request: PtoAbsenceDecisionRequest) -> PtoAbsenceResult:
+        absence_request = self.repository.find_absence_request(request.absence_request_id)
+        if absence_request is None:
+            raise WorkforceContextNotFoundError(f"Absence request not found: {request.absence_request_id}")
+        worker = self.repository.find_worker(absence_request.get("worker_id", ""))
+        if worker is None:
+            raise WorkforceContextNotFoundError(f"Worker not found: {absence_request.get('worker_id', '')}")
+
+        decision = request.decision.strip().lower()
+        pto_balance = self.repository.find_pto_balance_by_worker(absence_request.get("worker_id", ""))
+        blocking_errors = self._pto_absence_decision_errors(request, absence_request, pto_balance)
+        operation_id = f"pto_absence_decision_{request.absence_request_id}_{decision}"
+        absence_ref = AffectedEntityRef("absence_request", request.absence_request_id, "adp_absence_requests")
+        worker_ref = AffectedEntityRef("worker", absence_request.get("worker_id", ""), "adp_workers")
+        pto_ref = self._optional_ref(
+            pto_balance,
+            entity_type="pto_balance",
+            field_name="pto_balance_id",
+            table_name="adp_pto_balances",
+        )
+        affected_refs = tuple(ref for ref in (worker_ref, absence_ref, pto_ref) if ref is not None)
+        if blocking_errors:
+            return PtoAbsenceResult(
+                operation_id=operation_id,
+                status="blocked",
+                affected_entities=affected_refs,
+                before_refs=affected_refs,
+                after_refs=affected_refs,
+                metadata={
+                    "operation_type": "pto_absence_decision",
+                    "can_commit": False,
+                    "blocking_errors": blocking_errors,
+                    "pto_balance_updated": False,
+                    "validation_status": "not_run",
+                },
+            )
+
+        timestamp = self._now_utc_iso()
+        updated_absence = self._with_update_metadata(
+            {
+                **absence_request,
+                "approval_status": decision,
+            },
+            operation_id=operation_id,
+            timestamp=timestamp,
+        )
+        absence_rows = self.repository.read_rows("adp_absence_requests")
+        self._replace_row(absence_rows, "absence_request_id", request.absence_request_id, updated_absence)
+
+        updated_pto_balance = None
+        pto_balance_updated = False
+        if decision == "approved" and absence_request.get("absence_type") == "pto" and pto_balance is not None:
+            hours_requested = self._float_value(absence_request.get("hours_requested"))
+            used = self._float_value(pto_balance.get("hours_used_ytd")) + hours_requested
+            ending = (
+                self._float_value(pto_balance.get("hours_accrued_ytd"))
+                - used
+                + self._float_value(pto_balance.get("hours_adjusted_ytd"))
+            )
+            updated_pto_balance = self._with_update_metadata(
+                {
+                    **pto_balance,
+                    "hours_used_ytd": self._hours(used),
+                    "ending_balance_hours": self._hours(ending),
+                    "balance_as_of_date": request.decision_date.strip(),
+                },
+                operation_id=operation_id,
+                timestamp=timestamp,
+            )
+            pto_rows = self.repository.read_rows("adp_pto_balances")
+            self._replace_row(pto_rows, "pto_balance_id", pto_balance["pto_balance_id"], updated_pto_balance)
+            self.repository.write_rows("adp_pto_balances", pto_rows)
+            pto_balance_updated = True
+
+        self.repository.write_rows("adp_absence_requests", absence_rows)
+        audit_ref = AffectedEntityRef(
+            "workforce_operation",
+            operation_id,
+            "workforce_operations",
+            domain="metadata",
+        )
+        warnings: tuple[str, ...] = ()
+        if decision == "approved" and absence_request.get("absence_type") != "pto":
+            warnings = ("PTO balance was not updated for non-PTO absence type.",)
+        audit = WorkforceOperationAudit(
+            operation_id=operation_id,
+            operation_type="pto_absence_decision",
+            status="completed",
+            trigger=request.trigger,
+            source=request.source,
+            occurred_at=timestamp,
+            effective_date=request.decision_date,
+            actor_label=request.actor_label,
+            request_id=request.request_id,
+            warnings=warnings,
+            affected_entities=affected_refs,
+            before_refs=affected_refs,
+            after_refs=affected_refs,
+            metadata={
+                "absence_request_id": request.absence_request_id,
+                "worker_id": absence_request.get("worker_id"),
+                "decision": decision,
+                "decision_date": request.decision_date,
+                "decision_notes": request.decision_notes,
+                "pto_balance_updated": pto_balance_updated,
+                "pto_balance_id": (pto_balance or {}).get("pto_balance_id"),
+                "validation_status": "not_run",
+            },
+        )
+        audit_path = self.repository.append_workforce_operation_audit(audit)
+        table_names = ["adp_absence_requests"]
+        if pto_balance_updated:
+            table_names.append("adp_pto_balances")
+        self._mark_workflow_freshness(
+            operation_id,
+            timestamp,
+            operation_type="pto_absence_decision",
+            table_names=table_names,
+        )
+        return PtoAbsenceResult(
+            operation_id=operation_id,
+            status="completed",
+            warnings=warnings,
+            affected_entities=affected_refs,
+            before_refs=affected_refs,
+            after_refs=affected_refs,
+            audit_ref=audit_ref,
+            metadata={
+                "operation_type": "pto_absence_decision",
+                "can_commit": False,
+                "blocking_errors": [],
+                "updated_absence_request": updated_absence,
+                "updated_pto_balance": updated_pto_balance,
+                "absence_request_id": request.absence_request_id,
+                "decision": decision,
+                "audit_metadata_path": str(audit_path),
+                "pto_balance_updated": pto_balance_updated,
+                "validation_status": "not_run",
+            },
+        )
+
+    def _pto_absence_request_errors(
+        self,
+        request: PtoAbsenceRequest,
+        *,
+        worker: dict[str, str],
+        request_date: str,
+    ) -> list[str]:
+        errors: list[str] = []
+        if worker.get("current_status") != "active":
+            errors.append(f"Worker status must be active; found {worker.get('current_status') or 'unknown'}.")
+        if not request.absence_type.strip():
+            errors.append("absence_type is required.")
+        if not request.absence_start_date.strip():
+            errors.append("absence_start_date is required.")
+        start_date = self._parse_iso_date(request.absence_start_date)
+        if request.absence_start_date.strip() and start_date is None:
+            errors.append("absence_start_date must be an ISO date in YYYY-MM-DD format.")
+        if not request.absence_end_date.strip():
+            errors.append("absence_end_date is required.")
+        end_date = self._parse_iso_date(request.absence_end_date)
+        if request.absence_end_date.strip() and end_date is None:
+            errors.append("absence_end_date must be an ISO date in YYYY-MM-DD format.")
+        if start_date is not None and end_date is not None and end_date < start_date:
+            errors.append("absence_end_date cannot be before absence_start_date.")
+        if self._parse_iso_date(request_date) is None:
+            errors.append("request_date must be an ISO date in YYYY-MM-DD format.")
+        if self._float_value(request.hours_requested) <= 0:
+            errors.append("hours_requested must be greater than 0.")
+        return errors
+
+    def _pto_absence_decision_errors(
+        self,
+        request: PtoAbsenceDecisionRequest,
+        absence_request: dict[str, str],
+        pto_balance: dict[str, str] | None,
+    ) -> list[str]:
+        errors: list[str] = []
+        decision = request.decision.strip().lower()
+        if decision not in {"approved", "denied"}:
+            errors.append("decision must be approved or denied.")
+        if absence_request.get("approval_status") != "pending":
+            errors.append(
+                f"Absence request status must be pending; found {absence_request.get('approval_status') or 'unknown'}."
+            )
+        if not request.decision_date.strip():
+            errors.append("decision_date is required.")
+        elif self._parse_iso_date(request.decision_date) is None:
+            errors.append("decision_date must be an ISO date in YYYY-MM-DD format.")
+        if decision == "approved" and absence_request.get("absence_type") == "pto":
+            if pto_balance is None:
+                errors.append("PTO approval requires an active PTO balance row for the worker.")
+            else:
+                ending = self._float_value(pto_balance.get("ending_balance_hours"))
+                requested = self._float_value(absence_request.get("hours_requested"))
+                if requested > ending and not self._is_true(pto_balance.get("allow_negative_flag")):
+                    errors.append("PTO request exceeds available balance and negative balances are not allowed.")
+        return errors
+
     def _worker_transfer_errors(
         self,
         *,
@@ -1250,6 +1555,21 @@ class WorkforceWorkflowService:
             return date.fromisoformat(text)
         except ValueError:
             return None
+
+    @staticmethod
+    def _today_utc_iso() -> str:
+        return datetime.now(timezone.utc).date().isoformat()
+
+    @staticmethod
+    def _float_value(value: Any) -> float:
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return 0.0
+
+    @staticmethod
+    def _hours(value: float) -> str:
+        return f"{value:.2f}"
 
     @classmethod
     def _day_before_iso(cls, value: str) -> str:

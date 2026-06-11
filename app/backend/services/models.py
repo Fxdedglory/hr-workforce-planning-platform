@@ -202,6 +202,71 @@ class WorkerTerminationResult:
 
 
 @dataclass(frozen=True)
+class PtoAbsenceRequest:
+    """Request to create a source-system absence request row."""
+
+    worker_id: str
+    absence_type: str
+    absence_start_date: str
+    absence_end_date: str
+    hours_requested: str
+    reason_notes: str = ""
+    request_date: str | None = None
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class PtoAbsenceDecisionRequest:
+    """Request to approve or deny a pending source-system absence request."""
+
+    absence_request_id: str
+    decision: Literal["approved", "denied"]
+    decision_date: str
+    decision_notes: str = ""
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class PtoAbsenceResult:
+    """Result envelope for a committed PTO / absence workflow."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class WorkforceOperationAudit:
     """CSV/JSON operation audit entry shared by human and simulator workflows."""
 

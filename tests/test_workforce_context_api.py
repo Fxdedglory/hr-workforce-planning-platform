@@ -242,6 +242,102 @@ def _write_workforce_fixture(data_root: Path, *, missing_related: bool = False) 
             "is_current",
         ],
     )
+    _write_csv(
+        adp_root / "adp_absence_requests.csv",
+        [
+            {
+                "absence_request_id": "ABS000009",
+                "worker_id": "WKR00001",
+                "absence_type": "pto",
+                "request_date": "2026-06-01",
+                "absence_start_date": "2026-06-15",
+                "absence_end_date": "2026-06-15",
+                "hours_requested": "8.00",
+                "approval_status": "pending",
+                "source_system": "adp_like",
+                "source_record_id": "ABS000009",
+                "created_at": "2026-06-01T12:00:00Z",
+                "updated_at": "2026-06-01T12:00:00Z",
+                "source_created_at": "2026-06-01T12:00:00Z",
+                "source_updated_at": "2026-06-01T12:00:00Z",
+                "extracted_at": "2026-06-01T12:00:00Z",
+                "ingestion_batch_id": "fixture",
+                "extraction_batch_id": "fixture",
+                "generated_at": "2026-06-01T12:00:00Z",
+                "record_status": "active",
+            }
+        ],
+        [
+            "absence_request_id",
+            "worker_id",
+            "absence_type",
+            "request_date",
+            "absence_start_date",
+            "absence_end_date",
+            "hours_requested",
+            "approval_status",
+            "source_system",
+            "source_record_id",
+            "created_at",
+            "updated_at",
+            "source_created_at",
+            "source_updated_at",
+            "extracted_at",
+            "ingestion_batch_id",
+            "extraction_batch_id",
+            "generated_at",
+            "record_status",
+        ],
+    )
+    _write_csv(
+        adp_root / "adp_pto_balances.csv",
+        [
+            {
+                "pto_balance_id": "PTO000009",
+                "worker_id": "WKR00001",
+                "balance_as_of_date": "2026-06-01",
+                "pto_plan": "standard_pto",
+                "hours_accrued_ytd": "80.00",
+                "hours_used_ytd": "16.00",
+                "hours_adjusted_ytd": "0.00",
+                "ending_balance_hours": "64.00",
+                "allow_negative_flag": "false",
+                "source_system": "adp_like",
+                "source_record_id": "PTO000009",
+                "created_at": "2026-06-01T12:00:00Z",
+                "updated_at": "2026-06-01T12:00:00Z",
+                "source_created_at": "2026-06-01T12:00:00Z",
+                "source_updated_at": "2026-06-01T12:00:00Z",
+                "extracted_at": "2026-06-01T12:00:00Z",
+                "ingestion_batch_id": "fixture",
+                "extraction_batch_id": "fixture",
+                "generated_at": "2026-06-01T12:00:00Z",
+                "record_status": "active",
+            }
+        ],
+        [
+            "pto_balance_id",
+            "worker_id",
+            "balance_as_of_date",
+            "pto_plan",
+            "hours_accrued_ytd",
+            "hours_used_ytd",
+            "hours_adjusted_ytd",
+            "ending_balance_hours",
+            "allow_negative_flag",
+            "source_system",
+            "source_record_id",
+            "created_at",
+            "updated_at",
+            "source_created_at",
+            "source_updated_at",
+            "extracted_at",
+            "ingestion_batch_id",
+            "extraction_batch_id",
+            "generated_at",
+            "record_status",
+        ],
+    )
 
 
 def test_workforce_context_routes_return_read_only_payloads(monkeypatch, tmp_path: Path) -> None:
@@ -854,3 +950,136 @@ def test_position_staffing_commit_route_returns_404_for_unknown_position(monkeyp
     assert response.status_code == 404
     assert response.json()["detail"] == "Position not found: POS99999"
     assert not (data_root / "metadata" / "workforce_operations.json").exists()
+
+
+def test_pto_absence_request_route_requires_confirmation_and_writes_nothing(monkeypatch, tmp_path: Path) -> None:
+    data_root = tmp_path / "synthetic"
+    _write_workforce_fixture(data_root)
+    adp_root = data_root / "adp"
+    absence_before = (adp_root / "adp_absence_requests.csv").read_text(encoding="utf-8")
+    monkeypatch.setattr(backend_main, "settings", replace(backend_main.settings, data_root=data_root))
+
+    response = TestClient(app).post(
+        "/api/workforce/pto-absence/request",
+        json={
+            "worker_id": "WKR00001",
+            "absence_type": "pto",
+            "absence_start_date": "2026-07-01",
+            "absence_end_date": "2026-07-01",
+            "hours_requested": "8",
+            "reason_notes": "family trip",
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Generation actions require header X-Confirm-Generation: true."
+    assert (adp_root / "adp_absence_requests.csv").read_text(encoding="utf-8") == absence_before
+    assert not (data_root / "metadata" / "workforce_operations.json").exists()
+
+
+def test_pto_absence_request_route_writes_row_and_audit(monkeypatch, tmp_path: Path) -> None:
+    data_root = tmp_path / "synthetic"
+    _write_workforce_fixture(data_root)
+    monkeypatch.setattr(backend_main, "settings", replace(backend_main.settings, data_root=data_root))
+
+    response = TestClient(app).post(
+        "/api/workforce/pto-absence/request",
+        headers={"X-Confirm-Generation": "true"},
+        json={
+            "worker_id": "WKR00001",
+            "absence_type": "pto",
+            "absence_start_date": "2026-07-01",
+            "absence_end_date": "2026-07-02",
+            "hours_requested": "16",
+            "reason_notes": "planned vacation",
+            "request_date": "2026-06-20",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "completed"
+    assert payload["operation_type"] == "pto_absence_request"
+    assert payload["absence_request_id"] == "ABS000010"
+    assert payload["pto_balance_updated"] is False
+    absence_rows = list(csv.DictReader((data_root / "adp" / "adp_absence_requests.csv").open("r", encoding="utf-8", newline="")))
+    balance_rows = list(csv.DictReader((data_root / "adp" / "adp_pto_balances.csv").open("r", encoding="utf-8", newline="")))
+    audit_payload = json.loads((data_root / "metadata" / "workforce_operations.json").read_text(encoding="utf-8"))
+    assert absence_rows[-1]["absence_request_id"] == "ABS000010"
+    assert absence_rows[-1]["approval_status"] == "pending"
+    assert balance_rows[0]["ending_balance_hours"] == "64.00"
+    assert audit_payload["operations"][0]["operation_type"] == "pto_absence_request"
+    assert audit_payload["operations"][0]["metadata"]["reason_notes"] == "planned vacation"
+
+
+def test_pto_absence_decision_route_updates_status_balance_and_audit(monkeypatch, tmp_path: Path) -> None:
+    data_root = tmp_path / "synthetic"
+    _write_workforce_fixture(data_root)
+    monkeypatch.setattr(backend_main, "settings", replace(backend_main.settings, data_root=data_root))
+
+    response = TestClient(app).post(
+        "/api/workforce/pto-absence/decision",
+        headers={"X-Confirm-Generation": "true"},
+        json={
+            "absence_request_id": "ABS000009",
+            "decision": "approved",
+            "decision_date": "2026-06-05",
+            "decision_notes": "approved by HR",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "completed"
+    assert payload["operation_type"] == "pto_absence_decision"
+    assert payload["pto_balance_updated"] is True
+    absence_rows = list(csv.DictReader((data_root / "adp" / "adp_absence_requests.csv").open("r", encoding="utf-8", newline="")))
+    balance_rows = list(csv.DictReader((data_root / "adp" / "adp_pto_balances.csv").open("r", encoding="utf-8", newline="")))
+    audit_payload = json.loads((data_root / "metadata" / "workforce_operations.json").read_text(encoding="utf-8"))
+    assert absence_rows[0]["approval_status"] == "approved"
+    assert balance_rows[0]["hours_used_ytd"] == "24.00"
+    assert balance_rows[0]["ending_balance_hours"] == "56.00"
+    assert audit_payload["operations"][0]["operation_type"] == "pto_absence_decision"
+    assert audit_payload["operations"][0]["metadata"]["decision_notes"] == "approved by HR"
+
+
+def test_pto_absence_decision_route_blocks_repeat_and_writes_nothing(monkeypatch, tmp_path: Path) -> None:
+    data_root = tmp_path / "synthetic"
+    _write_workforce_fixture(data_root)
+    adp_root = data_root / "adp"
+    monkeypatch.setattr(backend_main, "settings", replace(backend_main.settings, data_root=data_root))
+    client = TestClient(app)
+
+    first = client.post(
+        "/api/workforce/pto-absence/decision",
+        headers={"X-Confirm-Generation": "true"},
+        json={
+            "absence_request_id": "ABS000009",
+            "decision": "denied",
+            "decision_date": "2026-06-05",
+            "decision_notes": "coverage gap",
+        },
+    )
+    absence_after_first = (adp_root / "adp_absence_requests.csv").read_text(encoding="utf-8")
+    balance_after_first = (adp_root / "adp_pto_balances.csv").read_text(encoding="utf-8")
+    audit_after_first = (data_root / "metadata" / "workforce_operations.json").read_text(encoding="utf-8")
+
+    second = client.post(
+        "/api/workforce/pto-absence/decision",
+        headers={"X-Confirm-Generation": "true"},
+        json={
+            "absence_request_id": "ABS000009",
+            "decision": "approved",
+            "decision_date": "2026-06-06",
+            "decision_notes": "try again",
+        },
+    )
+
+    assert first.status_code == 200
+    assert first.json()["status"] == "completed"
+    assert second.status_code == 200
+    assert second.json()["status"] == "blocked"
+    assert "Absence request status must be pending; found denied." in second.json()["blocking_errors"]
+    assert (adp_root / "adp_absence_requests.csv").read_text(encoding="utf-8") == absence_after_first
+    assert (adp_root / "adp_pto_balances.csv").read_text(encoding="utf-8") == balance_after_first
+    assert (data_root / "metadata" / "workforce_operations.json").read_text(encoding="utf-8") == audit_after_first

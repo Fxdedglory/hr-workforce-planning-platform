@@ -9,6 +9,8 @@ import {
   postGenerationAction,
   postPositionStaffingCommit,
   postPositionStaffingPreview,
+  postPtoAbsenceDecision,
+  postPtoAbsenceRequest,
   postWorkerTerminationCommit,
   postWorkerTerminationPreview,
   postWorkerTransferCommit,
@@ -511,6 +513,51 @@ function createDefaultLifecycleState(mode = 'transfer') {
     isLoadingContext: false,
     isPreviewing: false,
     isCommitting: false,
+  };
+}
+
+function createDefaultPtoRequestForm(workers) {
+  return {
+    worker_id: workers[0]?.worker_id || '',
+    absence_type: 'pto',
+    absence_start_date: todayIsoDate(),
+    absence_end_date: todayIsoDate(),
+    hours_requested: '8',
+    reason_notes: '',
+  };
+}
+
+function createDefaultPtoDecisionForm() {
+  return {
+    decision_date: todayIsoDate(),
+    decision_notes: '',
+  };
+}
+
+function makePtoAbsenceRequestPayload(form) {
+  return {
+    worker_id: form.worker_id,
+    absence_type: form.absence_type,
+    absence_start_date: form.absence_start_date,
+    absence_end_date: form.absence_end_date,
+    hours_requested: form.hours_requested,
+    reason_notes: form.reason_notes,
+    request_date: todayIsoDate(),
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makePtoAbsenceDecisionPayload(absenceRequest, form, decision) {
+  return {
+    absence_request_id: absenceRequest?.absence_request_id || '',
+    decision,
+    decision_date: form.decision_date,
+    decision_notes: form.decision_notes,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
   };
 }
 
@@ -1334,11 +1381,6 @@ function PageHeading({ activeSection, onNavigate }) {
       { label: 'View Calendar', disabled: true },
       { label: 'Approve Timesheets', disabled: true, primary: true },
     ],
-    Benefits: [
-      { label: 'Open Enrollment', disabled: true },
-      { label: 'Add Plan', disabled: true, primary: true },
-    ],
-    'PTO / Absence': ['New Request'],
     'Hiring & Terminations': [
       { label: 'Open Requisition', disabled: true, primary: true },
     ],
@@ -2986,6 +3028,7 @@ function Benefits({ data, readiness }) {
       <div className="page-count-line">
         Manage benefit plans and employee enrollment.
         {workerFallback && <span>Employee names use offline preview fallback</span>}
+        <span>Plan administration and open enrollment workflows are not enabled; source enrollment views are read-only.</span>
       </div>
       <section className="workforce-summary-grid benefits-summary-grid">
         <WorkforceStatCard icon="benefits" label="Active Plans" value={formatNumber(plans.length)} note={`${formatNumber(activeEnrollments.length)} active enrollments`} />
@@ -3064,14 +3107,150 @@ function Benefits({ data, readiness }) {
   );
 }
 
-function PtoAbsence({ data, readiness }) {
+function PtoRequestModal({
+  state,
+  workers,
+  onClose,
+  onFieldChange,
+  onSave,
+}) {
+  if (!state.isOpen) return null;
+  const form = state.form || createDefaultPtoRequestForm(workers);
+  const isCompleted = state.result?.status === 'completed';
+  const canSave = !state.isSaving && !isCompleted;
+  return (
+    <div className="workflow-modal-backdrop" role="presentation">
+      <article className="panel workflow-modal" role="dialog" aria-modal="true" aria-labelledby="pto-request-title">
+        <PanelTitle title="New PTO / Absence Request" meta="writes adp_absence_requests" />
+        <div className="workflow-body">
+          {state.error && <div className="empty-state error-state">{state.error}</div>}
+          {state.message && <div className={`empty-state ${state.result?.status === 'completed' ? 'success-state' : ''}`}>{state.message}</div>}
+          <div className="workflow-form">
+            <label>
+              <span>Worker</span>
+              <select value={form.worker_id} onChange={(event) => onFieldChange('worker_id', event.target.value)}>
+                {workers.map((worker) => (
+                  <option value={worker.worker_id} key={worker.worker_id}>
+                    {workerName(worker)} / {worker.worker_id}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>Absence type</span>
+              <select value={form.absence_type} onChange={(event) => onFieldChange('absence_type', event.target.value)}>
+                <option value="pto">PTO</option>
+                <option value="sick">Sick</option>
+                <option value="personal">Personal</option>
+              </select>
+            </label>
+            <label>
+              <span>Start date</span>
+              <input type="date" value={form.absence_start_date} onChange={(event) => onFieldChange('absence_start_date', event.target.value)} />
+            </label>
+            <label>
+              <span>End date</span>
+              <input type="date" value={form.absence_end_date} onChange={(event) => onFieldChange('absence_end_date', event.target.value)} />
+            </label>
+            <label>
+              <span>Requested hours</span>
+              <input type="number" min="0.25" step="0.25" value={form.hours_requested} onChange={(event) => onFieldChange('hours_requested', event.target.value)} />
+            </label>
+            <label className="wide">
+              <span>Reason / notes</span>
+              <textarea value={form.reason_notes} onChange={(event) => onFieldChange('reason_notes', event.target.value)} rows={3} />
+            </label>
+          </div>
+          {state.result && (
+            <div className={`workflow-result ${isCompleted ? 'success' : 'warning'}`}>
+              <strong>{isCompleted ? 'Request saved' : 'Request blocked'}</strong>
+              <div className="preview-grid compact">
+                <div><span>Operation</span><strong>{valueOrDash(state.result.operation_id)}</strong><small>{state.result.status}</small></div>
+                <div><span>Request</span><strong>{valueOrDash(state.result.absence_request_id)}</strong><small>pending approval</small></div>
+                <div><span>PTO balance</span><strong>{state.result.pto_balance_updated ? 'Updated' : 'Unchanged'}</strong><small>pending requests do not consume balance</small></div>
+              </div>
+            </div>
+          )}
+          <div className="workflow-actions">
+            <button type="button" onClick={onClose}>{state.result ? 'Close' : 'Cancel'}</button>
+            <button type="button" className="primary" disabled={!canSave} onClick={onSave}>
+              {state.isSaving ? 'Saving' : 'Save request'}
+            </button>
+          </div>
+        </div>
+      </article>
+    </div>
+  );
+}
+
+function PtoDecisionModal({
+  state,
+  onClose,
+  onFieldChange,
+  onSave,
+}) {
+  if (!state.isOpen || !state.request) return null;
+  const form = state.form || createDefaultPtoDecisionForm();
+  const decisionLabel = state.decision === 'approved' ? 'Approve' : 'Deny';
+  const isCompleted = state.result?.status === 'completed';
+  const canSave = !state.isSaving && !isCompleted;
+  return (
+    <div className="workflow-modal-backdrop" role="presentation">
+      <article className="panel workflow-modal" role="dialog" aria-modal="true" aria-labelledby="pto-decision-title">
+        <PanelTitle title={`${decisionLabel} PTO / Absence Request`} meta={state.request.absence_request_id} />
+        <div className="workflow-body">
+          {state.error && <div className="empty-state error-state">{state.error}</div>}
+          {state.message && <div className={`empty-state ${state.result?.status === 'completed' ? 'success-state' : ''}`}>{state.message}</div>}
+          <div className="preview-grid compact">
+            <div><span>Worker</span><strong>{valueOrDash(state.request.worker_id)}</strong><small>{displayFromCode(state.request.absence_type)}</small></div>
+            <div><span>Dates</span><strong>{fullDate(state.request.absence_start_date)}</strong><small>to {fullDate(state.request.absence_end_date)}</small></div>
+            <div><span>Hours</span><strong>{formatNumber(state.request.hours_requested)}</strong><small>requested</small></div>
+            <div><span>Status</span><strong>{displayFromCode(state.request.approval_status)}</strong><small>current source status</small></div>
+          </div>
+          <div className="workflow-form">
+            <label>
+              <span>Decision date</span>
+              <input type="date" value={form.decision_date} onChange={(event) => onFieldChange('decision_date', event.target.value)} />
+            </label>
+            <label className="wide">
+              <span>Decision notes</span>
+              <textarea value={form.decision_notes} onChange={(event) => onFieldChange('decision_notes', event.target.value)} rows={3} />
+            </label>
+          </div>
+          {state.result && (
+            <div className={`workflow-result ${isCompleted ? 'success' : 'warning'}`}>
+              <strong>{isCompleted ? 'Decision saved' : 'Decision blocked'}</strong>
+              <div className="preview-grid compact">
+                <div><span>Operation</span><strong>{valueOrDash(state.result.operation_id)}</strong><small>{state.result.status}</small></div>
+                <div><span>Decision</span><strong>{displayFromCode(state.result.decision)}</strong><small>source status updated</small></div>
+                <div><span>PTO balance</span><strong>{state.result.pto_balance_updated ? 'Updated' : 'Unchanged'}</strong><small>only PTO approvals update balance</small></div>
+              </div>
+            </div>
+          )}
+          <div className="workflow-actions">
+            <button type="button" onClick={onClose}>{state.result ? 'Close' : 'Cancel'}</button>
+            <button type="button" className={state.decision === 'denied' ? 'danger-action' : 'primary'} disabled={!canSave} onClick={onSave}>
+              {state.isSaving ? 'Saving' : `${decisionLabel} request`}
+            </button>
+          </div>
+        </div>
+      </article>
+    </div>
+  );
+}
+
+function PtoAbsence({ data, readiness, onRefresh }) {
   const [statusFilter, setStatusFilter] = useState('All');
+  const [requestState, setRequestState] = useState({ isOpen: false, form: null, message: '', error: '', isSaving: false, result: null });
+  const [decisionState, setDecisionState] = useState({ isOpen: false, request: null, decision: 'approved', form: null, message: '', error: '', isSaving: false, result: null });
   const ptoRows = rowsOf(data.pto);
   const absenceRows = rowsOf(data.absence);
   const workers = rowsOf(data.workers);
   const workerLookup = workersById(workers);
   const ptoFallback = fallbackFor(data, 'pto');
   const absenceFallback = fallbackFor(data, 'absence');
+  const workerFallback = fallbackFor(data, 'workers');
+  const activeWorkers = workers.filter((worker) => String(worker.current_status || '').toLowerCase() === 'active');
   const latestRequest = latestByDate(absenceRows, 'request_date');
   const latestMonth = monthKey(latestRequest?.request_date);
   const pendingRequests = absenceRows.filter((row) => row.approval_status === 'pending');
@@ -3081,6 +3260,145 @@ function PtoAbsence({ data, readiness }) {
   const filteredAbsenceRows = absenceRows
     .filter((row) => statusFilter === 'All' || row.approval_status === statusFilter)
     .sort((a, b) => (timestampMs(b.request_date) || 0) - (timestampMs(a.request_date) || 0));
+  const workflowDisabled = readiness.isOffline || readiness.isLoading || ptoFallback || absenceFallback || workerFallback || !activeWorkers.length;
+
+  function openRequestModal() {
+    setRequestState({
+      isOpen: true,
+      form: createDefaultPtoRequestForm(activeWorkers),
+      message: '',
+      error: '',
+      isSaving: false,
+      result: null,
+    });
+  }
+
+  function updateRequestForm(field, value) {
+    setRequestState((current) => ({
+      ...current,
+      form: { ...(current.form || createDefaultPtoRequestForm(activeWorkers)), [field]: value },
+      message: '',
+      error: '',
+    }));
+  }
+
+  function closeRequestModal() {
+    setRequestState({ isOpen: false, form: null, message: '', error: '', isSaving: false, result: null });
+  }
+
+  function openDecisionModal(row, decision) {
+    setDecisionState({
+      isOpen: true,
+      request: row,
+      decision,
+      form: createDefaultPtoDecisionForm(),
+      message: '',
+      error: '',
+      isSaving: false,
+      result: null,
+    });
+  }
+
+  function updateDecisionForm(field, value) {
+    setDecisionState((current) => ({
+      ...current,
+      form: { ...(current.form || createDefaultPtoDecisionForm()), [field]: value },
+      message: '',
+      error: '',
+    }));
+  }
+
+  function closeDecisionModal() {
+    setDecisionState({ isOpen: false, request: null, decision: 'approved', form: null, message: '', error: '', isSaving: false, result: null });
+  }
+
+  function validateRequestForm(form) {
+    const errors = [];
+    if (!form.worker_id) errors.push('Worker is required.');
+    if (!form.absence_type) errors.push('Absence type is required.');
+    if (!form.absence_start_date) errors.push('Start date is required.');
+    if (!form.absence_end_date) errors.push('End date is required.');
+    if (form.absence_start_date && form.absence_end_date && form.absence_end_date < form.absence_start_date) {
+      errors.push('End date cannot be before start date.');
+    }
+    if (!Number.isFinite(Number(form.hours_requested)) || Number(form.hours_requested) <= 0) {
+      errors.push('Requested hours must be greater than 0.');
+    }
+    return errors;
+  }
+
+  async function saveRequest() {
+    if (workflowDisabled) {
+      setRequestState((current) => ({ ...current, error: 'Connect to FastAPI real data before saving PTO requests.' }));
+      return;
+    }
+    const form = requestState.form || createDefaultPtoRequestForm(activeWorkers);
+    const errors = validateRequestForm(form);
+    if (errors.length) {
+      setRequestState((current) => ({ ...current, error: errors.join(' '), message: '' }));
+      return;
+    }
+    setRequestState((current) => ({ ...current, isSaving: true, error: '', message: 'Saving request' }));
+    try {
+      const result = await postPtoAbsenceRequest(makePtoAbsenceRequestPayload(form));
+      let refreshMessage = '';
+      try {
+        await onRefresh?.();
+      } catch (refreshError) {
+        refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
+      }
+      setRequestState((current) => ({
+        ...current,
+        isSaving: false,
+        result,
+        message: result.status === 'completed' ? `Request saved: ${result.absence_request_id}.${refreshMessage}` : `Request blocked by backend validation.${refreshMessage}`,
+        error: result.status === 'completed' ? '' : (result.blocking_errors || []).join(' '),
+      }));
+    } catch (error) {
+      setRequestState((current) => ({
+        ...current,
+        isSaving: false,
+        message: '',
+        error: `Save failed: ${error?.message || 'request failed'}`,
+      }));
+    }
+  }
+
+  async function saveDecision() {
+    if (workflowDisabled) {
+      setDecisionState((current) => ({ ...current, error: 'Connect to FastAPI real data before saving PTO decisions.' }));
+      return;
+    }
+    const form = decisionState.form || createDefaultPtoDecisionForm();
+    if (!form.decision_date) {
+      setDecisionState((current) => ({ ...current, error: 'Decision date is required.', message: '' }));
+      return;
+    }
+    setDecisionState((current) => ({ ...current, isSaving: true, error: '', message: 'Saving decision' }));
+    try {
+      const result = await postPtoAbsenceDecision(makePtoAbsenceDecisionPayload(decisionState.request, form, decisionState.decision));
+      let refreshMessage = '';
+      try {
+        await onRefresh?.();
+      } catch (refreshError) {
+        refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
+      }
+      setDecisionState((current) => ({
+        ...current,
+        isSaving: false,
+        result,
+        message: result.status === 'completed' ? `Decision saved: ${result.operation_id}.${refreshMessage}` : `Decision blocked by backend validation.${refreshMessage}`,
+        error: result.status === 'completed' ? '' : (result.blocking_errors || []).join(' '),
+      }));
+    } catch (error) {
+      setDecisionState((current) => ({
+        ...current,
+        isSaving: false,
+        message: '',
+        error: `Save failed: ${error?.message || 'request failed'}`,
+      }));
+    }
+  }
 
   return (
     <section className="workforce-page compensation-page">
@@ -3105,6 +3423,14 @@ function PtoAbsence({ data, readiness }) {
         />
       ) : (
         <>
+          <div className="hris-toolbar pto-action-toolbar">
+            <button type="button" className="primary" disabled={workflowDisabled} onClick={openRequestModal}>
+              New Request
+            </button>
+            <span className="toolbar-derived-note">
+              {workflowDisabled ? 'Connect to FastAPI real data before saving PTO changes.' : 'Requests write to adp_absence_requests; balances update only on PTO approval.'}
+            </span>
+          </div>
           <div className="module-tabs pto-tabs" aria-label="PTO request filters">
             {statusTabs.map((tab) => (
               <button type="button" className={statusFilter === tab ? 'active' : ''} onClick={() => setStatusFilter(tab)} key={tab}>
@@ -3141,8 +3467,8 @@ function PtoAbsence({ data, readiness }) {
                       <td>
                         {pending ? (
                           <div className="inline-action-pair">
-                            <button type="button" disabled title="Read-only approve action">Approve (read-only)</button>
-                            <button type="button" disabled title="Read-only deny action">Deny (read-only)</button>
+                            <button type="button" disabled={workflowDisabled} onClick={() => openDecisionModal(row, 'approved')}>Approve</button>
+                            <button type="button" disabled={workflowDisabled} onClick={() => openDecisionModal(row, 'denied')}>Deny</button>
                           </div>
                         ) : (
                           <span className="table-muted">-</span>
@@ -3200,6 +3526,19 @@ function PtoAbsence({ data, readiness }) {
           </div>
         )}
       </article>
+      <PtoRequestModal
+        state={requestState}
+        workers={activeWorkers}
+        onClose={closeRequestModal}
+        onFieldChange={updateRequestForm}
+        onSave={saveRequest}
+      />
+      <PtoDecisionModal
+        state={decisionState}
+        onClose={closeDecisionModal}
+        onFieldChange={updateDecisionForm}
+        onSave={saveDecision}
+      />
     </section>
   );
 }
@@ -4626,7 +4965,7 @@ function AppFooter({ data }) {
   );
 }
 
-function renderSection(activeSection, data, readiness, actionState, onAction, onContinuousStart, onContinuousStop, staffingWorkflow, lifecycleWorkflow) {
+function renderSection(activeSection, data, readiness, actionState, onAction, onContinuousStart, onContinuousStop, staffingWorkflow, lifecycleWorkflow, onRefresh) {
   if (activeSection === 'Dashboard') {
     return (
       <Dashboard
@@ -4644,7 +4983,7 @@ function renderSection(activeSection, data, readiness, actionState, onAction, on
   if (activeSection === 'Payroll') return <Payroll data={data} readiness={readiness} />;
   if (activeSection === 'Time & Attendance') return <TimeAttendance data={data} readiness={readiness} />;
   if (activeSection === 'Benefits') return <Benefits data={data} readiness={readiness} />;
-  if (activeSection === 'PTO / Absence') return <PtoAbsence data={data} readiness={readiness} />;
+  if (activeSection === 'PTO / Absence') return <PtoAbsence data={data} readiness={readiness} onRefresh={onRefresh} />;
   if (activeSection === 'Hiring & Terminations') return <HiringTerminations data={data} readiness={readiness} lifecycleWorkflow={lifecycleWorkflow} />;
   if (activeSection === 'Training / Compliance') return <TrainingCompliance data={data} readiness={readiness} />;
   if (activeSection === 'Headcount Planning') return <HeadcountPlanning data={data} readiness={readiness} />;
@@ -5112,7 +5451,7 @@ function App() {
 
         <PageHeading activeSection={activeSection} onNavigate={navigateToSection} />
         <StatusBanner readiness={readiness} actionState={actionState} />
-        {renderSection(activeSection, data, readiness, actionState, handleAction, handleContinuousStart, handleContinuousStop, staffingWorkflow, lifecycleWorkflow)}
+        {renderSection(activeSection, data, readiness, actionState, handleAction, handleContinuousStart, handleContinuousStop, staffingWorkflow, lifecycleWorkflow, refreshCurrentView)}
         <AppFooter data={data} />
       </section>
     </main>

@@ -5,6 +5,9 @@ from pathlib import Path
 
 from app.backend.services import (
     AffectedEntityRef,
+    PtoAbsenceDecisionRequest,
+    PtoAbsenceRequest,
+    PtoAbsenceResult,
     WorkforceCsvRepository,
     WorkforceOperationAudit,
     WorkforceWorkflowService,
@@ -174,6 +177,102 @@ def _fixture_repository(tmp_path: Path) -> WorkforceCsvRepository:
             "is_current",
         ],
     )
+    _write_csv(
+        adp_root / "adp_absence_requests.csv",
+        [
+            {
+                "absence_request_id": "ABS000009",
+                "worker_id": "WKR00001",
+                "absence_type": "pto",
+                "request_date": "2026-06-01",
+                "absence_start_date": "2026-06-15",
+                "absence_end_date": "2026-06-15",
+                "hours_requested": "8.00",
+                "approval_status": "pending",
+                "source_system": "adp_like",
+                "source_record_id": "ABS000009",
+                "created_at": "2026-06-01T12:00:00Z",
+                "updated_at": "2026-06-01T12:00:00Z",
+                "source_created_at": "2026-06-01T12:00:00Z",
+                "source_updated_at": "2026-06-01T12:00:00Z",
+                "extracted_at": "2026-06-01T12:00:00Z",
+                "ingestion_batch_id": "fixture",
+                "extraction_batch_id": "fixture",
+                "generated_at": "2026-06-01T12:00:00Z",
+                "record_status": "active",
+            }
+        ],
+        [
+            "absence_request_id",
+            "worker_id",
+            "absence_type",
+            "request_date",
+            "absence_start_date",
+            "absence_end_date",
+            "hours_requested",
+            "approval_status",
+            "source_system",
+            "source_record_id",
+            "created_at",
+            "updated_at",
+            "source_created_at",
+            "source_updated_at",
+            "extracted_at",
+            "ingestion_batch_id",
+            "extraction_batch_id",
+            "generated_at",
+            "record_status",
+        ],
+    )
+    _write_csv(
+        adp_root / "adp_pto_balances.csv",
+        [
+            {
+                "pto_balance_id": "PTO000009",
+                "worker_id": "WKR00001",
+                "balance_as_of_date": "2026-06-01",
+                "pto_plan": "standard_pto",
+                "hours_accrued_ytd": "80.00",
+                "hours_used_ytd": "16.00",
+                "hours_adjusted_ytd": "0.00",
+                "ending_balance_hours": "64.00",
+                "allow_negative_flag": "false",
+                "source_system": "adp_like",
+                "source_record_id": "PTO000009",
+                "created_at": "2026-06-01T12:00:00Z",
+                "updated_at": "2026-06-01T12:00:00Z",
+                "source_created_at": "2026-06-01T12:00:00Z",
+                "source_updated_at": "2026-06-01T12:00:00Z",
+                "extracted_at": "2026-06-01T12:00:00Z",
+                "ingestion_batch_id": "fixture",
+                "extraction_batch_id": "fixture",
+                "generated_at": "2026-06-01T12:00:00Z",
+                "record_status": "active",
+            }
+        ],
+        [
+            "pto_balance_id",
+            "worker_id",
+            "balance_as_of_date",
+            "pto_plan",
+            "hours_accrued_ytd",
+            "hours_used_ytd",
+            "hours_adjusted_ytd",
+            "ending_balance_hours",
+            "allow_negative_flag",
+            "source_system",
+            "source_record_id",
+            "created_at",
+            "updated_at",
+            "source_created_at",
+            "source_updated_at",
+            "extracted_at",
+            "ingestion_batch_id",
+            "extraction_batch_id",
+            "generated_at",
+            "record_status",
+        ],
+    )
     return WorkforceCsvRepository(data_root)
 
 
@@ -226,6 +325,25 @@ def test_transfer_and_termination_models_instantiate() -> None:
         affected_entities=termination_preview.affected_entities,
         audit_ref=AffectedEntityRef("workforce_operation", "termination-commit-1", "workforce_operations"),
     )
+    pto_request = PtoAbsenceRequest(
+        worker_id="WKR00001",
+        absence_type="pto",
+        absence_start_date="2026-06-15",
+        absence_end_date="2026-06-15",
+        hours_requested="8.00",
+        reason_notes="family trip",
+    )
+    pto_result = PtoAbsenceResult(
+        operation_id="pto-commit-1",
+        status="completed",
+        affected_entities=(worker_ref,),
+    )
+    decision_request = PtoAbsenceDecisionRequest(
+        absence_request_id="ABS000001",
+        decision="approved",
+        decision_date="2026-06-02",
+        decision_notes="covered",
+    )
 
     assert transfer_request.operation_context().trigger == "automation"
     assert transfer_request.operation_context().metadata == {"cycle": 3}
@@ -234,6 +352,9 @@ def test_transfer_and_termination_models_instantiate() -> None:
     assert termination_request.operation_context().source == "api"
     assert termination_preview.request.eligible_for_rehire is True
     assert termination_result.status == "completed"
+    assert pto_request.operation_context().trigger == "human_admin"
+    assert pto_result.status == "completed"
+    assert decision_request.decision == "approved"
 
 
 def test_repository_finds_current_assignment_for_transfer_and_termination(tmp_path: Path) -> None:
@@ -650,3 +771,89 @@ def test_workflow_service_blocked_worker_termination_commit_writes_nothing(tmp_p
     for path_name, content in files_before.items():
         assert (adp_root / path_name).read_text(encoding="utf-8") == content
     assert not repository.audit_path.exists()
+
+
+def test_workflow_service_commits_pto_absence_request_without_balance_update(tmp_path: Path) -> None:
+    repository = _fixture_repository(tmp_path)
+    service = WorkforceWorkflowService(repository)
+
+    result = service.commit_pto_absence_request(
+        PtoAbsenceRequest(
+            worker_id="WKR00001",
+            absence_type="pto",
+            absence_start_date="2026-07-01",
+            absence_end_date="2026-07-02",
+            hours_requested="16",
+            reason_notes="planned vacation",
+            request_date="2026-06-20",
+        )
+    )
+
+    rows = repository.read_rows("adp_absence_requests")
+    assert result.status == "completed"
+    assert result.metadata["operation_type"] == "pto_absence_request"
+    assert result.metadata["pto_balance_updated"] is False
+    assert rows[-1]["absence_request_id"] == "ABS000010"
+    assert rows[-1]["approval_status"] == "pending"
+    assert rows[-1]["hours_requested"] == "16.00"
+    assert repository.read_rows("adp_pto_balances")[0]["ending_balance_hours"] == "64.00"
+    audits = repository.read_workforce_operation_audits()
+    assert audits[0]["operation_type"] == "pto_absence_request"
+    assert audits[0]["metadata"]["reason_notes"] == "planned vacation"
+
+
+def test_workflow_service_approves_pto_absence_and_updates_balance(tmp_path: Path) -> None:
+    repository = _fixture_repository(tmp_path)
+    service = WorkforceWorkflowService(repository)
+
+    result = service.commit_pto_absence_decision(
+        PtoAbsenceDecisionRequest(
+            absence_request_id="ABS000009",
+            decision="approved",
+            decision_date="2026-06-05",
+            decision_notes="approved by HR",
+        )
+    )
+
+    absence = repository.find_absence_request("ABS000009")
+    balance = repository.find_pto_balance_by_worker("WKR00001")
+    assert result.status == "completed"
+    assert result.metadata["operation_type"] == "pto_absence_decision"
+    assert result.metadata["pto_balance_updated"] is True
+    assert absence["approval_status"] == "approved"
+    assert balance["hours_used_ytd"] == "24.00"
+    assert balance["ending_balance_hours"] == "56.00"
+    assert balance["balance_as_of_date"] == "2026-06-05"
+    audits = repository.read_workforce_operation_audits()
+    assert audits[0]["operation_type"] == "pto_absence_decision"
+    assert audits[0]["metadata"]["decision_notes"] == "approved by HR"
+
+
+def test_workflow_service_blocks_repeated_pto_absence_decision(tmp_path: Path) -> None:
+    repository = _fixture_repository(tmp_path)
+    service = WorkforceWorkflowService(repository)
+    first = service.commit_pto_absence_decision(
+        PtoAbsenceDecisionRequest(
+            absence_request_id="ABS000009",
+            decision="denied",
+            decision_date="2026-06-05",
+            decision_notes="coverage gap",
+        )
+    )
+    absence_after_first = repository.read_rows("adp_absence_requests")
+    balance_after_first = repository.read_rows("adp_pto_balances")
+
+    second = service.commit_pto_absence_decision(
+        PtoAbsenceDecisionRequest(
+            absence_request_id="ABS000009",
+            decision="approved",
+            decision_date="2026-06-06",
+            decision_notes="try again",
+        )
+    )
+
+    assert first.status == "completed"
+    assert second.status == "blocked"
+    assert "Absence request status must be pending; found denied." in second.metadata["blocking_errors"]
+    assert repository.read_rows("adp_absence_requests") == absence_after_first
+    assert repository.read_rows("adp_pto_balances") == balance_after_first

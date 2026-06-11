@@ -20,6 +20,8 @@ WORKFORCE_TABLES = frozenset(
         "adp_job_profiles",
         "adp_managers",
         "adp_sites",
+        "adp_absence_requests",
+        "adp_pto_balances",
         "adp_termination_events",
         "adp_transfer_events",
     }
@@ -98,6 +100,15 @@ class WorkforceCsvRepository:
     def find_job_profile(self, job_profile_id: str) -> dict[str, str] | None:
         return self._find_by_id("adp_job_profiles", "job_profile_id", job_profile_id)
 
+    def find_absence_request(self, absence_request_id: str) -> dict[str, str] | None:
+        return self._find_by_id("adp_absence_requests", "absence_request_id", absence_request_id)
+
+    def find_pto_balance_by_worker(self, worker_id: str) -> dict[str, str] | None:
+        for row in self.read_rows("adp_pto_balances"):
+            if row.get("worker_id") == worker_id and row.get("record_status", "active") == "active":
+                return row
+        return None
+
     def generate_next_worker_id(self) -> str:
         return self._next_prefixed_id("adp_workers", "worker_id", "WKR", 5)
 
@@ -128,6 +139,9 @@ class WorkforceCsvRepository:
             "ESH",
             6,
         )
+
+    def generate_next_absence_request_id(self) -> str:
+        return self._next_prefixed_id("adp_absence_requests", "absence_request_id", "ABS", 6)
 
     def read_workforce_operation_audits(self) -> list[dict[str, Any]]:
         if not self.audit_path.exists():
