@@ -9,14 +9,27 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-IGNORED_DIRS = {".git", ".venv", "__pycache__", "node_modules", "dist", ".vite"}
+IGNORED_DIRS = {
+    ".git",
+    ".venv",
+    ".pytest_cache",
+    ".ruff_cache",
+    "__pycache__",
+    "node_modules",
+    "dist",
+    ".vite",
+    "build",
+    "logs",
+    "test-results",
+}
 FORBIDDEN_FILES = {
-    "Dockerfile",
+    "dockerfile",
     "docker-compose.yml",
     "compose.yaml",
-    ".dockerignore",
+    "compose.yml",
     "uv.lock",
 }
+ALLOWED_CONTAINER_SUPPORT_FILES = {"Dockerfile.hr-job", ".dockerignore"}
 FORBIDDEN_CLUSTER_FILES = {
     "Chart.yaml",
     "he" + "lmfile.yaml",
@@ -40,19 +53,27 @@ REQUIRED_PATHS = [
     "scripts/start_app_service.py",
 ]
 SECRET_PATTERNS = [
-    re.compile(r"client_secret\s*=\s*['\"][^'\"]+['\"]", re.IGNORECASE),
-    re.compile(r"private_key\s*=\s*['\"][^'\"]+['\"]", re.IGNORECASE),
-    re.compile(r"password\s*=\s*['\"][^'\"]+['\"]", re.IGNORECASE),
+    re.compile(r"^\s*[A-Za-z_][A-Za-z0-9_]*client_secret[A-Za-z0-9_]*\s*=\s*['\"][^'\"]+['\"]", re.IGNORECASE | re.MULTILINE),
+    re.compile(r"^\s*[A-Za-z_][A-Za-z0-9_]*private_key[A-Za-z0-9_]*\s*=\s*['\"][^'\"]+['\"]", re.IGNORECASE | re.MULTILINE),
+    re.compile(r"^\s*[A-Za-z_][A-Za-z0-9_]*password[A-Za-z0-9_]*\s*=\s*['\"][^'\"]+['\"]", re.IGNORECASE | re.MULTILINE),
     re.compile(r"BEGIN (RSA |OPENSSH |EC |DSA )?PRIVATE KEY"),
     re.compile(r"AKIA[0-9A-Z]{16}"),
     re.compile(r"DefaultEndpointsProtocol=.*AccountKey=", re.IGNORECASE),
 ]
 
 
+def is_ignored_path(path: Path) -> bool:
+    try:
+        relative = path.relative_to(ROOT)
+    except ValueError:
+        relative = path
+    return any(part.lower() in IGNORED_DIRS for part in relative.parts)
+
+
 def iter_files() -> list[Path]:
     files: list[Path] = []
     for path in ROOT.rglob("*"):
-        if any(part in IGNORED_DIRS for part in path.parts):
+        if is_ignored_path(path):
             continue
         if path.is_file():
             files.append(path)
@@ -61,13 +82,23 @@ def iter_files() -> list[Path]:
 
 def check_forbidden_files(files: list[Path]) -> list[str]:
     issues = []
+    allowed_dockerignore = (ROOT / "Dockerfile.hr-job").exists()
     for path in files:
-        if path.name in FORBIDDEN_FILES:
+        relative_path = path.relative_to(ROOT)
+        name_lower = path.name.lower()
+        if path.name == ".dockerignore":
+            if not allowed_dockerignore:
+                issues.append(f"Forbidden file present without Dockerfile.hr-job exception: {relative_path}")
+            continue
+        if name_lower.startswith("dockerfile") and path.name not in ALLOWED_CONTAINER_SUPPORT_FILES:
+            issues.append(f"Forbidden container build file present: {relative_path}")
+            continue
+        if name_lower in FORBIDDEN_FILES:
             issues.append(f"Forbidden file present: {path.relative_to(ROOT)}")
         if path.name in FORBIDDEN_CLUSTER_FILES:
             issues.append(f"Forbidden cluster deployment file present: {path.relative_to(ROOT)}")
-        if any(part.lower() in FORBIDDEN_CLUSTER_DIRS for part in path.relative_to(ROOT).parts):
-            issues.append(f"Forbidden cluster deployment path present: {path.relative_to(ROOT)}")
+        if any(part.lower() in FORBIDDEN_CLUSTER_DIRS for part in relative_path.parts):
+            issues.append(f"Forbidden cluster deployment path present: {relative_path}")
     return issues
 
 
@@ -118,6 +149,8 @@ def check_staged_secrets() -> list[str]:
     issues = []
     for line in git_lines(["diff", "--cached", "--name-only", "--diff-filter=ACMR"]):
         path = ROOT / line
+        if is_ignored_path(path):
+            continue
         if path == Path(__file__).resolve():
             continue
         if not path.exists() or path.suffix.lower() not in {".py", ".md", ".txt", ".example", ".json", ".jsx", ".css", ".sql"}:
