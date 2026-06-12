@@ -1248,6 +1248,7 @@ class PlanningWorkflowService:
         departments = self._active_departments()
         first_id = self.repository.generate_next_labor_budget_line_id()
         line_ids = self._sequential_ids(first_id, "LBL", len(departments))
+        labor_cost_by_department = self._baseline_labor_costs_by_department()
         headcount_by_department: dict[str, int] = {}
         if request.import_from_headcount_plan and request.headcount_plan_id:
             for line in self.repository.read_rows("headcount_plan_lines"):
@@ -1257,7 +1258,7 @@ class PlanningWorkflowService:
         for line_id, department in zip(line_ids, departments):
             department_id = department.get("department_id", "")
             baseline_headcount = headcount_by_department.get(department_id, self._baseline_headcount_for_department(department_id))
-            generated_cost = self._baseline_labor_cost_for_department(department_id)
+            generated_cost = labor_cost_by_department.get(department_id, 0.0)
             total = generated_cost or float(baseline_headcount * 115000)
             salaries = total * 0.78
             benefits = total * 0.18
@@ -1596,15 +1597,23 @@ class PlanningWorkflowService:
         return sum(self._parse_int(row.get("planned_headcount")) or 0 for row in generated)
 
     def _baseline_labor_cost_for_department(self, department_id: str) -> float:
-        generated = [
-            row
-            for row in self._read_adaptive_rows("adaptive_labor_budget")
-            if self._source_department_from_adaptive(row) == department_id and self._status_key(row.get("record_status", "active")) == "active"
-        ]
-        return sum(self._parse_float(row.get("budget_amount")) or 0 for row in generated)
+        return self._baseline_labor_costs_by_department().get(department_id, 0.0)
+
+    def _baseline_labor_costs_by_department(self) -> dict[str, float]:
+        department_map = self._adaptive_department_source_map()
+        totals: dict[str, float] = {}
+        for row in self._read_adaptive_rows("adaptive_labor_budget"):
+            if self._status_key(row.get("record_status", "active")) != "active":
+                continue
+            department_id = self._source_department_from_adaptive(row, department_map)
+            if not department_id:
+                continue
+            totals[department_id] = totals.get(department_id, 0.0) + (self._parse_float(row.get("budget_amount")) or 0.0)
+        return totals
 
     def _baseline_planning_departments(self) -> list[dict[str, str]]:
         departments = self._active_departments()
+        labor_cost_by_department = self._baseline_labor_costs_by_department()
         rows: list[dict[str, str]] = []
         for department in departments:
             department_id = department.get("department_id", "")
@@ -1613,25 +1622,26 @@ class PlanningWorkflowService:
                     "department_id": department_id,
                     "department_name": department.get("department_name", department_id),
                     "baseline_headcount": str(self._baseline_headcount_for_department(department_id)),
-                    "baseline_labor_cost": self._money(self._baseline_labor_cost_for_department(department_id)),
+                    "baseline_labor_cost": self._money(labor_cost_by_department.get(department_id, 0.0)),
                 }
             )
         return rows
 
-    def _source_department_from_adaptive(self, row: dict[str, str]) -> str:
+    def _adaptive_department_source_map(self) -> dict[str, str]:
+        return {
+            row.get("adaptive_department_id", ""): row.get("source_department_id", "")
+            for row in self._read_adaptive_rows("adaptive_departments")
+            if row.get("adaptive_department_id")
+        }
+
+    def _source_department_from_adaptive(self, row: dict[str, str], department_map: dict[str, str] | None = None) -> str:
         source_department_id = row.get("source_department_id", "")
         if source_department_id:
             return source_department_id
         adaptive_department_id = row.get("adaptive_department_id", "")
-        department = next(
-            (
-                candidate
-                for candidate in self._read_adaptive_rows("adaptive_departments")
-                if candidate.get("adaptive_department_id") == adaptive_department_id
-            ),
-            None,
-        )
-        return (department or {}).get("source_department_id", "")
+        if department_map is None:
+            department_map = self._adaptive_department_source_map()
+        return department_map.get(adaptive_department_id, "")
 
     def _headcount_line_for_department(self, plan_id: str, department_id: str) -> dict[str, str] | None:
         for row in self.repository.read_rows("headcount_plan_lines"):
