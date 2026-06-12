@@ -21,6 +21,7 @@ WORKFORCE_TABLES = frozenset(
         "adp_managers",
         "adp_sites",
         "adp_absence_requests",
+        "adp_compensation",
         "adp_pto_balances",
         "adp_timecards",
         "adp_timecard_lines",
@@ -32,6 +33,7 @@ WORKFORCE_TABLES = frozenset(
         "adp_pay_statement_lines",
         "adp_termination_events",
         "adp_transfer_events",
+        "adp_promotion_events",
         "benefit_plans",
         "enrollment_periods",
         "employee_enrollments",
@@ -526,6 +528,15 @@ class WorkforceCsvRepository:
 
     def generate_next_termination_event_id(self) -> str:
         return self._next_prefixed_id("adp_termination_events", "termination_event_id", "TER", 5)
+
+    def generate_next_manager_relationship_id(self) -> str:
+        return self._next_prefixed_id("adp_managers", "manager_relationship_id", "MGR", 6)
+
+    def generate_next_compensation_id(self) -> str:
+        return self._next_prefixed_id("adp_compensation", "compensation_id", "CMPN", 6)
+
+    def generate_next_promotion_event_id(self) -> str:
+        return self._next_prefixed_id("adp_promotion_events", "promotion_event_id", "PRM", 5)
 
     def generate_next_employment_status_history_id(self) -> str:
         return self._next_prefixed_id(

@@ -6,8 +6,11 @@ import {
   loadCriticalSimulatorData,
   loadDashboardDetailData,
   loadSectionData,
+  postApprovalApprove,
+  postApprovalReject,
   postBenefitPlanCommit,
   postBenefitPlanPreview,
+  postCompensationChangeSubmit,
   postEmployeeEnrollmentCommit,
   postEmployeeEnrollmentPreview,
   postEnrollmentPeriodCommit,
@@ -27,6 +30,7 @@ import {
   postLifeEventCommit,
   postLifeEventDeny,
   postLifeEventPreview,
+  postManagerChangeSubmit,
   postOnboardingTaskCommit,
   postOnboardingTaskComplete,
   postOnboardingTaskPreview,
@@ -56,6 +60,7 @@ import {
   postLaborBudgetSubmit,
   postPlanVsActualExport,
   postPlanVsActualReport,
+  postPromotionSubmit,
   postScheduleAssignmentCommit,
   postTalentCandidateAdvance,
   postTalentCandidateCommit,
@@ -2668,7 +2673,7 @@ function DataTable({ rows, columns, label = 'view', isLoading = false, isFallbac
         </thead>
         <tbody>
           {rows.map((row, index) => (
-            <tr key={row[columns[0]] || index}>
+            <tr key={`${row[columns[0]] || 'row'}-${index}`}>
               {columns.map((column) => (
                 <td key={column}>{row[column] || ''}</td>
               ))}
@@ -9431,10 +9436,12 @@ const exportTemplateDefinitions = [
 
 const adminSections = [
   { label: 'General', icon: 'administration' },
+  { label: 'Approval Inbox', icon: 'calendar' },
   { label: 'User Management', icon: 'workers' },
   { label: 'Roles', icon: 'administration' },
   { label: 'Security', icon: 'administration' },
   { label: 'Notifications', icon: 'calendar' },
+  { label: 'Workflow Forms', icon: 'administration' },
   { label: 'Integrations', icon: 'forecast' },
   { label: 'Audit Log', icon: 'exports' },
 ];
@@ -9541,6 +9548,64 @@ function IntegrationCard({ title, status, detail, tone = 'ready' }) {
   );
 }
 
+function createEmployeeWorkflowFormDefaults(workflowType) {
+  const common = {
+    employee_id: '',
+    effective_date: todayIsoDate(),
+    submitted_by: 'USR_HR_ADMIN',
+  };
+  if (workflowType === 'manager_change') {
+    return {
+      ...common,
+      current_manager_id: '',
+      proposed_manager_id: '',
+      business_reason: '',
+    };
+  }
+  if (workflowType === 'promotion') {
+    return {
+      ...common,
+      current_job_id: '',
+      proposed_job_id: '',
+      current_title: '',
+      proposed_title: '',
+      current_level: '',
+      proposed_level: '',
+      compensation_change_included: false,
+      business_reason: '',
+    };
+  }
+  return {
+    ...common,
+    current_compensation: '',
+    proposed_compensation: '',
+    currency: 'USD',
+    pay_frequency: 'Annual',
+    reason_code: 'merit',
+    business_justification: '',
+  };
+}
+
+function WorkflowInput({ label, name, value, onChange, type = 'text', required = false, textarea = false }) {
+  const inputProps = {
+    id: `workflow-${name}`,
+    name,
+    value: value ?? '',
+    required,
+    onChange: (event) => onChange(name, event.target.value),
+  };
+  return (
+    <label className={textarea ? 'wide' : ''}>
+      <span>{label}{required ? ' *' : ''}</span>
+      {textarea ? (
+        <textarea {...inputProps} rows={3} />
+      ) : (
+        <input {...inputProps} type={type} />
+      )}
+    </label>
+  );
+}
+
 function Exports({ data, readiness, actionState, onExport, onOpenAction }) {
   const [activeCategory, setActiveCategory] = useState('All');
   const batches = data.exports?.batches ?? [];
@@ -9612,13 +9677,25 @@ function Exports({ data, readiness, actionState, onExport, onOpenAction }) {
   );
 }
 
-function Administration({ data, readiness, actionState, onAction, onContinuousStart, onContinuousStop, onOpenAction }) {
+function Administration({ data, readiness, actionState, onAction, onContinuousStart, onContinuousStop, onRefresh, onOpenAction }) {
   const [activeAdminSection, setActiveAdminSection] = useState('General');
+  const [approvalNotes, setApprovalNotes] = useState({});
+  const [approvalUiState, setApprovalUiState] = useState({ isSaving: false, message: '', error: '' });
+  const [activeEmployeeWorkflow, setActiveEmployeeWorkflow] = useState('manager_change');
+  const [employeeWorkflowForm, setEmployeeWorkflowForm] = useState(() => createEmployeeWorkflowFormDefaults('manager_change'));
+  const [employeeWorkflowState, setEmployeeWorkflowState] = useState({ isSaving: false, result: null, message: '', error: '' });
   const build = data.health?.build || {};
   const storage = data.health?.storage || {};
   const auditRows = buildAuditRows(data);
   const securityEvents = data.securityEvents?.events || [];
   const userAccessEvents = data.userAccess?.events || [];
+  const approvalTasks = data.approvalInbox?.tasks || [];
+  const notificationTemplates = rowsOf(data.notificationTemplates);
+  const workflowDefinitions = rowsOf(data.workflowDefinitions);
+  const employeeWorkflowRequests = rowsOf(data.employeeWorkflowRequests);
+  const controlPlaneUsers = data.controlPlaneUsers?.users || [];
+  const administrationFallback = fallbackFor(data, 'approvalInbox') || fallbackFor(data, 'controlPlaneUsers');
+  const workflowActionsDisabled = readiness.isOffline || readiness.isLoading || administrationFallback;
   const healthRows = [
     { name: 'API base URL', value: displayApiBaseUrl() },
     { name: 'Service', value: data.health?.service || 'evergen-enterprise-hris' },
@@ -9677,71 +9754,306 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
     },
   ];
 
+  function resetEmployeeWorkflowForm(workflowType) {
+    setActiveEmployeeWorkflow(workflowType);
+    setEmployeeWorkflowForm(createEmployeeWorkflowFormDefaults(workflowType));
+    setEmployeeWorkflowState({ isSaving: false, result: null, message: '', error: '' });
+  }
+
+  function handleEmployeeWorkflowField(name, value) {
+    setEmployeeWorkflowForm((current) => ({ ...current, [name]: value }));
+  }
+
+  async function handleApprovalDecision(task, decision) {
+    const approvalRequestId = task?.approval_request?.approval_request_id;
+    if (!approvalRequestId || approvalUiState.isSaving) return;
+    const comments = (approvalNotes[approvalRequestId] || '').trim();
+    if (decision === 'reject' && !comments) {
+      setApprovalUiState({ isSaving: false, message: '', error: 'Rejection comments are required before rejecting an approval task.' });
+      return;
+    }
+    const confirmed = window.confirm(`${decision === 'approve' ? 'Approve' : 'Reject'} ${approvalRequestId}? This updates approval state, audit events, notifications, and any approved workflow writes.`);
+    if (!confirmed) return;
+    setApprovalUiState({ isSaving: true, message: `${displayFromCode(decision)} running`, error: '' });
+    try {
+      const result = decision === 'approve'
+        ? await postApprovalApprove(approvalRequestId, { notes: comments || 'Approved from Administration approval inbox.' })
+        : await postApprovalReject(approvalRequestId, { notes: comments });
+      let refreshMessage = '';
+      try {
+        await onRefresh?.();
+      } catch (refreshError) {
+        refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
+      }
+      setApprovalNotes((current) => ({ ...current, [approvalRequestId]: '' }));
+      setApprovalUiState({
+        isSaving: false,
+        message: `${displayFromCode(decision)} recorded for ${approvalRequestId}. ${result?.state || result?.approval_request?.state || ''}${refreshMessage}`,
+        error: '',
+      });
+    } catch (error) {
+      setApprovalUiState({ isSaving: false, message: '', error: `Approval action failed: ${error?.message || 'request failed'}` });
+    }
+  }
+
+  async function handleEmployeeWorkflowSubmit(event) {
+    event.preventDefault();
+    if (workflowActionsDisabled || employeeWorkflowState.isSaving) return;
+    const workflowLabel = displayFromCode(activeEmployeeWorkflow);
+    const confirmed = window.confirm(`Submit ${workflowLabel}? This creates an approval request and emits workflow audit/notification records.`);
+    if (!confirmed) return;
+    const submitters = {
+      manager_change: postManagerChangeSubmit,
+      promotion: postPromotionSubmit,
+      compensation_change: postCompensationChangeSubmit,
+    };
+    setEmployeeWorkflowState({ isSaving: true, result: null, message: `${workflowLabel} submission running`, error: '' });
+    try {
+      const result = await submitters[activeEmployeeWorkflow](employeeWorkflowForm);
+      let refreshMessage = '';
+      try {
+        await onRefresh?.();
+      } catch (refreshError) {
+        refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
+      }
+      const blocked = result.status === 'blocked';
+      setEmployeeWorkflowState({
+        isSaving: false,
+        result,
+        message: blocked
+          ? `${workflowLabel} blocked by validation.${refreshMessage}`
+          : `${workflowLabel} submitted: ${result.workflow_id || result.approval_request_id || 'approval request created'}.${refreshMessage}`,
+        error: blocked ? (result.blocking_errors || []).join(' ') : '',
+      });
+    } catch (error) {
+      setEmployeeWorkflowState({ isSaving: false, result: null, message: '', error: `${workflowLabel} failed: ${error?.message || 'request failed'}` });
+    }
+  }
+
+  function renderEmployeeWorkflowFields() {
+    if (activeEmployeeWorkflow === 'manager_change') {
+      return (
+        <>
+          <WorkflowInput label="Employee ID" name="employee_id" value={employeeWorkflowForm.employee_id} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Current manager ID" name="current_manager_id" value={employeeWorkflowForm.current_manager_id} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Proposed manager ID" name="proposed_manager_id" value={employeeWorkflowForm.proposed_manager_id} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Effective date" name="effective_date" type="date" value={employeeWorkflowForm.effective_date} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Submitted by" name="submitted_by" value={employeeWorkflowForm.submitted_by} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Business reason" name="business_reason" value={employeeWorkflowForm.business_reason} onChange={handleEmployeeWorkflowField} textarea required />
+        </>
+      );
+    }
+    if (activeEmployeeWorkflow === 'promotion') {
+      return (
+        <>
+          <WorkflowInput label="Employee ID" name="employee_id" value={employeeWorkflowForm.employee_id} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Current job profile ID" name="current_job_id" value={employeeWorkflowForm.current_job_id} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Proposed job profile ID" name="proposed_job_id" value={employeeWorkflowForm.proposed_job_id} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Current title" name="current_title" value={employeeWorkflowForm.current_title} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Proposed title" name="proposed_title" value={employeeWorkflowForm.proposed_title} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Current level" name="current_level" value={employeeWorkflowForm.current_level} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Proposed level" name="proposed_level" value={employeeWorkflowForm.proposed_level} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Effective date" name="effective_date" type="date" value={employeeWorkflowForm.effective_date} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Submitted by" name="submitted_by" value={employeeWorkflowForm.submitted_by} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Business reason" name="business_reason" value={employeeWorkflowForm.business_reason} onChange={handleEmployeeWorkflowField} textarea required />
+        </>
+      );
+    }
+    return (
+      <>
+        <WorkflowInput label="Employee ID" name="employee_id" value={employeeWorkflowForm.employee_id} onChange={handleEmployeeWorkflowField} required />
+        <WorkflowInput label="Current compensation" name="current_compensation" type="number" value={employeeWorkflowForm.current_compensation} onChange={handleEmployeeWorkflowField} required />
+        <WorkflowInput label="Proposed compensation" name="proposed_compensation" type="number" value={employeeWorkflowForm.proposed_compensation} onChange={handleEmployeeWorkflowField} required />
+        <WorkflowInput label="Currency" name="currency" value={employeeWorkflowForm.currency} onChange={handleEmployeeWorkflowField} required />
+        <WorkflowInput label="Pay frequency" name="pay_frequency" value={employeeWorkflowForm.pay_frequency} onChange={handleEmployeeWorkflowField} required />
+        <WorkflowInput label="Effective date" name="effective_date" type="date" value={employeeWorkflowForm.effective_date} onChange={handleEmployeeWorkflowField} required />
+        <WorkflowInput label="Reason code" name="reason_code" value={employeeWorkflowForm.reason_code} onChange={handleEmployeeWorkflowField} required />
+        <WorkflowInput label="Submitted by" name="submitted_by" value={employeeWorkflowForm.submitted_by} onChange={handleEmployeeWorkflowField} required />
+        <WorkflowInput label="Business justification" name="business_justification" value={employeeWorkflowForm.business_justification} onChange={handleEmployeeWorkflowField} textarea required />
+      </>
+    );
+  }
+
   function renderAdminSection() {
+    if (activeAdminSection === 'Approval Inbox') {
+      const taskRows = approvalTasks.map((task) => {
+        const request = task.approval_request || {};
+        const step = task.current_step || {};
+        return {
+          approval_request_id: request.approval_request_id,
+          workflow_type: request.workflow_type,
+          target_id: request.target_id,
+          state: request.state,
+          current_step: step.step_order || '',
+          approvers: (step.approver_user_ids || []).join(', '),
+          submitted_at: request.submitted_at || request.created_at,
+        };
+      });
+      return (
+        <section className="section-stack">
+          <section className="kpi-grid compact">
+            <KpiCard label="Pending tasks" value={formatNumber(approvalTasks.length)} note={`Inbox for ${data.approvalInbox?.user_id || 'current user'}`} />
+            <KpiCard label="Workflow requests" value={formatNumber(employeeWorkflowRequests.length)} note="Manager, promotion, compensation submissions" />
+            <KpiCard label="Notification templates" value={formatNumber(notificationTemplates.length)} note="In-app and email-stub templates" />
+            <KpiCard label="Workflow definitions" value={formatNumber(workflowDefinitions.length)} note="Published/draft form configuration" />
+          </section>
+          <article className="panel">
+            <PanelTitle title="Approval Tasks" meta={`${formatNumber(approvalTasks.length)} pending`} />
+            {approvalUiState.error && <div className="empty-state error-state">{approvalUiState.error}</div>}
+            {approvalUiState.message && <div className="empty-state success-state">{approvalUiState.message}</div>}
+            {data.__errors?.approvalInbox ? (
+              <div className="empty-state error-state">Unable to load approval inbox: {data.__errors.approvalInbox}</div>
+            ) : fallbackFor(data, 'approvalInbox') ? (
+              <div className="empty-state warning-state">Offline preview: approval actions are disabled until the FastAPI control plane is connected.</div>
+            ) : approvalTasks.length ? (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>approval request</th>
+                      <th>workflow</th>
+                      <th>target</th>
+                      <th>step</th>
+                      <th>comments</th>
+                      <th>actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {approvalTasks.map((task) => {
+                      const request = task.approval_request || {};
+                      const step = task.current_step || {};
+                      const approvalRequestId = request.approval_request_id;
+                      return (
+                        <tr key={approvalRequestId}>
+                          <td>{approvalRequestId}</td>
+                          <td>{displayFromCode(request.workflow_type)}</td>
+                          <td>{request.target_id}</td>
+                          <td>{step.step_order || 1} / {(step.approver_user_ids || []).join(', ')}</td>
+                          <td>
+                            <textarea
+                              value={approvalNotes[approvalRequestId] || ''}
+                              rows={2}
+                              placeholder="Decision comments"
+                              onChange={(event) => setApprovalNotes((current) => ({ ...current, [approvalRequestId]: event.target.value }))}
+                            />
+                          </td>
+                          <td>
+                            <div className="row-action-buttons">
+                              <button type="button" disabled={approvalUiState.isSaving || workflowActionsDisabled} onClick={() => handleApprovalDecision(task, 'approve')}>Approve</button>
+                              <button type="button" disabled={approvalUiState.isSaving || workflowActionsDisabled} onClick={() => handleApprovalDecision(task, 'reject')}>Reject</button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="empty-state">No approval tasks are currently assigned to this user.</div>
+            )}
+          </article>
+          <article className="panel">
+            <PanelTitle title="Approval Task Summary" meta="read-only" />
+            <DataTable
+              rows={taskRows}
+              columns={['approval_request_id', 'workflow_type', 'target_id', 'state', 'current_step', 'approvers', 'submitted_at']}
+              label="approval task summary"
+              isLoading={readiness.isLoading}
+              isFallback={fallbackFor(data, 'approvalInbox')}
+              error={data.__errors?.approvalInbox}
+            />
+          </article>
+        </section>
+      );
+    }
+
     if (activeAdminSection === 'User Management') {
+      const userRows = controlPlaneUsers.map((user) => ({
+        user_id: user.user_id,
+        display_name: user.display_name,
+        email: user.email,
+        status: user.status,
+        employee_id: user.employee_id,
+        roles: (user.roles || []).map((role) => role.role_name || role.role_id).join(', '),
+        permissions: formatNumber((user.effective_permissions || []).length),
+      }));
       return (
         <section className="section-stack">
           <article className="panel admin-settings-panel">
-            <PanelTitle title="User Management" meta="read-only shell" />
+            <PanelTitle title="User Management" meta={`${formatNumber(userRows.length)} users`} />
             <p className="section-note panel-note">
-              Portfolio-level sign-in is outside this HRIS module. Local HRIS users, invites, and account mutations are not implemented.
+              Control-plane users are read from the local HRIS foundation. Account provisioning remains future work, but linked employees, statuses, roles, and effective permission counts are visible for review.
             </p>
-            <div className="admin-user-list">
-              <div className="admin-user-row">
-                <span className="avatar">{initials('Jordan Ellis')}</span>
-                <div>
-                  <strong>Jordan Ellis</strong>
-                  <small>HR Administrator / visual profile shell</small>
-                </div>
-                <StatusBadge status="read-only" />
-              </div>
-              <button type="button" onClick={() => onOpenAction?.('admin.addUser')}>Add User</button>
-            </div>
+            <DataTable
+              rows={userRows}
+              columns={['user_id', 'display_name', 'email', 'status', 'employee_id', 'roles', 'permissions']}
+              label="control-plane users"
+              isLoading={readiness.isLoading}
+              isFallback={fallbackFor(data, 'controlPlaneUsers')}
+              error={data.__errors?.controlPlaneUsers}
+            />
           </article>
         </section>
       );
     }
 
     if (activeAdminSection === 'Roles') {
-      const roles = [
-        ['HR Administrator', 'Can view operational pages and guarded admin controls in the demo shell.'],
-        ['Workforce Planner', 'Read-only planning and workforce review role concept.'],
-        ['Payroll Reviewer', 'Read-only payroll and time review role concept.'],
-      ];
+      const rolesById = new Map();
+      controlPlaneUsers.forEach((user) => {
+        (user.roles || []).forEach((role) => {
+          const roleId = role.role_id || role.role_name;
+          if (!rolesById.has(roleId)) {
+            rolesById.set(roleId, {
+              role_id: role.role_id,
+              role_name: role.role_name,
+              status: role.status,
+              users: 0,
+            });
+          }
+          rolesById.get(roleId).users += 1;
+        });
+      });
+      const roleRows = Array.from(rolesById.values());
       return (
-        <section className="admin-card-grid">
-          {roles.map(([role, description]) => (
-            <article className="panel admin-role-card" key={role}>
-              <PanelTitle title={role} meta="read-only" />
-              <p>{description}</p>
-              <button
-                type="button"
-                onClick={() => onOpenAction?.('admin.editRole', {
-                  defaultValues: {
-                    role_name: role,
-                    permissions: description,
-                  },
-                })}
-              >
-                Edit Role
-              </button>
-            </article>
-          ))}
+        <section className="section-stack">
+          <article className="panel">
+            <PanelTitle title="Roles" meta={`${formatNumber(roleRows.length)} seeded roles`} />
+            <p className="section-note panel-note">
+              Role membership is real control-plane seed data. Role editing is held for a dedicated governance workflow.
+            </p>
+            <DataTable
+              rows={roleRows}
+              columns={['role_id', 'role_name', 'status', 'users']}
+              label="control-plane roles"
+              isLoading={readiness.isLoading}
+              isFallback={fallbackFor(data, 'controlPlaneUsers')}
+              error={data.__errors?.controlPlaneUsers}
+            />
+          </article>
         </section>
       );
     }
 
     if (activeAdminSection === 'Security') {
+      const settingsRow = data.securitySettings?.settings || {};
+      const domainList = Array.isArray(settingsRow.allowed_email_domains)
+        ? settingsRow.allowed_email_domains.join(', ')
+        : settingsRow.allowed_email_domains;
       return (
         <section className="section-stack">
           <article className="panel admin-settings-panel">
-            <PanelTitle title="Security Settings" meta="read-only boundary" />
+            <PanelTitle title="Security Settings" meta="permission-gated read-only" />
             <p className="section-note panel-note">
-              HRIS-specific auth, RBAC, MFA, and session policies are out of scope. The existing portfolio ribbon/sign-in remains the boundary.
+              Security settings are backed by the Sprint 15 control plane. Editing requires the guarded security settings endpoint and an approved admin workflow.
             </p>
             <div className="admin-settings-grid">
-              <AdminSettingField label="Authentication Source" value="Portfolio shell boundary" note="Standalone HRIS login is intentionally not implemented" />
-              <AdminSettingField label="RBAC Status" value="Not enabled" note="Future security plan required before role enforcement" />
+              <AdminSettingField label="Session timeout" value={settingsRow.session_timeout_minutes ? `${settingsRow.session_timeout_minutes} minutes` : 'not configured'} />
+              <AdminSettingField label="Password policy" value={settingsRow.password_policy_enabled ? 'Enabled' : 'Disabled'} />
+              <AdminSettingField label="MFA required" value={settingsRow.mfa_required ? 'Yes' : 'No'} />
+              <AdminSettingField label="Allowed email domains" value={domainList || 'not configured'} wide />
+              <AdminSettingField label="Approval reauthentication" value={settingsRow.approval_reauthentication_required ? 'Required' : 'Not required'} />
+              <AdminSettingField label="Audit retention" value={settingsRow.audit_retention_days ? `${settingsRow.audit_retention_days} days` : 'not configured'} />
               <AdminSettingField label="Security Event Store" value={`${formatNumber(securityEvents.length)} events`} note="Read-only monitoring endpoint" />
               <AdminSettingField label="User Access Events" value={`${formatNumber(userAccessEvents.length)} events`} note="Read-only monitoring endpoint" />
             </div>
@@ -9762,30 +10074,118 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
     }
 
     if (activeAdminSection === 'Notifications') {
+      const templateRows = notificationTemplates.map((template) => ({
+        template_key: template.template_key,
+        channel: template.channel,
+        status: template.status,
+        subject_template: template.subject_template,
+        updated_at: template.updated_at,
+      }));
       return (
-        <article className="panel admin-settings-panel">
-          <PanelTitle title="Notification Settings" meta="read-only" />
-          <p className="section-note panel-note">
-            Notification preferences mirror the Meridian visual pattern only; no notification delivery backend is implemented.
-          </p>
-          <div className="notification-settings-list">
-            {[
-              ['Readiness warnings', 'Show in app shell'],
-              ['Export completion', 'Show in app shell'],
-              ['Validation failures', 'Show in app shell'],
-              ['Staffing workflow updates', 'Show in app shell'],
-            ].map(([label, value]) => (
-              <label className="notification-setting-row" key={label}>
-                <input type="checkbox" checked readOnly disabled />
-                <span>{label}</span>
-                <strong>{value}</strong>
-              </label>
-            ))}
-          </div>
-          <button type="button" className="primary" onClick={() => onOpenAction?.('admin.saveNotifications')}>
-            Save Settings
-          </button>
-        </article>
+        <section className="section-stack">
+          <article className="panel admin-settings-panel">
+            <PanelTitle title="Notification Templates" meta={`${formatNumber(templateRows.length)} templates`} />
+            <p className="section-note panel-note">
+              The notification outbox foundation supports in-app and email-stub channels. Template editing remains guarded by the notification management permission.
+            </p>
+            <DataTable
+              rows={templateRows}
+              columns={['template_key', 'channel', 'status', 'subject_template', 'updated_at']}
+              label="notification templates"
+              isLoading={readiness.isLoading}
+              isFallback={fallbackFor(data, 'notificationTemplates')}
+              error={data.__errors?.notificationTemplates}
+            />
+          </article>
+        </section>
+      );
+    }
+
+    if (activeAdminSection === 'Workflow Forms') {
+      const definitionRows = workflowDefinitions.map((definition) => ({
+        definition_id: definition.definition_id,
+        workflow_type: definition.workflow_type,
+        status: definition.status,
+        version_count: (definition.versions || []).length,
+        published_version: (definition.versions || []).find((version) => version.status === 'published')?.version || '',
+      }));
+      const requestRows = employeeWorkflowRequests.map((row) => ({
+        workflow_id: row.workflow_id,
+        workflow_type: row.workflow_type,
+        state: row.state,
+        employee_id: row.employee_id,
+        approval_request_id: row.approval_request_id,
+        effective_date: row.effective_date,
+        sensitive: row.sensitive ? 'yes' : 'no',
+        updated_at: row.updated_at,
+      }));
+      return (
+        <section className="section-stack">
+          <article className="panel admin-settings-panel">
+            <PanelTitle title="Submit Employee Workflow" meta={displayFromCode(activeEmployeeWorkflow)} />
+            <p className="section-note panel-note">
+              Manager change, promotion, and compensation change submissions create approval requests and use the Sprint 15 audit and notification foundations.
+            </p>
+            {workflowActionsDisabled && (
+              <div className="empty-state warning-state">Connect to real FastAPI control-plane data before submitting employee workflows.</div>
+            )}
+            {employeeWorkflowState.error && <div className="empty-state error-state">{employeeWorkflowState.error}</div>}
+            {employeeWorkflowState.message && <div className={`empty-state ${employeeWorkflowState.error ? 'warning-state' : 'success-state'}`}>{employeeWorkflowState.message}</div>}
+            <div className="module-tabs" aria-label="Employee workflow type">
+              {['manager_change', 'promotion', 'compensation_change'].map((workflowType) => (
+                <button
+                  type="button"
+                  className={workflowType === activeEmployeeWorkflow ? 'active' : ''}
+                  key={workflowType}
+                  onClick={() => resetEmployeeWorkflowForm(workflowType)}
+                >
+                  {displayFromCode(workflowType)}
+                </button>
+              ))}
+            </div>
+            <form className="workflow-form action-form-grid" onSubmit={handleEmployeeWorkflowSubmit}>
+              {renderEmployeeWorkflowFields()}
+              <div className="workflow-actions wide">
+                <button type="button" onClick={() => resetEmployeeWorkflowForm(activeEmployeeWorkflow)}>Cancel</button>
+                <button type="submit" className="primary" disabled={workflowActionsDisabled || employeeWorkflowState.isSaving}>
+                  {employeeWorkflowState.isSaving ? 'Submitting' : 'Submit for approval'}
+                </button>
+              </div>
+            </form>
+            {employeeWorkflowState.result?.approval_request_id && (
+              <div className="workflow-result success">
+                <strong>Approval request</strong>
+                <dl className="workflow-proposed-grid">
+                  <div><dt>Workflow</dt><dd>{employeeWorkflowState.result.workflow_id}</dd></div>
+                  <div><dt>Approval</dt><dd>{employeeWorkflowState.result.approval_request_id}</dd></div>
+                  <div><dt>Status</dt><dd>{employeeWorkflowState.result.status}</dd></div>
+                </dl>
+              </div>
+            )}
+          </article>
+          <article className="panel">
+            <PanelTitle title="Workflow Definitions" meta={`${formatNumber(definitionRows.length)} definitions`} />
+            <DataTable
+              rows={definitionRows}
+              columns={['definition_id', 'workflow_type', 'status', 'version_count', 'published_version']}
+              label="workflow definitions"
+              isLoading={readiness.isLoading}
+              isFallback={fallbackFor(data, 'workflowDefinitions')}
+              error={data.__errors?.workflowDefinitions}
+            />
+          </article>
+          <article className="panel">
+            <PanelTitle title="Employee Workflow Requests" meta={`${formatNumber(requestRows.length)} requests`} />
+            <DataTable
+              rows={requestRows}
+              columns={['workflow_id', 'workflow_type', 'state', 'employee_id', 'approval_request_id', 'effective_date', 'sensitive', 'updated_at']}
+              label="employee workflow requests"
+              isLoading={readiness.isLoading}
+              isFallback={fallbackFor(data, 'employeeWorkflowRequests')}
+              error={data.__errors?.employeeWorkflowRequests}
+            />
+          </article>
+        </section>
       );
     }
 
@@ -9984,6 +10384,7 @@ function renderSection(activeSection, data, readiness, actionState, onAction, on
         onAction={onAction}
         onContinuousStart={onContinuousStart}
         onContinuousStop={onContinuousStop}
+        onRefresh={onRefresh}
         onOpenAction={onOpenAction}
       />
     );

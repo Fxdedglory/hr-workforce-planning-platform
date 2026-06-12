@@ -32,6 +32,16 @@ from .services import (
     BenefitPlanResult,
     BenefitsWorkflowService,
     ContinuousOptions,
+    CompensationChangeRequest,
+    ApprovalDecisionRequest,
+    ApprovalRequestCreate,
+    ApprovalRuleRequest,
+    AuthenticationRequired,
+    ControlPlaneNotFoundError,
+    ControlPlaneRepository,
+    ControlPlaneService,
+    ControlPlaneValidationError,
+    EmployeeWorkflowService,
     EmployeeEnrollmentPreview,
     EmployeeEnrollmentRequest,
     EmployeeEnrollmentResult,
@@ -55,11 +65,15 @@ from .services import (
     LaborBudgetRequest,
     LaborBudgetResult,
     LaborBudgetSubmitRequest,
+    ManagerChangeRequest,
     OperationContext,
     OnboardingTaskCompleteRequest,
     OnboardingTaskReminderRequest,
     OnboardingTaskRequest,
     OnboardingTaskResult,
+    NotificationDeliveryRequest,
+    NotificationEnqueueRequest,
+    NotificationTemplateRequest,
     PayrollAdjustmentPreview,
     PayrollAdjustmentRequest,
     PayrollAdjustmentResult,
@@ -67,10 +81,12 @@ from .services import (
     PayrollRunPreview,
     PayrollRunRequest,
     PayrollRunResult,
+    PermissionDenied,
     PayrollWorkflowService,
     PlanVsActualExportRequest,
     PlanVsActualReportRequest,
     PlanVsActualReportResult,
+    PromotionRequest,
     PlanningWorkflowService,
     CertificationRenewalRequest,
     CertificationRenewalResult,
@@ -90,6 +106,7 @@ from .services import (
     PtoAbsenceResult,
     ScheduleAssignmentRequest,
     ScheduleAssignmentResult,
+    SecuritySettingsRequest,
     TalentCandidatePreview,
     TalentCandidateRejectRequest,
     TalentCandidateRejectResult,
@@ -126,6 +143,8 @@ from .services import (
     TrainingReminderRequest,
     TrainingReminderResult,
     TrainingWorkflowService,
+    UserRoleAssignmentRequest,
+    UserUpsertRequest,
     WorkforceContextNotFoundError,
     WorkforceCsvRepository,
     WorkforceService,
@@ -136,6 +155,8 @@ from .services import (
     WorkerTransferPreview,
     WorkerTransferRequest,
     WorkerTransferResult,
+    WorkflowDefinitionRequest,
+    WorkflowVersionRequest,
     WorkSchedulePreview,
     WorkScheduleRequest,
     WorkScheduleResult,
@@ -314,6 +335,53 @@ def _training_workflow_service() -> TrainingWorkflowService:
 
 def _planning_workflow_service() -> PlanningWorkflowService:
     return PlanningWorkflowService(WorkforceCsvRepository(settings.data_root))
+
+
+def _control_plane_service() -> ControlPlaneService:
+    return ControlPlaneService(ControlPlaneRepository(settings.data_root))
+
+
+def _employee_workflow_service() -> EmployeeWorkflowService:
+    control_plane = _control_plane_service()
+    return EmployeeWorkflowService(
+        WorkforceCsvRepository(settings.data_root),
+        control_plane,
+    )
+
+
+def _control_plane_actor(required_permission: str, x_user_id: str | None, x_request_id: str | None = None):
+    service = _control_plane_service()
+    try:
+        actor = service.require_permission(x_user_id, required_permission, request_id=x_request_id)
+    except AuthenticationRequired as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={
+                "status": "unauthenticated",
+                "message": str(exc),
+                "required_permission": required_permission,
+            },
+        ) from exc
+    except PermissionDenied as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "status": "forbidden",
+                "message": str(exc),
+                "required_permission": required_permission,
+            },
+        ) from exc
+    return service, actor
+
+
+def _raise_control_plane_http_error(exc: Exception) -> None:
+    if isinstance(exc, ControlPlaneNotFoundError):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    if isinstance(exc, ControlPlaneValidationError):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    if isinstance(exc, PermissionDenied):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    raise exc
 
 
 def _position_staffing_preview_payload(preview: PositionStaffingPreview) -> dict[str, Any]:
@@ -975,6 +1043,427 @@ def health() -> dict[str, Any]:
 @app.get("/api/readiness")
 def readiness() -> dict[str, Any]:
     return asdict(_workforce_service().get_readiness())
+
+
+@app.get("/api/control-plane/permissions")
+def control_plane_permissions(
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, _actor = _control_plane_actor("rbac.read", x_user_id, x_request_id)
+    return service.permission_taxonomy()
+
+
+@app.get("/api/control-plane/roles")
+def control_plane_roles(
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, _actor = _control_plane_actor("rbac.read", x_user_id, x_request_id)
+    return service.list_roles()
+
+
+@app.get("/api/control-plane/users")
+def control_plane_users(
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, _actor = _control_plane_actor("users.read", x_user_id, x_request_id)
+    return service.list_users()
+
+
+@app.get("/api/control-plane/users/{user_id}")
+def control_plane_user_detail(
+    user_id: str,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, _actor = _control_plane_actor("users.read", x_user_id, x_request_id)
+    try:
+        return service.user_detail(user_id)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/users")
+def control_plane_user_upsert(
+    request: UserUpsertRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("users.manage", x_user_id, x_request_id)
+    try:
+        return service.upsert_user(request, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/users/{user_id}/roles")
+def control_plane_user_role_assign(
+    user_id: str,
+    request: UserRoleAssignmentRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("rbac.manage", x_user_id, x_request_id)
+    try:
+        return service.assign_user_role(user_id, request, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.get("/api/control-plane/audit-events")
+def control_plane_audit_events(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, _actor = _control_plane_actor("audit.read", x_user_id, x_request_id)
+    return service.list_audit_events(limit=limit, offset=offset)
+
+
+@app.get("/api/control-plane/approval-rules")
+def control_plane_approval_rules(
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, _actor = _control_plane_actor("approvals.read", x_user_id, x_request_id)
+    return service.list_approval_rules()
+
+
+@app.get("/api/control-plane/approval-inbox")
+def control_plane_approval_inbox(
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("approvals.read", x_user_id, x_request_id)
+    try:
+        return service.approval_inbox_for_user(actor.user_id)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/approval-rules")
+def control_plane_approval_rule_upsert(
+    request: ApprovalRuleRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("approvals.manage", x_user_id, x_request_id)
+    try:
+        return service.upsert_approval_rule(request, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/approval-requests")
+def control_plane_approval_request_create(
+    request: ApprovalRequestCreate,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("approvals.create", x_user_id, x_request_id)
+    try:
+        return service.create_approval_request(request, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.get("/api/control-plane/approval-requests/{approval_request_id}")
+def control_plane_approval_request_detail(
+    approval_request_id: str,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, _actor = _control_plane_actor("approvals.read", x_user_id, x_request_id)
+    try:
+        return service.approval_request_detail(approval_request_id)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/approval-requests/{approval_request_id}/submit")
+def control_plane_approval_request_submit(
+    approval_request_id: str,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("approvals.create", x_user_id, x_request_id)
+    try:
+        return service.submit_approval_request(approval_request_id, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/approval-requests/{approval_request_id}/approve")
+def control_plane_approval_request_approve(
+    approval_request_id: str,
+    request: ApprovalDecisionRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("approvals.approve", x_user_id, x_request_id)
+    try:
+        detail = service.approval_request_detail(approval_request_id)
+        if detail.get("workflow_type") == "compensation_change" and "compensation.approve" not in actor.permissions:
+            raise PermissionDenied("compensation.approve is required for compensation workflow approval.")
+        result = service.approve_approval_request(
+            approval_request_id,
+            actor_user_id=actor.user_id,
+            notes=request.notes,
+            actor=actor,
+        )
+        completion = _employee_workflow_service().complete_approved_workflow(approval_request_id, actor=actor)
+        if completion:
+            result["employee_workflow"] = completion
+        _invalidate_dashboard_summary_cache()
+        return result
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/approval-requests/{approval_request_id}/reject")
+def control_plane_approval_request_reject(
+    approval_request_id: str,
+    request: ApprovalDecisionRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    if not request.notes.strip():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Rejection comments are required.")
+    service, actor = _control_plane_actor("approvals.approve", x_user_id, x_request_id)
+    try:
+        result = service.reject_approval_request(
+            approval_request_id,
+            actor_user_id=actor.user_id,
+            notes=request.notes,
+            actor=actor,
+        )
+        rejected = _employee_workflow_service().mark_rejected_workflow(approval_request_id, actor=actor)
+        if rejected:
+            result["employee_workflow"] = rejected
+        return result
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/approval-requests/{approval_request_id}/complete")
+def control_plane_approval_request_complete(
+    approval_request_id: str,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("approvals.manage", x_user_id, x_request_id)
+    try:
+        return service.complete_approval_request(approval_request_id, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.get("/api/control-plane/notifications/outbox")
+def control_plane_notification_outbox(
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, _actor = _control_plane_actor("notifications.read", x_user_id, x_request_id)
+    return service.list_notifications()
+
+
+@app.get("/api/control-plane/notifications/templates")
+def control_plane_notification_templates(
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, _actor = _control_plane_actor("notifications.read", x_user_id, x_request_id)
+    return service.list_notification_templates()
+
+
+@app.post("/api/control-plane/notifications/templates")
+def control_plane_notification_template_upsert(
+    request: NotificationTemplateRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("notifications.manage", x_user_id, x_request_id)
+    try:
+        return service.upsert_notification_template(request, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/notifications/outbox")
+def control_plane_notification_enqueue(
+    request: NotificationEnqueueRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, _actor = _control_plane_actor("notifications.manage", x_user_id, x_request_id)
+    try:
+        return service.enqueue_notification(request)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/notifications/outbox/{notification_id}/delivery")
+def control_plane_notification_delivery(
+    notification_id: str,
+    request: NotificationDeliveryRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, _actor = _control_plane_actor("notifications.manage", x_user_id, x_request_id)
+    try:
+        return service.record_notification_delivery(notification_id, request)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.get("/api/control-plane/workflow-definitions")
+def control_plane_workflow_definitions(
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, _actor = _control_plane_actor("workflow_config.read", x_user_id, x_request_id)
+    return service.list_workflow_definitions()
+
+
+@app.post("/api/control-plane/workflow-definitions")
+def control_plane_workflow_definition_upsert(
+    request: WorkflowDefinitionRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("workflow.admin", x_user_id, x_request_id)
+    try:
+        return service.upsert_workflow_definition(request, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/workflow-definitions/{definition_id}/versions")
+def control_plane_workflow_version_upsert(
+    definition_id: str,
+    request: WorkflowVersionRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("workflow.admin", x_user_id, x_request_id)
+    try:
+        return service.upsert_workflow_version(definition_id, request, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/workflow-versions/{version_id}/publish")
+def control_plane_workflow_version_publish(
+    version_id: str,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("workflow.admin", x_user_id, x_request_id)
+    try:
+        return service.publish_workflow_version(version_id, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.get("/api/control-plane/security-settings")
+def control_plane_security_settings(
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, _actor = _control_plane_actor("security.read", x_user_id, x_request_id)
+    return service.get_security_settings()
+
+
+@app.put("/api/control-plane/security-settings")
+def control_plane_security_settings_update(
+    request: SecuritySettingsRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("security.manage", x_user_id, x_request_id)
+    try:
+        return service.update_security_settings(request, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.get("/api/workflows/employee-requests")
+def employee_workflow_requests(
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _service, actor = _control_plane_actor("workforce.read", x_user_id, x_request_id)
+    include_sensitive = "compensation.read" in actor.permissions
+    return _employee_workflow_service().list_requests(include_sensitive=include_sensitive)
+
+
+@app.post("/api/workflows/manager-change/submit")
+def employee_manager_change_submit(
+    request: ManagerChangeRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _service, actor = _control_plane_actor("workforce.manage", x_user_id, x_request_id)
+    try:
+        result = _employee_workflow_service().submit_manager_change(request, actor=actor)
+        _invalidate_dashboard_summary_cache()
+        return result
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/workflows/promotion/submit")
+def employee_promotion_submit(
+    request: PromotionRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _service, actor = _control_plane_actor("workforce.manage", x_user_id, x_request_id)
+    try:
+        result = _employee_workflow_service().submit_promotion(request, actor=actor)
+        _invalidate_dashboard_summary_cache()
+        return result
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/workflows/compensation-change/submit")
+def employee_compensation_change_submit(
+    request: CompensationChangeRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _service, actor = _control_plane_actor("compensation.manage", x_user_id, x_request_id)
+    try:
+        result = _employee_workflow_service().submit_compensation_change(request, actor=actor)
+        _invalidate_dashboard_summary_cache()
+        return result
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
 
 
 @app.get("/api/workforce/lookups")

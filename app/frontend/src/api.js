@@ -7,6 +7,7 @@ function detectAppBasePath() {
 
 const configuredApiBaseUrl = import.meta.env.VITE_SIMULATOR_API_BASE_URL;
 const API_BASE_URL = configuredApiBaseUrl ? configuredApiBaseUrl.replace(/\/$/, '') : detectAppBasePath();
+const HRIS_USER_ID = import.meta.env.VITE_HRIS_USER_ID || 'USR_HR_ADMIN';
 
 function routedApiPath(path) {
   if (API_BASE_URL && path.startsWith(`${API_BASE_URL}/api/`)) {
@@ -73,10 +74,20 @@ const endpoints = {
   runHistory: '/api/monitoring/run-history',
   securityEvents: '/api/monitoring/security-events',
   userAccess: '/api/monitoring/user-access',
+  controlPlaneUsers: '/api/control-plane/users',
+  approvalInbox: '/api/control-plane/approval-inbox',
+  notificationTemplates: '/api/control-plane/notifications/templates',
+  workflowDefinitions: '/api/control-plane/workflow-definitions',
+  securitySettings: '/api/control-plane/security-settings',
+  employeeWorkflowRequests: '/api/workflows/employee-requests',
 };
 
 async function getJson(path) {
-  const response = await fetch(`${API_BASE_URL}${routedApiPath(path)}`);
+  const response = await fetch(`${API_BASE_URL}${routedApiPath(path)}`, {
+    headers: {
+      'X-User-Id': HRIS_USER_ID,
+    },
+  });
   if (!response.ok) {
     throw new Error(`${response.status} ${response.statusText}`);
   }
@@ -156,6 +167,12 @@ const sectionEndpointKeys = {
     'continuousLogs',
     'securityEvents',
     'userAccess',
+    'controlPlaneUsers',
+    'approvalInbox',
+    'notificationTemplates',
+    'workflowDefinitions',
+    'securitySettings',
+    'employeeWorkflowRequests',
     'exports',
   ],
 };
@@ -267,6 +284,7 @@ async function postWorkflowCommit(path, payload) {
     headers: {
       'Content-Type': 'application/json',
       'X-Confirm-Generation': 'true',
+      'X-User-Id': HRIS_USER_ID,
     },
     body: JSON.stringify(payload),
   });
@@ -275,6 +293,42 @@ async function postWorkflowCommit(path, payload) {
     throw new Error(detail || `${response.status} ${response.statusText}`);
   }
   return response.json();
+}
+
+async function postControlPlaneAction(path, payload = {}) {
+  const response = await fetch(`${API_BASE_URL}${routedApiPath(path)}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-User-Id': HRIS_USER_ID,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(detail || `${response.status} ${response.statusText}`);
+  }
+  return response.json();
+}
+
+export async function postApprovalApprove(approvalRequestId, payload) {
+  return postControlPlaneAction(`/api/control-plane/approval-requests/${encodeURIComponent(approvalRequestId)}/approve`, payload);
+}
+
+export async function postApprovalReject(approvalRequestId, payload) {
+  return postControlPlaneAction(`/api/control-plane/approval-requests/${encodeURIComponent(approvalRequestId)}/reject`, payload);
+}
+
+export async function postManagerChangeSubmit(payload) {
+  return postControlPlaneAction('/api/workflows/manager-change/submit', payload);
+}
+
+export async function postPromotionSubmit(payload) {
+  return postControlPlaneAction('/api/workflows/promotion/submit', payload);
+}
+
+export async function postCompensationChangeSubmit(payload) {
+  return postControlPlaneAction('/api/workflows/compensation-change/submit', payload);
 }
 
 export async function postWorkerTransferPreview(payload) {
