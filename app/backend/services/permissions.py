@@ -164,6 +164,7 @@ DEFAULT_ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
         "talent.read",
         "talent.manage",
         "time.read",
+        "time.manage",
         "training.read",
         "training.manage",
         "users.read",

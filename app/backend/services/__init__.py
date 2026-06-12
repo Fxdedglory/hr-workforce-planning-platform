@@ -25,8 +25,11 @@ from .benefits_service import BenefitsWorkflowService
 from .employee_workflow_service import (
     CompensationChangeRequest,
     EmployeeWorkflowService,
+    LeaveOfAbsenceRequest,
+    LeaveReturnRequest,
     ManagerChangeRequest,
     PromotionRequest,
+    RehireRequest,
 )
 from .export_service import ExportService
 from .generator_gateway import GeneratorGateway
@@ -148,6 +151,7 @@ from .talent_service import TalentWorkflowService
 from .time_service import TimeWorkflowService
 from .training_service import TrainingWorkflowService
 from .readiness_service import ReadinessService
+from .schedule_service import ScheduleBlockCancelRequest, ScheduleBlockRequest, ScheduleBuilderService
 from .simulator_lifecycle_adapter import (
     SimulatorTerminationAdapter,
     SimulatorTerminationInput,
@@ -209,6 +213,8 @@ __all__ = [
     "LaborBudgetRequest",
     "LaborBudgetResult",
     "LaborBudgetSubmitRequest",
+    "LeaveOfAbsenceRequest",
+    "LeaveReturnRequest",
     "ManagerChangeRequest",
     "OperationContext",
     "OperationResult",
@@ -250,9 +256,13 @@ __all__ = [
     "PtoAbsenceRequest",
     "PtoAbsenceResult",
     "ReadinessService",
+    "RehireRequest",
     "ReadinessSnapshot",
     "ScheduleAssignmentRequest",
     "ScheduleAssignmentResult",
+    "ScheduleBlockCancelRequest",
+    "ScheduleBlockRequest",
+    "ScheduleBuilderService",
     "SecuritySettingsRequest",
     "TalentCandidatePreview",
     "TalentCandidateRejectRequest",

@@ -28,6 +28,8 @@ WORKFORCE_TABLES = frozenset(
         "adp_attendance_events",
         "adp_shift_schedules",
         "adp_overtime_events",
+        "employee_leave_periods",
+        "employee_schedule_blocks",
         "adp_payroll_runs",
         "adp_pay_statements",
         "adp_pay_statement_lines",
@@ -173,6 +175,12 @@ class WorkforceCsvRepository:
 
     def find_schedule_assignment(self, assignment_id: str) -> dict[str, str] | None:
         return self._find_by_id("schedule_assignments", "schedule_assignment_id", assignment_id)
+
+    def find_employee_leave_period(self, leave_id: str) -> dict[str, str] | None:
+        return self._find_by_id("employee_leave_periods", "leave_id", leave_id)
+
+    def find_employee_schedule_block(self, schedule_id: str) -> dict[str, str] | None:
+        return self._find_by_id("employee_schedule_blocks", "schedule_id", schedule_id)
 
     def find_adp_payroll_run(self, payroll_run_id: str) -> dict[str, str] | None:
         return self._find_by_id("adp_payroll_runs", "payroll_run_id", payroll_run_id)
@@ -578,6 +586,12 @@ class WorkforceCsvRepository:
 
     def generate_next_overtime_request_id(self) -> str:
         return self._next_prefixed_id("overtime_requests", "request_id", "OTR", 6)
+
+    def generate_next_leave_id(self) -> str:
+        return self._next_prefixed_id("employee_leave_periods", "leave_id", "LOA", 6)
+
+    def generate_next_employee_schedule_block_id(self) -> str:
+        return self._next_prefixed_id("employee_schedule_blocks", "schedule_id", "SCH", 6)
 
     def generate_next_work_schedule_id(self) -> str:
         return self._next_prefixed_id("work_schedules", "schedule_id", "WSC", 6)

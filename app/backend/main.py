@@ -65,6 +65,8 @@ from .services import (
     LaborBudgetRequest,
     LaborBudgetResult,
     LaborBudgetSubmitRequest,
+    LeaveOfAbsenceRequest,
+    LeaveReturnRequest,
     ManagerChangeRequest,
     OperationContext,
     OnboardingTaskCompleteRequest,
@@ -88,6 +90,7 @@ from .services import (
     PlanVsActualReportResult,
     PromotionRequest,
     PlanningWorkflowService,
+    RehireRequest,
     CertificationRenewalRequest,
     CertificationRenewalResult,
     EmployeeCertificationPreview,
@@ -106,6 +109,9 @@ from .services import (
     PtoAbsenceResult,
     ScheduleAssignmentRequest,
     ScheduleAssignmentResult,
+    ScheduleBlockCancelRequest,
+    ScheduleBlockRequest,
+    ScheduleBuilderService,
     SecuritySettingsRequest,
     TalentCandidatePreview,
     TalentCandidateRejectRequest,
@@ -323,6 +329,13 @@ def _talent_workflow_service() -> TalentWorkflowService:
 
 def _time_workflow_service() -> TimeWorkflowService:
     return TimeWorkflowService(WorkforceCsvRepository(settings.data_root))
+
+
+def _schedule_builder_service() -> ScheduleBuilderService:
+    return ScheduleBuilderService(
+        WorkforceCsvRepository(settings.data_root),
+        _control_plane_service(),
+    )
 
 
 def _payroll_workflow_service() -> PayrollWorkflowService:
@@ -1214,8 +1227,8 @@ def control_plane_approval_request_approve(
     service, actor = _control_plane_actor("approvals.approve", x_user_id, x_request_id)
     try:
         detail = service.approval_request_detail(approval_request_id)
-        if detail.get("workflow_type") == "compensation_change" and "compensation.approve" not in actor.permissions:
-            raise PermissionDenied("compensation.approve is required for compensation workflow approval.")
+        if detail.get("workflow_type") in {"compensation_change", "rehire"} and "compensation.approve" not in actor.permissions:
+            raise PermissionDenied("compensation.approve is required for compensation-bearing workflow approval.")
         result = service.approve_approval_request(
             approval_request_id,
             actor_user_id=actor.user_id,
@@ -1418,6 +1431,21 @@ def employee_workflow_requests(
     return _employee_workflow_service().list_requests(include_sensitive=include_sensitive)
 
 
+@app.get("/api/workflows/{workflow_id}/timeline")
+def employee_workflow_timeline(
+    workflow_id: str,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _service, actor = _control_plane_actor("workforce.read", x_user_id, x_request_id)
+    include_sensitive = "compensation.read" in actor.permissions
+    try:
+        return _employee_workflow_service().workflow_timeline(workflow_id, include_sensitive=include_sensitive)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
 @app.post("/api/workflows/manager-change/submit")
 def employee_manager_change_submit(
     request: ManagerChangeRequest,
@@ -1459,6 +1487,56 @@ def employee_compensation_change_submit(
     _service, actor = _control_plane_actor("compensation.manage", x_user_id, x_request_id)
     try:
         result = _employee_workflow_service().submit_compensation_change(request, actor=actor)
+        _invalidate_dashboard_summary_cache()
+        return result
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/workflows/rehire/submit")
+def employee_rehire_submit(
+    request: RehireRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _service, actor = _control_plane_actor("workforce.manage", x_user_id, x_request_id)
+    if "compensation.manage" not in actor.permissions:
+        _raise_control_plane_http_error(PermissionDenied("compensation.manage is required for rehire compensation details."))
+    try:
+        result = _employee_workflow_service().submit_rehire(request, actor=actor)
+        _invalidate_dashboard_summary_cache()
+        return result
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/workflows/leave-of-absence/submit")
+def employee_leave_of_absence_submit(
+    request: LeaveOfAbsenceRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _service, actor = _control_plane_actor("workforce.manage", x_user_id, x_request_id)
+    try:
+        result = _employee_workflow_service().submit_leave_of_absence(request, actor=actor)
+        _invalidate_dashboard_summary_cache()
+        return result
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/workflows/leave-of-absence/return")
+def employee_leave_return(
+    request: LeaveReturnRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _service, actor = _control_plane_actor("workforce.manage", x_user_id, x_request_id)
+    try:
+        result = _employee_workflow_service().record_leave_return(request, actor=actor)
         _invalidate_dashboard_summary_cache()
         return result
     except Exception as exc:
@@ -2513,6 +2591,86 @@ def time_schedule_assignment_commit(
     result = _time_workflow_service().commit_schedule_assignment(request)
     _invalidate_dashboard_summary_cache()
     return _time_workflow_payload(result, default_operation_type="schedule_assigned")
+
+
+@app.get("/api/schedules")
+def schedule_builder_blocks(
+    start_date: str | None = Query(default=None),
+    end_date: str | None = Query(default=None),
+    employee_id: str | None = Query(default=None),
+    department: str | None = Query(default=None),
+    location: str | None = Query(default=None),
+    limit: int = Query(250, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _service, _actor = _control_plane_actor("time.read", x_user_id, x_request_id)
+    return _schedule_builder_service().list_schedule_blocks(
+        start_date=start_date,
+        end_date=end_date,
+        employee_id=employee_id,
+        department=department,
+        location=location,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@app.post("/api/schedules")
+def schedule_builder_create(
+    request: ScheduleBlockRequest,
+    x_confirm_generation: str | None = Header(default=None),
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    _service, actor = _control_plane_actor("time.manage", x_user_id, x_request_id)
+    try:
+        result = _schedule_builder_service().create_schedule_block(request, actor=actor)
+        _invalidate_dashboard_summary_cache()
+        return result
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.put("/api/schedules/{schedule_id}")
+def schedule_builder_update(
+    schedule_id: str,
+    request: ScheduleBlockRequest,
+    x_confirm_generation: str | None = Header(default=None),
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    _service, actor = _control_plane_actor("time.manage", x_user_id, x_request_id)
+    try:
+        result = _schedule_builder_service().update_schedule_block(schedule_id, request, actor=actor)
+        _invalidate_dashboard_summary_cache()
+        return result
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/schedules/{schedule_id}/cancel")
+def schedule_builder_cancel(
+    schedule_id: str,
+    request: ScheduleBlockCancelRequest,
+    x_confirm_generation: str | None = Header(default=None),
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    _service, actor = _control_plane_actor("time.manage", x_user_id, x_request_id)
+    try:
+        result = _schedule_builder_service().cancel_schedule_block(schedule_id, request, actor=actor)
+        _invalidate_dashboard_summary_cache()
+        return result
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
 
 
 @app.get("/api/monitoring/health")

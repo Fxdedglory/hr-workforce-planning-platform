@@ -16,6 +16,7 @@ import {
   postEnrollmentPeriodCommit,
   postEnrollmentPeriodPreview,
   postGenerationAction,
+  getWorkflowTimeline,
   postForecastScenarioCommit,
   postForecastScenarioCompare,
   postForecastScenarioPreview,
@@ -30,6 +31,8 @@ import {
   postLifeEventCommit,
   postLifeEventDeny,
   postLifeEventPreview,
+  postLeaveOfAbsenceSubmit,
+  postLeaveReturn,
   postManagerChangeSubmit,
   postOnboardingTaskCommit,
   postOnboardingTaskComplete,
@@ -61,6 +64,10 @@ import {
   postPlanVsActualExport,
   postPlanVsActualReport,
   postPromotionSubmit,
+  postRehireSubmit,
+  postScheduleBlockCancel,
+  postScheduleBlockCreate,
+  postScheduleBlockUpdate,
   postScheduleAssignmentCommit,
   postTalentCandidateAdvance,
   postTalentCandidateCommit,
@@ -9442,6 +9449,8 @@ const adminSections = [
   { label: 'Security', icon: 'administration' },
   { label: 'Notifications', icon: 'calendar' },
   { label: 'Workflow Forms', icon: 'administration' },
+  { label: 'Workflow Timeline', icon: 'calendar' },
+  { label: 'Schedule Builder', icon: 'time' },
   { label: 'Integrations', icon: 'forecast' },
   { label: 'Audit Log', icon: 'exports' },
 ];
@@ -9575,6 +9584,43 @@ function createEmployeeWorkflowFormDefaults(workflowType) {
       business_reason: '',
     };
   }
+  if (workflowType === 'rehire') {
+    return {
+      former_employee_id: '',
+      rehire_date: todayIsoDate(),
+      new_position: '',
+      new_manager: '',
+      new_department: '',
+      new_location: '',
+      employment_type: 'regular_full_time',
+      annual_salary: '',
+      currency: 'USD',
+      pay_frequency: 'biweekly',
+      reason: '',
+      submitted_by: 'USR_HR_ADMIN',
+    };
+  }
+  if (workflowType === 'leave_of_absence') {
+    return {
+      employee_id: '',
+      leave_type: 'medical',
+      start_date: todayIsoDate(),
+      expected_return_date: addDaysIsoDate(todayIsoDate(), 14),
+      actual_return_date: '',
+      paid_or_unpaid: 'unpaid',
+      documentation_required: false,
+      business_reason: '',
+      submitted_by: 'USR_HR_ADMIN',
+    };
+  }
+  if (workflowType === 'leave_return') {
+    return {
+      leave_id: '',
+      actual_return_date: todayIsoDate(),
+      business_reason: '',
+      submitted_by: 'USR_HR_ADMIN',
+    };
+  }
   return {
     ...common,
     current_compensation: '',
@@ -9604,6 +9650,49 @@ function WorkflowInput({ label, name, value, onChange, type = 'text', required =
       )}
     </label>
   );
+}
+
+function WorkflowTimeline({ timeline, isLoading, error }) {
+  const events = timeline?.events || [];
+  return (
+    <article className="panel workflow-timeline-panel">
+      <PanelTitle title="Workflow Timeline" meta={timeline?.workflow_id || 'select a workflow'} />
+      {error && <div className="empty-state error-state">{error}</div>}
+      {isLoading ? (
+        <div className="empty-state">Loading workflow timeline...</div>
+      ) : events.length ? (
+        <ol className="workflow-timeline">
+          {events.map((event, index) => (
+            <li key={`${event.event_type}-${event.timestamp}-${index}`}>
+              <span className="timeline-dot" aria-hidden="true" />
+              <div>
+                <strong>{displayFromCode(event.event_type)}</strong>
+                <p>{event.comment || displayFromCode(event.state)}</p>
+                <small>{formatTimestamp(event.timestamp)} · {event.actor_user_id || 'system'} · {displayFromCode(event.state)}</small>
+              </div>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <div className="empty-state">Select a workflow request to load approval, audit, and notification history.</div>
+      )}
+    </article>
+  );
+}
+
+function createScheduleBlockDefaults() {
+  return {
+    employee_id: '',
+    date: todayIsoDate(),
+    start_time: '09:00',
+    end_time: '17:00',
+    location: '',
+    department: '',
+    role_or_job: '',
+    status: 'scheduled',
+    created_by: 'USR_HR_ADMIN',
+    updated_by: 'USR_HR_ADMIN',
+  };
 }
 
 function Exports({ data, readiness, actionState, onExport, onOpenAction }) {
@@ -9684,6 +9773,10 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
   const [activeEmployeeWorkflow, setActiveEmployeeWorkflow] = useState('manager_change');
   const [employeeWorkflowForm, setEmployeeWorkflowForm] = useState(() => createEmployeeWorkflowFormDefaults('manager_change'));
   const [employeeWorkflowState, setEmployeeWorkflowState] = useState({ isSaving: false, result: null, message: '', error: '' });
+  const [timelineState, setTimelineState] = useState({ isLoading: false, workflowId: '', timeline: null, error: '' });
+  const [scheduleForm, setScheduleForm] = useState(() => createScheduleBlockDefaults());
+  const [scheduleWeekStart, setScheduleWeekStart] = useState(todayIsoDate());
+  const [scheduleState, setScheduleState] = useState({ isSaving: false, editingId: '', message: '', error: '' });
   const build = data.health?.build || {};
   const storage = data.health?.storage || {};
   const auditRows = buildAuditRows(data);
@@ -9694,6 +9787,10 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
   const workflowDefinitions = rowsOf(data.workflowDefinitions);
   const employeeWorkflowRequests = rowsOf(data.employeeWorkflowRequests);
   const controlPlaneUsers = data.controlPlaneUsers?.users || [];
+  const scheduleBlocks = rowsOf(data.scheduleBlocks);
+  const workerRows = rowsOf(data.workers);
+  const departmentRows = rowsOf(data.departments);
+  const positionRows = rowsOf(data.positions);
   const administrationFallback = fallbackFor(data, 'approvalInbox') || fallbackFor(data, 'controlPlaneUsers');
   const workflowActionsDisabled = readiness.isOffline || readiness.isLoading || administrationFallback;
   const healthRows = [
@@ -9764,6 +9861,123 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
     setEmployeeWorkflowForm((current) => ({ ...current, [name]: value }));
   }
 
+  function workflowSubmitPayload() {
+    if (activeEmployeeWorkflow === 'rehire') {
+      const { annual_salary, currency, pay_frequency, ...rest } = employeeWorkflowForm;
+      return {
+        ...rest,
+        compensation_details: {
+          annual_salary,
+          currency,
+          pay_frequency,
+        },
+      };
+    }
+    return employeeWorkflowForm;
+  }
+
+  async function loadWorkflowTimeline(workflowId) {
+    if (!workflowId) return;
+    setTimelineState({ isLoading: true, workflowId, timeline: null, error: '' });
+    try {
+      const timeline = await getWorkflowTimeline(workflowId);
+      setTimelineState({ isLoading: false, workflowId, timeline, error: '' });
+    } catch (error) {
+      setTimelineState({ isLoading: false, workflowId, timeline: null, error: `Timeline failed: ${error?.message || 'request failed'}` });
+    }
+  }
+
+  function handleScheduleField(name, value) {
+    setScheduleForm((current) => ({ ...current, [name]: value }));
+    if (name === 'date' && value) {
+      setScheduleWeekStart(value);
+    }
+  }
+
+  function resetScheduleForm() {
+    setScheduleForm(createScheduleBlockDefaults());
+    setScheduleState({ isSaving: false, editingId: '', message: '', error: '' });
+  }
+
+  function editScheduleBlock(row) {
+    setScheduleForm({
+      employee_id: row.employee_id || '',
+      date: row.date || todayIsoDate(),
+      start_time: row.start_time || '09:00',
+      end_time: row.end_time || '17:00',
+      location: row.location || '',
+      department: row.department || '',
+      role_or_job: row.role_or_job || '',
+      status: row.status || 'scheduled',
+      created_by: row.created_by || 'USR_HR_ADMIN',
+      updated_by: 'USR_HR_ADMIN',
+    });
+    if (row.date) {
+      setScheduleWeekStart(row.date);
+    }
+    setScheduleState({ isSaving: false, editingId: row.schedule_id || '', message: `Editing ${row.schedule_id}`, error: '' });
+  }
+
+  async function handleScheduleSubmit(event) {
+    event.preventDefault();
+    if (workflowActionsDisabled || scheduleState.isSaving) return;
+    const label = scheduleState.editingId ? `Update ${scheduleState.editingId}` : 'Create schedule block';
+    if (!window.confirm(`${label}? This writes a dated employee schedule block and emits audit metadata.`)) return;
+    setScheduleState((current) => ({ ...current, isSaving: true, message: `${label} running`, error: '' }));
+    try {
+      const result = scheduleState.editingId
+        ? await postScheduleBlockUpdate(scheduleState.editingId, scheduleForm)
+        : await postScheduleBlockCreate(scheduleForm);
+      let refreshMessage = '';
+      try {
+        await onRefresh?.();
+      } catch (refreshError) {
+        refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
+      }
+      const blocked = result.status === 'blocked';
+      setScheduleState({
+        isSaving: false,
+        editingId: blocked ? scheduleState.editingId : '',
+        message: blocked ? `Schedule blocked.${refreshMessage}` : `Schedule saved: ${result.schedule_id || 'complete'}.${refreshMessage}`,
+        error: blocked ? (result.blocking_errors || []).join(' ') : '',
+      });
+      if (!blocked) {
+        setScheduleWeekStart(scheduleForm.date || scheduleWeekStart);
+        setScheduleForm({ ...createScheduleBlockDefaults(), date: scheduleForm.date || todayIsoDate() });
+      }
+    } catch (error) {
+      setScheduleState((current) => ({ ...current, isSaving: false, message: '', error: `Schedule action failed: ${error?.message || 'request failed'}` }));
+    }
+  }
+
+  async function handleScheduleCancel(row) {
+    if (workflowActionsDisabled || scheduleState.isSaving || !row.schedule_id) return;
+    if (!window.confirm(`Cancel schedule ${row.schedule_id}? This keeps the block for audit history and marks it cancelled.`)) return;
+    setScheduleState((current) => ({ ...current, isSaving: true, message: `Cancelling ${row.schedule_id}`, error: '' }));
+    try {
+      const result = await postScheduleBlockCancel(row.schedule_id, {
+        updated_by: 'USR_HR_ADMIN',
+        cancel_reason: 'Cancelled from Schedule Builder',
+      });
+      let refreshMessage = '';
+      try {
+        await onRefresh?.();
+      } catch (refreshError) {
+        refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
+      }
+      const blocked = result.status === 'blocked';
+      setScheduleState({
+        isSaving: false,
+        editingId: '',
+        message: blocked ? `Cancel blocked.${refreshMessage}` : `Schedule cancelled: ${row.schedule_id}.${refreshMessage}`,
+        error: blocked ? (result.blocking_errors || []).join(' ') : '',
+      });
+      if (!blocked) setScheduleForm({ ...createScheduleBlockDefaults(), date: row.date || scheduleWeekStart });
+    } catch (error) {
+      setScheduleState((current) => ({ ...current, isSaving: false, message: '', error: `Schedule cancel failed: ${error?.message || 'request failed'}` }));
+    }
+  }
+
   async function handleApprovalDecision(task, decision) {
     const approvalRequestId = task?.approval_request?.approval_request_id;
     if (!approvalRequestId || approvalUiState.isSaving) return;
@@ -9806,15 +10020,21 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
       manager_change: postManagerChangeSubmit,
       promotion: postPromotionSubmit,
       compensation_change: postCompensationChangeSubmit,
+      rehire: postRehireSubmit,
+      leave_of_absence: postLeaveOfAbsenceSubmit,
+      leave_return: postLeaveReturn,
     };
     setEmployeeWorkflowState({ isSaving: true, result: null, message: `${workflowLabel} submission running`, error: '' });
     try {
-      const result = await submitters[activeEmployeeWorkflow](employeeWorkflowForm);
+      const result = await submitters[activeEmployeeWorkflow](workflowSubmitPayload());
       let refreshMessage = '';
       try {
         await onRefresh?.();
       } catch (refreshError) {
         refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
+      }
+      if (result.workflow_id) {
+        await loadWorkflowTimeline(result.workflow_id);
       }
       const blocked = result.status === 'blocked';
       setEmployeeWorkflowState({
@@ -9854,6 +10074,56 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
           <WorkflowInput label="Current level" name="current_level" value={employeeWorkflowForm.current_level} onChange={handleEmployeeWorkflowField} required />
           <WorkflowInput label="Proposed level" name="proposed_level" value={employeeWorkflowForm.proposed_level} onChange={handleEmployeeWorkflowField} required />
           <WorkflowInput label="Effective date" name="effective_date" type="date" value={employeeWorkflowForm.effective_date} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Submitted by" name="submitted_by" value={employeeWorkflowForm.submitted_by} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Business reason" name="business_reason" value={employeeWorkflowForm.business_reason} onChange={handleEmployeeWorkflowField} textarea required />
+        </>
+      );
+    }
+    if (activeEmployeeWorkflow === 'rehire') {
+      return (
+        <>
+          <WorkflowInput label="Former employee ID" name="former_employee_id" value={employeeWorkflowForm.former_employee_id} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Rehire date" name="rehire_date" type="date" value={employeeWorkflowForm.rehire_date} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="New position ID" name="new_position" value={employeeWorkflowForm.new_position} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="New manager ID" name="new_manager" value={employeeWorkflowForm.new_manager} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="New department ID" name="new_department" value={employeeWorkflowForm.new_department} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="New location/site ID" name="new_location" value={employeeWorkflowForm.new_location} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Employment type" name="employment_type" value={employeeWorkflowForm.employment_type} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Annual salary" name="annual_salary" type="number" value={employeeWorkflowForm.annual_salary} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Currency" name="currency" value={employeeWorkflowForm.currency} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Pay frequency" name="pay_frequency" value={employeeWorkflowForm.pay_frequency} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Submitted by" name="submitted_by" value={employeeWorkflowForm.submitted_by} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Reason" name="reason" value={employeeWorkflowForm.reason} onChange={handleEmployeeWorkflowField} textarea required />
+        </>
+      );
+    }
+    if (activeEmployeeWorkflow === 'leave_of_absence') {
+      return (
+        <>
+          <WorkflowInput label="Employee ID" name="employee_id" value={employeeWorkflowForm.employee_id} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Leave type" name="leave_type" value={employeeWorkflowForm.leave_type} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Start date" name="start_date" type="date" value={employeeWorkflowForm.start_date} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Expected return date" name="expected_return_date" type="date" value={employeeWorkflowForm.expected_return_date} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Actual return date" name="actual_return_date" type="date" value={employeeWorkflowForm.actual_return_date} onChange={handleEmployeeWorkflowField} />
+          <WorkflowInput label="Paid or unpaid" name="paid_or_unpaid" value={employeeWorkflowForm.paid_or_unpaid} onChange={handleEmployeeWorkflowField} required />
+          <label>
+            <span>Documentation required</span>
+            <input
+              type="checkbox"
+              checked={Boolean(employeeWorkflowForm.documentation_required)}
+              onChange={(event) => handleEmployeeWorkflowField('documentation_required', event.target.checked)}
+            />
+          </label>
+          <WorkflowInput label="Submitted by" name="submitted_by" value={employeeWorkflowForm.submitted_by} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Business reason" name="business_reason" value={employeeWorkflowForm.business_reason} onChange={handleEmployeeWorkflowField} textarea required />
+        </>
+      );
+    }
+    if (activeEmployeeWorkflow === 'leave_return') {
+      return (
+        <>
+          <WorkflowInput label="Leave ID" name="leave_id" value={employeeWorkflowForm.leave_id} onChange={handleEmployeeWorkflowField} required />
+          <WorkflowInput label="Actual return date" name="actual_return_date" type="date" value={employeeWorkflowForm.actual_return_date} onChange={handleEmployeeWorkflowField} required />
           <WorkflowInput label="Submitted by" name="submitted_by" value={employeeWorkflowForm.submitted_by} onChange={handleEmployeeWorkflowField} required />
           <WorkflowInput label="Business reason" name="business_reason" value={employeeWorkflowForm.business_reason} onChange={handleEmployeeWorkflowField} textarea required />
         </>
@@ -10124,7 +10394,7 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
           <article className="panel admin-settings-panel">
             <PanelTitle title="Submit Employee Workflow" meta={displayFromCode(activeEmployeeWorkflow)} />
             <p className="section-note panel-note">
-              Manager change, promotion, and compensation change submissions create approval requests and use the Sprint 15 audit and notification foundations.
+              Manager change, promotion, compensation, rehire, and leave workflows use the shared approval, audit, and notification foundations.
             </p>
             {workflowActionsDisabled && (
               <div className="empty-state warning-state">Connect to real FastAPI control-plane data before submitting employee workflows.</div>
@@ -10132,7 +10402,7 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
             {employeeWorkflowState.error && <div className="empty-state error-state">{employeeWorkflowState.error}</div>}
             {employeeWorkflowState.message && <div className={`empty-state ${employeeWorkflowState.error ? 'warning-state' : 'success-state'}`}>{employeeWorkflowState.message}</div>}
             <div className="module-tabs" aria-label="Employee workflow type">
-              {['manager_change', 'promotion', 'compensation_change'].map((workflowType) => (
+              {['manager_change', 'promotion', 'compensation_change', 'rehire', 'leave_of_absence', 'leave_return'].map((workflowType) => (
                 <button
                   type="button"
                   className={workflowType === activeEmployeeWorkflow ? 'active' : ''}
@@ -10183,6 +10453,134 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
               isLoading={readiness.isLoading}
               isFallback={fallbackFor(data, 'employeeWorkflowRequests')}
               error={data.__errors?.employeeWorkflowRequests}
+            />
+          </article>
+        </section>
+      );
+    }
+
+    if (activeAdminSection === 'Workflow Timeline') {
+      const timelineRows = employeeWorkflowRequests.map((row) => ({
+        workflow_id: row.workflow_id,
+        workflow_type: row.workflow_type,
+        state: row.state,
+        employee_id: row.employee_id,
+        approval_request_id: row.approval_request_id,
+        updated_at: row.updated_at,
+      }));
+      return (
+        <section className="section-stack">
+          <article className="panel">
+            <PanelTitle title="Workflow Requests" meta={`${formatNumber(timelineRows.length)} requests`} />
+            {timelineRows.length ? (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>workflow</th>
+                      <th>type</th>
+                      <th>state</th>
+                      <th>employee</th>
+                      <th>approval</th>
+                      <th>timeline</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {timelineRows.map((row) => (
+                      <tr key={`${row.workflow_id}-${row.approval_request_id}`}>
+                        <td>{row.workflow_id}</td>
+                        <td>{displayFromCode(row.workflow_type)}</td>
+                        <td><StatusBadge status={row.state} /></td>
+                        <td>{row.employee_id}</td>
+                        <td>{row.approval_request_id}</td>
+                        <td>
+                          <button type="button" onClick={() => loadWorkflowTimeline(row.workflow_id)} disabled={workflowActionsDisabled || timelineState.isLoading}>
+                            View timeline
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="empty-state">No employee workflow requests are available yet.</div>
+            )}
+          </article>
+          <WorkflowTimeline timeline={timelineState.timeline} isLoading={timelineState.isLoading} error={timelineState.error} />
+        </section>
+      );
+    }
+
+    if (activeAdminSection === 'Schedule Builder') {
+      const weekStart = scheduleWeekStart || scheduleForm.date || todayIsoDate();
+      const weekDays = Array.from({ length: 7 }, (_item, index) => addDaysIsoDate(weekStart, index));
+      const activeBlocks = scheduleBlocks.filter((row) => row.status !== 'cancelled');
+      return (
+        <section className="section-stack schedule-builder-page">
+          <section className="kpi-grid compact">
+            <KpiCard label="Schedule blocks" value={formatNumber(scheduleBlocks.length)} note="CSV-backed dated shifts" />
+            <KpiCard label="Active blocks" value={formatNumber(activeBlocks.length)} note="Scheduled, confirmed, or draft" />
+            <KpiCard label="Employees scheduled" value={formatNumber(new Set(activeBlocks.map((row) => row.employee_id)).size)} note="Visible schedule range" />
+            <KpiCard label="Departments" value={formatNumber(new Set(activeBlocks.map((row) => row.department)).size)} note="Scheduled coverage" />
+          </section>
+          <article className="panel admin-settings-panel">
+            <PanelTitle title={scheduleState.editingId ? `Edit Schedule ${scheduleState.editingId}` : 'Create Schedule Block'} meta="guarded action" />
+            {workflowActionsDisabled && <div className="empty-state warning-state">Connect to real FastAPI control-plane data before changing schedules.</div>}
+            {scheduleState.error && <div className="empty-state error-state">{scheduleState.error}</div>}
+            {scheduleState.message && <div className="empty-state success-state">{scheduleState.message}</div>}
+            <form className="workflow-form action-form-grid" onSubmit={handleScheduleSubmit}>
+              <WorkflowInput label="Employee ID" name="employee_id" value={scheduleForm.employee_id} onChange={handleScheduleField} required />
+              <WorkflowInput label="Date" name="date" type="date" value={scheduleForm.date} onChange={handleScheduleField} required />
+              <WorkflowInput label="Start time" name="start_time" type="time" value={scheduleForm.start_time} onChange={handleScheduleField} required />
+              <WorkflowInput label="End time" name="end_time" type="time" value={scheduleForm.end_time} onChange={handleScheduleField} required />
+              <WorkflowInput label="Location/site ID" name="location" value={scheduleForm.location} onChange={handleScheduleField} required />
+              <WorkflowInput label="Department ID" name="department" value={scheduleForm.department} onChange={handleScheduleField} required />
+              <WorkflowInput label="Role or job" name="role_or_job" value={scheduleForm.role_or_job} onChange={handleScheduleField} required />
+              <WorkflowInput label="Status" name="status" value={scheduleForm.status} onChange={handleScheduleField} required />
+              <div className="workflow-actions wide">
+                <button type="button" onClick={resetScheduleForm}>Cancel</button>
+                <button type="submit" className="primary" disabled={workflowActionsDisabled || scheduleState.isSaving}>
+                  {scheduleState.isSaving ? 'Saving' : scheduleState.editingId ? 'Update shift' : 'Create shift'}
+                </button>
+              </div>
+            </form>
+          </article>
+          <article className="panel">
+            <PanelTitle title="Weekly Calendar" meta={`${weekDays[0]} to ${weekDays[6]}`} />
+            <div className="schedule-week-grid">
+              {weekDays.map((day) => {
+                const dayBlocks = scheduleBlocks.filter((row) => row.date === day);
+                return (
+                  <section className="schedule-day-card" key={day}>
+                    <h3>{fullDate(day) || day}</h3>
+                    {dayBlocks.length ? dayBlocks.map((row) => (
+                      <article className={`schedule-block ${row.status}`} key={row.schedule_id}>
+                        <strong>{row.start_time} - {row.end_time}</strong>
+                        <span>{row.employee_id}</span>
+                        <small>{row.department} · {row.location} · {row.role_or_job}</small>
+                        <div className="row-action-buttons">
+                          <button type="button" onClick={() => editScheduleBlock(row)} disabled={workflowActionsDisabled || row.status === 'cancelled'}>Edit</button>
+                          <button type="button" onClick={() => handleScheduleCancel(row)} disabled={workflowActionsDisabled || row.status === 'cancelled'}>Cancel</button>
+                        </div>
+                      </article>
+                    )) : (
+                      <div className="empty-state compact">No shifts</div>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+          </article>
+          <article className="panel">
+            <PanelTitle title="Schedule Blocks" meta={`${formatNumber(scheduleBlocks.length)} rows`} />
+            <DataTable
+              rows={scheduleBlocks}
+              columns={['schedule_id', 'employee_id', 'date', 'start_time', 'end_time', 'department', 'location', 'role_or_job', 'status', 'updated_at']}
+              label="schedule blocks"
+              isLoading={readiness.isLoading}
+              isFallback={fallbackFor(data, 'scheduleBlocks')}
+              error={data.__errors?.scheduleBlocks}
             />
           </article>
         </section>

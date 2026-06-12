@@ -2718,6 +2718,96 @@ td {
   border-color: #d9af62;
 }
 
+.workflow-timeline {
+  display: grid;
+  gap: 0.85rem;
+  list-style: none;
+  margin: 0;
+  padding: 0.25rem 0 0;
+}
+
+.workflow-timeline li {
+  align-items: flex-start;
+  display: grid;
+  gap: 0.7rem;
+  grid-template-columns: 16px minmax(0, 1fr);
+}
+
+.timeline-dot {
+  background: #2f66d0;
+  border: 3px solid #dce8ff;
+  border-radius: 999px;
+  height: 14px;
+  margin-top: 0.25rem;
+  width: 14px;
+}
+
+.workflow-timeline strong {
+  color: #07152c;
+  display: block;
+  font-size: 0.9rem;
+}
+
+.workflow-timeline p {
+  color: #344152;
+  margin: 0.15rem 0;
+}
+
+.workflow-timeline small {
+  color: var(--hris-muted);
+  font-weight: 700;
+}
+
+.schedule-week-grid {
+  display: grid;
+  gap: 0.8rem;
+  grid-template-columns: repeat(7, minmax(150px, 1fr));
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+}
+
+.schedule-day-card {
+  background: #f8fafc;
+  border: 1px solid var(--hris-border);
+  border-radius: 8px;
+  display: grid;
+  gap: 0.65rem;
+  min-height: 190px;
+  padding: 0.75rem;
+}
+
+.schedule-day-card h3 {
+  color: #07152c;
+  font-size: 0.82rem;
+  margin: 0;
+}
+
+.schedule-block {
+  background: #ffffff;
+  border: 1px solid #dbe5ef;
+  border-left: 4px solid #2f66d0;
+  border-radius: 7px;
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.6rem;
+}
+
+.schedule-block.cancelled {
+  border-left-color: #9aa7b5;
+  opacity: 0.72;
+}
+
+.schedule-block strong,
+.schedule-block span,
+.schedule-block small {
+  display: block;
+}
+
+.schedule-block small {
+  color: var(--hris-muted);
+  line-height: 1.35;
+}
+
 .workflow-status-row {
   align-items: center;
   display: flex;

@@ -80,6 +80,7 @@ const endpoints = {
   workflowDefinitions: '/api/control-plane/workflow-definitions',
   securitySettings: '/api/control-plane/security-settings',
   employeeWorkflowRequests: '/api/workflows/employee-requests',
+  scheduleBlocks: '/api/schedules?limit=500',
 };
 
 async function getJson(path) {
@@ -173,6 +174,11 @@ const sectionEndpointKeys = {
     'workflowDefinitions',
     'securitySettings',
     'employeeWorkflowRequests',
+    'scheduleBlocks',
+    'workers',
+    'departments',
+    'positions',
+    'workforceLookups',
     'exports',
   ],
 };
@@ -329,6 +335,47 @@ export async function postPromotionSubmit(payload) {
 
 export async function postCompensationChangeSubmit(payload) {
   return postControlPlaneAction('/api/workflows/compensation-change/submit', payload);
+}
+
+export async function postRehireSubmit(payload) {
+  return postControlPlaneAction('/api/workflows/rehire/submit', payload);
+}
+
+export async function postLeaveOfAbsenceSubmit(payload) {
+  return postControlPlaneAction('/api/workflows/leave-of-absence/submit', payload);
+}
+
+export async function postLeaveReturn(payload) {
+  return postControlPlaneAction('/api/workflows/leave-of-absence/return', payload);
+}
+
+export async function getWorkflowTimeline(workflowId) {
+  return getJson(`/api/workflows/${encodeURIComponent(workflowId)}/timeline`);
+}
+
+export async function postScheduleBlockCreate(payload) {
+  return postWorkflowCommit('/api/schedules', payload);
+}
+
+export async function postScheduleBlockUpdate(scheduleId, payload) {
+  const response = await fetch(`${API_BASE_URL}${routedApiPath(`/api/schedules/${encodeURIComponent(scheduleId)}`)}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Confirm-Generation': 'true',
+      'X-User-Id': HRIS_USER_ID,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(detail || `${response.status} ${response.statusText}`);
+  }
+  return response.json();
+}
+
+export async function postScheduleBlockCancel(scheduleId, payload) {
+  return postWorkflowCommit(`/api/schedules/${encodeURIComponent(scheduleId)}/cancel`, payload);
 }
 
 export async function postWorkerTransferPreview(payload) {
