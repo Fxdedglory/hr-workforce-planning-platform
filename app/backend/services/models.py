@@ -1334,6 +1334,433 @@ class CertificationRenewalResult:
 
 
 @dataclass(frozen=True)
+class HeadcountPlanRequest:
+    """Request to create a Meridian headcount plan."""
+
+    plan_name: str
+    plan_period: str
+    fiscal_year: str
+    plan_start_date: str
+    plan_end_date: str
+    baseline_method: str
+    notes: str = ""
+    status: str = "Draft"
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class HeadcountPlanPreview:
+    """Dry-run response for creating a headcount plan."""
+
+    operation_id: str
+    status: str
+    request: HeadcountPlanRequest
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class HeadcountPlanResult:
+    """Result envelope for headcount planning mutations."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class HeadcountPlanLineUpdateRequest:
+    """Request to create or update a headcount plan line."""
+
+    department_id: str
+    q1_target: str
+    q2_target: str
+    q3_target: str
+    q4_target: str
+    justification: str = ""
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class HeadcountPlanSubmitRequest:
+    """Request to submit a headcount plan for approval."""
+
+    submission_notes: str = ""
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class HeadcountPlanApprovalRequest:
+    """Request to approve or reject a headcount plan."""
+
+    approver_role: str = ""
+    approval_notes: str = ""
+    rejection_reason: str = ""
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class LaborBudgetRequest:
+    """Request to create a Meridian labor budget."""
+
+    budget_name: str
+    fiscal_year: str
+    budget_period: str
+    import_from_headcount_plan: bool = False
+    headcount_plan_id: str | None = None
+    notes: str = ""
+    status: str = "Draft"
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class LaborBudgetPreview:
+    """Dry-run response for creating a labor budget."""
+
+    operation_id: str
+    status: str
+    request: LaborBudgetRequest
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class LaborBudgetResult:
+    """Result envelope for labor budget mutations."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class LaborBudgetLineUpdateRequest:
+    """Request to create or update a labor budget line."""
+
+    department_id: str
+    salaries_budget: str
+    benefits_budget: str
+    overtime_budget: str
+    contractor_budget: str
+    total_budget: str
+    revision_reason: str = ""
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class LaborBudgetSubmitRequest:
+    """Request to submit a labor budget for approval."""
+
+    submission_notes: str = ""
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class LaborBudgetApprovalRequest:
+    """Request to approve or reject a labor budget."""
+
+    approver_role: str = ""
+    approval_notes: str = ""
+    rejection_reason: str = ""
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class ForecastScenarioRequest:
+    """Request to create a Meridian forecast scenario."""
+
+    scenario_name: str
+    description: str
+    base_period: str
+    headcount_growth_assumption: str
+    compensation_inflation_assumption: str
+    benefits_cost_inflation_assumption: str
+    attrition_rate_assumption: str
+    new_hire_ramp_months: str
+    status: str = "Draft"
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class ForecastScenarioPreview:
+    """Dry-run response for forecast scenario creation."""
+
+    operation_id: str
+    status: str
+    request: ForecastScenarioRequest
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ForecastScenarioResult:
+    """Result envelope for forecast scenario mutations."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ForecastScenarioCompareRequest:
+    """Request to compare forecast scenarios."""
+
+    scenario_ids: tuple[str, ...] | list[str]
+    base_scenario_id: str = ""
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class ForecastScenarioPromoteRequest:
+    """Request to promote a forecast scenario into a draft labor budget."""
+
+    budget_name: str = ""
+    fiscal_year: str = ""
+    budget_period: str = "Annual"
+    notes: str = ""
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class PlanVsActualReportRequest:
+    """Request to calculate a Plan vs Actual report."""
+
+    report_period_start: str
+    report_period_end: str
+    departments: tuple[str, ...] | list[str] = ()
+    group_by: str = "Department"
+    include_headcount: bool = True
+    include_compensation: bool = True
+    include_benefits: bool = False
+    include_overtime: bool = False
+    format: str = "JSON"
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
+class PlanVsActualReportResult:
+    """Result envelope for a calculated Plan vs Actual report."""
+
+    operation_id: str
+    status: str
+    warnings: tuple[str, ...] = ()
+    affected_entities: tuple[AffectedEntityRef, ...] = ()
+    before_refs: tuple[AffectedEntityRef, ...] = ()
+    after_refs: tuple[AffectedEntityRef, ...] = ()
+    audit_ref: AffectedEntityRef | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class PlanVsActualExportRequest:
+    """Request to record a Plan vs Actual export request."""
+
+    report_period_start: str
+    report_period_end: str
+    departments: tuple[str, ...] | list[str] = ()
+    group_by: str = "Department"
+    include_headcount: bool = True
+    include_compensation: bool = True
+    include_benefits: bool = False
+    include_overtime: bool = False
+    format: str = "CSV"
+    trigger: OperationTrigger = "human_admin"
+    source: str = "api"
+    request_id: str | None = None
+    actor_label: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def operation_context(self) -> OperationContext:
+        return OperationContext(
+            trigger=self.trigger,
+            request_id=self.request_id,
+            actor_label=self.actor_label,
+            source=self.source,
+            metadata=self.metadata,
+        )
+
+
+@dataclass(frozen=True)
 class TimecardSubmitRequest:
     """Request to submit a timecard for approval."""
 

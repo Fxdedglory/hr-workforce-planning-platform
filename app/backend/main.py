@@ -38,6 +38,23 @@ from .services import (
     EnrollmentPeriodPreview,
     EnrollmentPeriodRequest,
     EnrollmentPeriodResult,
+    ForecastScenarioCompareRequest,
+    ForecastScenarioPreview,
+    ForecastScenarioPromoteRequest,
+    ForecastScenarioRequest,
+    ForecastScenarioResult,
+    HeadcountPlanApprovalRequest,
+    HeadcountPlanLineUpdateRequest,
+    HeadcountPlanPreview,
+    HeadcountPlanRequest,
+    HeadcountPlanResult,
+    HeadcountPlanSubmitRequest,
+    LaborBudgetApprovalRequest,
+    LaborBudgetLineUpdateRequest,
+    LaborBudgetPreview,
+    LaborBudgetRequest,
+    LaborBudgetResult,
+    LaborBudgetSubmitRequest,
     OperationContext,
     OnboardingTaskCompleteRequest,
     OnboardingTaskReminderRequest,
@@ -51,6 +68,10 @@ from .services import (
     PayrollRunRequest,
     PayrollRunResult,
     PayrollWorkflowService,
+    PlanVsActualExportRequest,
+    PlanVsActualReportRequest,
+    PlanVsActualReportResult,
+    PlanningWorkflowService,
     CertificationRenewalRequest,
     CertificationRenewalResult,
     EmployeeCertificationPreview,
@@ -289,6 +310,10 @@ def _payroll_workflow_service() -> PayrollWorkflowService:
 
 def _training_workflow_service() -> TrainingWorkflowService:
     return TrainingWorkflowService(WorkforceCsvRepository(settings.data_root))
+
+
+def _planning_workflow_service() -> PlanningWorkflowService:
+    return PlanningWorkflowService(WorkforceCsvRepository(settings.data_root))
 
 
 def _position_staffing_preview_payload(preview: PositionStaffingPreview) -> dict[str, Any]:
@@ -685,6 +710,43 @@ def _training_workflow_payload(
         | EmployeeCertificationPreview
         | EmployeeCertificationResult
         | CertificationRenewalResult
+    ),
+    *,
+    default_operation_type: str,
+) -> dict[str, Any]:
+    payload = {
+        "operation_id": result.operation_id,
+        "operation_type": result.metadata.get("operation_type", default_operation_type),
+        "status": result.status,
+        "can_commit": bool(result.metadata.get("can_commit")),
+        "blocking_errors": result.metadata.get("blocking_errors", []),
+        "warnings": list(result.warnings),
+        "affected_entities": [asdict(ref) for ref in result.affected_entities],
+        "before_refs": [asdict(ref) for ref in result.before_refs],
+        "after_refs": [asdict(ref) for ref in result.after_refs],
+        "audit_metadata_ref": asdict(result.audit_ref) if getattr(result, "audit_ref", None) else None,
+        "audit_metadata_path": result.metadata.get("audit_metadata_path"),
+        "audit_event_type": result.metadata.get("audit_event_type"),
+        "validation_status": result.metadata.get("validation_status", "not_run"),
+    }
+    request = getattr(result, "request", None)
+    if request is not None:
+        payload["request"] = asdict(request)
+    for key, value in result.metadata.items():
+        if key not in payload:
+            payload[key] = value
+    return payload
+
+
+def _planning_workflow_payload(
+    result: (
+        HeadcountPlanPreview
+        | HeadcountPlanResult
+        | LaborBudgetPreview
+        | LaborBudgetResult
+        | ForecastScenarioPreview
+        | ForecastScenarioResult
+        | PlanVsActualReportResult
     ),
     *,
     default_operation_type: str,
@@ -1564,6 +1626,247 @@ def training_certification_renew(
     result = _training_workflow_service().renew_certification(certification_id, request)
     _invalidate_dashboard_summary_cache()
     return _training_workflow_payload(result, default_operation_type="employee_certification_renewed")
+
+
+@app.get("/api/planning/headcount-plans")
+def planning_headcount_plans(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _planning_workflow_service().list_headcount_plans(limit=limit, offset=offset)
+
+
+@app.get("/api/planning/headcount-plan-lines")
+def planning_headcount_plan_lines(
+    plan_id: str | None = Query(default=None),
+    limit: int = Query(500, ge=1, le=2000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _planning_workflow_service().list_headcount_plan_lines(plan_id=plan_id, limit=limit, offset=offset)
+
+
+@app.post("/api/planning/headcount-plans/preview")
+def planning_headcount_plan_preview(request: HeadcountPlanRequest) -> dict[str, Any]:
+    preview = _planning_workflow_service().preview_headcount_plan(request)
+    return _planning_workflow_payload(preview, default_operation_type="headcount_plan_created")
+
+
+@app.post("/api/planning/headcount-plans/commit")
+def planning_headcount_plan_commit(
+    request: HeadcountPlanRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _planning_workflow_service().commit_headcount_plan(request)
+    _invalidate_dashboard_summary_cache()
+    return _planning_workflow_payload(result, default_operation_type="headcount_plan_created")
+
+
+@app.post("/api/planning/headcount-plans/{plan_id}/line-update")
+def planning_headcount_plan_line_update(
+    plan_id: str,
+    request: HeadcountPlanLineUpdateRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _planning_workflow_service().update_headcount_plan_line(plan_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _planning_workflow_payload(result, default_operation_type="headcount_plan_line_updated")
+
+
+@app.post("/api/planning/headcount-plans/{plan_id}/submit")
+def planning_headcount_plan_submit(
+    plan_id: str,
+    request: HeadcountPlanSubmitRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _planning_workflow_service().submit_headcount_plan(plan_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _planning_workflow_payload(result, default_operation_type="headcount_plan_submitted")
+
+
+@app.post("/api/planning/headcount-plans/{plan_id}/approve")
+def planning_headcount_plan_approve(
+    plan_id: str,
+    request: HeadcountPlanApprovalRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _planning_workflow_service().approve_headcount_plan(plan_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _planning_workflow_payload(result, default_operation_type="headcount_plan_approved")
+
+
+@app.post("/api/planning/headcount-plans/{plan_id}/reject")
+def planning_headcount_plan_reject(
+    plan_id: str,
+    request: HeadcountPlanApprovalRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _planning_workflow_service().reject_headcount_plan(plan_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _planning_workflow_payload(result, default_operation_type="headcount_plan_rejected")
+
+
+@app.get("/api/planning/labor-budgets")
+def planning_labor_budgets(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _planning_workflow_service().list_labor_budgets(limit=limit, offset=offset)
+
+
+@app.get("/api/planning/labor-budget-lines")
+def planning_labor_budget_lines(
+    budget_id: str | None = Query(default=None),
+    limit: int = Query(500, ge=1, le=2000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _planning_workflow_service().list_labor_budget_lines(budget_id=budget_id, limit=limit, offset=offset)
+
+
+@app.post("/api/planning/labor-budgets/preview")
+def planning_labor_budget_preview(request: LaborBudgetRequest) -> dict[str, Any]:
+    preview = _planning_workflow_service().preview_labor_budget(request)
+    return _planning_workflow_payload(preview, default_operation_type="labor_budget_created")
+
+
+@app.post("/api/planning/labor-budgets/commit")
+def planning_labor_budget_commit(
+    request: LaborBudgetRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _planning_workflow_service().commit_labor_budget(request)
+    _invalidate_dashboard_summary_cache()
+    return _planning_workflow_payload(result, default_operation_type="labor_budget_created")
+
+
+@app.post("/api/planning/labor-budgets/{budget_id}/line-update")
+def planning_labor_budget_line_update(
+    budget_id: str,
+    request: LaborBudgetLineUpdateRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _planning_workflow_service().update_labor_budget_line(budget_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _planning_workflow_payload(result, default_operation_type="labor_budget_line_updated")
+
+
+@app.post("/api/planning/labor-budgets/{budget_id}/submit")
+def planning_labor_budget_submit(
+    budget_id: str,
+    request: LaborBudgetSubmitRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _planning_workflow_service().submit_labor_budget(budget_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _planning_workflow_payload(result, default_operation_type="labor_budget_submitted")
+
+
+@app.post("/api/planning/labor-budgets/{budget_id}/approve")
+def planning_labor_budget_approve(
+    budget_id: str,
+    request: LaborBudgetApprovalRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _planning_workflow_service().approve_labor_budget(budget_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _planning_workflow_payload(result, default_operation_type="labor_budget_approved")
+
+
+@app.post("/api/planning/labor-budgets/{budget_id}/reject")
+def planning_labor_budget_reject(
+    budget_id: str,
+    request: LaborBudgetApprovalRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _planning_workflow_service().reject_labor_budget(budget_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _planning_workflow_payload(result, default_operation_type="labor_budget_rejected")
+
+
+@app.get("/api/planning/forecast-scenarios")
+def planning_forecast_scenarios(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _planning_workflow_service().list_forecast_scenarios(limit=limit, offset=offset)
+
+
+@app.get("/api/planning/forecast-outputs")
+def planning_forecast_outputs(
+    scenario_id: str | None = Query(default=None),
+    limit: int = Query(500, ge=1, le=2000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _planning_workflow_service().list_forecast_outputs(scenario_id=scenario_id, limit=limit, offset=offset)
+
+
+@app.post("/api/planning/forecast-scenarios/preview")
+def planning_forecast_scenario_preview(request: ForecastScenarioRequest) -> dict[str, Any]:
+    preview = _planning_workflow_service().preview_forecast_scenario(request)
+    return _planning_workflow_payload(preview, default_operation_type="forecast_scenario_created")
+
+
+@app.post("/api/planning/forecast-scenarios/commit")
+def planning_forecast_scenario_commit(
+    request: ForecastScenarioRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _planning_workflow_service().commit_forecast_scenario(request)
+    _invalidate_dashboard_summary_cache()
+    return _planning_workflow_payload(result, default_operation_type="forecast_scenario_created")
+
+
+@app.post("/api/planning/forecast-scenarios/compare")
+def planning_forecast_scenario_compare(request: ForecastScenarioCompareRequest) -> dict[str, Any]:
+    result = _planning_workflow_service().compare_forecast_scenarios(request)
+    return _planning_workflow_payload(result, default_operation_type="forecast_scenarios_compared")
+
+
+@app.post("/api/planning/forecast-scenarios/{scenario_id}/promote-to-budget")
+def planning_forecast_scenario_promote(
+    scenario_id: str,
+    request: ForecastScenarioPromoteRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _planning_workflow_service().promote_forecast_scenario(scenario_id, request)
+    _invalidate_dashboard_summary_cache()
+    return _planning_workflow_payload(result, default_operation_type="forecast_scenario_promoted_to_budget")
+
+
+@app.post("/api/planning/plan-vs-actual/report")
+def planning_plan_vs_actual_report(request: PlanVsActualReportRequest) -> dict[str, Any]:
+    result = _planning_workflow_service().run_plan_vs_actual_report(request)
+    return _planning_workflow_payload(result, default_operation_type="plan_vs_actual_report_generated")
+
+
+@app.post("/api/planning/plan-vs-actual/export")
+def planning_plan_vs_actual_export(
+    request: PlanVsActualExportRequest,
+    x_confirm_generation: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_confirmation(x_confirm_generation)
+    result = _planning_workflow_service().export_plan_vs_actual_report(request)
+    _invalidate_dashboard_summary_cache()
+    return _planning_workflow_payload(result, default_operation_type="plan_vs_actual_exported")
+
+
+@app.get("/api/planning/report-requests")
+def planning_report_requests(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    return _planning_workflow_service().list_planning_report_requests(limit=limit, offset=offset)
 
 
 @app.get("/api/time/timecards")

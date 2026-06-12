@@ -53,6 +53,13 @@ WORKFORCE_TABLES = frozenset(
         "employee_certifications",
         "adp_training_records",
         "adp_compliance_certifications",
+        "headcount_plans",
+        "headcount_plan_lines",
+        "labor_budgets",
+        "labor_budget_lines",
+        "forecast_scenarios",
+        "forecast_outputs",
+        "planning_report_requests",
     }
 )
 
@@ -185,6 +192,21 @@ class WorkforceCsvRepository:
 
     def find_adp_compliance_certification(self, certification_id: str) -> dict[str, str] | None:
         return self._find_by_id("adp_compliance_certifications", "compliance_certification_id", certification_id)
+
+    def find_headcount_plan(self, plan_id: str) -> dict[str, str] | None:
+        return self._find_by_id("headcount_plans", "plan_id", plan_id)
+
+    def find_headcount_plan_line(self, line_id: str) -> dict[str, str] | None:
+        return self._find_by_id("headcount_plan_lines", "line_id", line_id)
+
+    def find_labor_budget(self, budget_id: str) -> dict[str, str] | None:
+        return self._find_by_id("labor_budgets", "budget_id", budget_id)
+
+    def find_labor_budget_line(self, line_id: str) -> dict[str, str] | None:
+        return self._find_by_id("labor_budget_lines", "line_id", line_id)
+
+    def find_forecast_scenario(self, scenario_id: str) -> dict[str, str] | None:
+        return self._find_by_id("forecast_scenarios", "scenario_id", scenario_id)
 
     def find_pto_balance_by_worker(self, worker_id: str) -> dict[str, str] | None:
         for row in self.read_rows("adp_pto_balances"):
@@ -458,6 +480,30 @@ class WorkforceCsvRepository:
                 return row
         return None
 
+    def find_duplicate_headcount_plan(self, *, plan_name: str, fiscal_year: str) -> dict[str, str] | None:
+        target = (self._normalized_key(plan_name), str(fiscal_year or "").strip())
+        for row in self.read_rows("headcount_plans"):
+            candidate = (self._normalized_key(row.get("plan_name")), str(row.get("fiscal_year") or "").strip())
+            if candidate == target and self._normalized_key(row.get("record_status", "active")) == "active":
+                return row
+        return None
+
+    def find_duplicate_labor_budget(self, *, budget_name: str, fiscal_year: str) -> dict[str, str] | None:
+        target = (self._normalized_key(budget_name), str(fiscal_year or "").strip())
+        for row in self.read_rows("labor_budgets"):
+            candidate = (self._normalized_key(row.get("budget_name")), str(row.get("fiscal_year") or "").strip())
+            if candidate == target and self._normalized_key(row.get("record_status", "active")) == "active":
+                return row
+        return None
+
+    def find_duplicate_forecast_scenario(self, *, scenario_name: str, base_period: str) -> dict[str, str] | None:
+        target = (self._normalized_key(scenario_name), str(base_period or "").strip())
+        for row in self.read_rows("forecast_scenarios"):
+            candidate = (self._normalized_key(row.get("scenario_name")), str(row.get("base_period") or "").strip())
+            if candidate == target and self._normalized_key(row.get("record_status", "active")) == "active":
+                return row
+        return None
+
     def generate_next_worker_id(self) -> str:
         return self._next_prefixed_id("adp_workers", "worker_id", "WKR", 5)
 
@@ -560,6 +606,27 @@ class WorkforceCsvRepository:
 
     def generate_next_employee_certification_id(self) -> str:
         return self._next_prefixed_id("employee_certifications", "certification_id", "ECERT", 6)
+
+    def generate_next_headcount_plan_id(self) -> str:
+        return self._next_prefixed_id("headcount_plans", "plan_id", "HPLAN", 6)
+
+    def generate_next_headcount_plan_line_id(self) -> str:
+        return self._next_prefixed_id("headcount_plan_lines", "line_id", "HPL", 6)
+
+    def generate_next_labor_budget_id(self) -> str:
+        return self._next_prefixed_id("labor_budgets", "budget_id", "LBUD", 6)
+
+    def generate_next_labor_budget_line_id(self) -> str:
+        return self._next_prefixed_id("labor_budget_lines", "line_id", "LBL", 6)
+
+    def generate_next_forecast_scenario_id(self) -> str:
+        return self._next_prefixed_id("forecast_scenarios", "scenario_id", "FSC", 6)
+
+    def generate_next_forecast_output_id(self) -> str:
+        return self._next_prefixed_id("forecast_outputs", "output_id", "FOUT", 6)
+
+    def generate_next_planning_report_request_id(self) -> str:
+        return self._next_prefixed_id("planning_report_requests", "report_request_id", "PRR", 6)
 
     def read_workforce_operation_audits(self) -> list[dict[str, Any]]:
         if not self.audit_path.exists():

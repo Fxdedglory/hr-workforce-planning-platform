@@ -13,6 +13,16 @@ import {
   postEnrollmentPeriodCommit,
   postEnrollmentPeriodPreview,
   postGenerationAction,
+  postForecastScenarioCommit,
+  postForecastScenarioCompare,
+  postForecastScenarioPreview,
+  postForecastScenarioPromote,
+  postHeadcountPlanApprove,
+  postHeadcountPlanCommit,
+  postHeadcountPlanLineUpdate,
+  postHeadcountPlanPreview,
+  postHeadcountPlanReject,
+  postHeadcountPlanSubmit,
   postLifeEventApprove,
   postLifeEventCommit,
   postLifeEventDeny,
@@ -38,6 +48,14 @@ import {
   postPayrollRunProcess,
   postPayrollRunReject,
   postPayrollRunSubmit,
+  postLaborBudgetApprove,
+  postLaborBudgetCommit,
+  postLaborBudgetLineUpdate,
+  postLaborBudgetPreview,
+  postLaborBudgetReject,
+  postLaborBudgetSubmit,
+  postPlanVsActualExport,
+  postPlanVsActualReport,
   postScheduleAssignmentCommit,
   postTalentCandidateAdvance,
   postTalentCandidateCommit,
@@ -1605,6 +1623,160 @@ function createDefaultTrainingState(mode = 'course', data = {}, context = {}) {
   };
 }
 
+function nextFiscalYear() {
+  return String(new Date().getFullYear() + 1);
+}
+
+function createDefaultPlanningForm(mode = 'headcountPlan', data = {}, context = {}) {
+  const fiscalYear = nextFiscalYear();
+  const headcountPlans = rowsOf(data.headcountPlans);
+  const headcountLines = rowsOf(data.headcountPlanLines);
+  const laborBudgets = rowsOf(data.laborBudgets);
+  const laborLines = rowsOf(data.laborBudgetLines);
+  const forecastScenarios = [
+    ...rowsOf(data.forecastWorkflowScenarios).filter((row) => normalizeText(row.source_kind) !== 'generated'),
+    ...rowsOf(data.scenarios).map((row) => ({ ...row, status: row.scenario_status || row.status, source_kind: 'generated' })),
+  ];
+  const departments = rowsOf(data.departments);
+  const plan = context.plan || context.row || headcountPlans[0] || {};
+  const planLine = context.line || headcountLines.find((line) => line.plan_id === plan.plan_id) || {};
+  const budget = context.budget || context.row || laborBudgets[0] || {};
+  const budgetLine = context.line || laborLines.find((line) => line.budget_id === budget.budget_id) || {};
+  const scenario = context.scenario || context.row || forecastScenarios[0] || {};
+  if (mode === 'headcountPlan') {
+    return {
+      plan_name: `FY${fiscalYear.slice(-2)} Workforce Plan`,
+      plan_period: 'Annual',
+      fiscal_year: fiscalYear,
+      plan_start_date: `${fiscalYear}-01-01`,
+      plan_end_date: `${fiscalYear}-12-31`,
+      baseline_method: 'Current Headcount',
+      notes: '',
+      status: 'Draft',
+    };
+  }
+  if (mode === 'headcountLine') {
+    return {
+      plan_id: plan.plan_id || context.plan_id || '',
+      department_id: planLine.department_id || context.department_id || departments[0]?.department_id || '',
+      q1_target: planLine.q1_target || planLine.baseline_headcount || '0',
+      q2_target: planLine.q2_target || planLine.baseline_headcount || '0',
+      q3_target: planLine.q3_target || planLine.baseline_headcount || '0',
+      q4_target: planLine.q4_target || planLine.baseline_headcount || '0',
+      justification: planLine.justification || '',
+    };
+  }
+  if (mode === 'headcountSubmit') {
+    return {
+      plan_id: plan.plan_id || context.plan_id || '',
+      submission_notes: '',
+    };
+  }
+  if (mode === 'headcountApprove' || mode === 'headcountReject') {
+    return {
+      plan_id: plan.plan_id || context.plan_id || '',
+      approver_role: 'Finance Director',
+      approval_notes: '',
+      rejection_reason: '',
+    };
+  }
+  if (mode === 'laborBudget') {
+    return {
+      budget_name: `FY${fiscalYear.slice(-2)} Labor Budget`,
+      fiscal_year: fiscalYear,
+      budget_period: 'Annual',
+      import_from_headcount_plan: Boolean(headcountPlans[0]?.plan_id),
+      headcount_plan_id: headcountPlans[0]?.plan_id || '',
+      notes: '',
+      status: 'Draft',
+    };
+  }
+  if (mode === 'laborLine') {
+    return {
+      budget_id: budget.budget_id || context.budget_id || '',
+      department_id: budgetLine.department_id || context.department_id || departments[0]?.department_id || '',
+      salaries_budget: budgetLine.salaries_budget || '0.00',
+      benefits_budget: budgetLine.benefits_budget || '0.00',
+      overtime_budget: budgetLine.overtime_budget || '0.00',
+      contractor_budget: budgetLine.contractor_budget || '0.00',
+      total_budget: budgetLine.total_budget || '0.00',
+      revision_reason: budgetLine.revision_reason || '',
+    };
+  }
+  if (mode === 'laborSubmit') {
+    return {
+      budget_id: budget.budget_id || context.budget_id || '',
+      submission_notes: '',
+    };
+  }
+  if (mode === 'laborApprove' || mode === 'laborReject') {
+    return {
+      budget_id: budget.budget_id || context.budget_id || '',
+      approver_role: 'Finance Director',
+      approval_notes: '',
+      rejection_reason: '',
+    };
+  }
+  if (mode === 'forecastScenario') {
+    return {
+      scenario_name: `FY${fiscalYear.slice(-2)} Growth Case`,
+      description: '',
+      base_period: `PER-${new Date().getFullYear()}-01`,
+      headcount_growth_assumption: '0.0500',
+      compensation_inflation_assumption: '0.0400',
+      benefits_cost_inflation_assumption: '0.0300',
+      attrition_rate_assumption: '0.0200',
+      new_hire_ramp_months: '3',
+      status: 'Calculated',
+    };
+  }
+  if (mode === 'forecastCompare') {
+    const ids = forecastScenarios.slice(0, 2).map((row) => row.scenario_id).filter(Boolean);
+    return {
+      scenario_ids: ids,
+      base_scenario_id: ids[0] || '',
+    };
+  }
+  if (mode === 'forecastPromote') {
+    return {
+      scenario_id: scenario.scenario_id || context.scenario_id || '',
+      budget_name: scenario.scenario_name ? `${scenario.scenario_name} Budget` : `FY${fiscalYear.slice(-2)} Scenario Budget`,
+      fiscal_year: fiscalYear,
+      budget_period: 'Annual',
+      notes: '',
+    };
+  }
+  if (mode === 'planActualReport' || mode === 'planActualExport') {
+    return {
+      report_period_start: `${new Date().getFullYear()}-01-01`,
+      report_period_end: `${new Date().getFullYear()}-12-31`,
+      departments: [],
+      group_by: 'Department',
+      include_headcount: true,
+      include_compensation: true,
+      include_benefits: false,
+      include_overtime: false,
+      format: mode === 'planActualExport' ? 'CSV' : 'JSON',
+    };
+  }
+  return {};
+}
+
+function createDefaultPlanningState(mode = 'headcountPlan', data = {}, context = {}) {
+  return {
+    isOpen: false,
+    mode,
+    row: context.row || context.plan || context.budget || context.scenario || context.line || null,
+    form: createDefaultPlanningForm(mode, data, context),
+    preview: null,
+    result: null,
+    message: '',
+    error: '',
+    isPreviewing: false,
+    isCommitting: false,
+  };
+}
+
 function makePtoAbsenceRequestPayload(form) {
   return {
     worker_id: form.worker_id,
@@ -1786,6 +1958,190 @@ function trainingOperationMatchesMode(mode, operationType) {
     certification: 'employee_certification_recorded',
     renewal: 'employee_certification_renewed',
   };
+  return expectedByMode[mode] === operationType;
+}
+
+function makeHeadcountPlanPayload(form) {
+  return {
+    plan_name: form.plan_name,
+    plan_period: form.plan_period,
+    fiscal_year: form.fiscal_year,
+    plan_start_date: form.plan_start_date,
+    plan_end_date: form.plan_end_date,
+    baseline_method: form.baseline_method,
+    notes: form.notes,
+    status: form.status,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeHeadcountLinePayload(form) {
+  return {
+    department_id: form.department_id,
+    q1_target: form.q1_target,
+    q2_target: form.q2_target,
+    q3_target: form.q3_target,
+    q4_target: form.q4_target,
+    justification: form.justification,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeHeadcountSubmitPayload(form) {
+  return {
+    submission_notes: form.submission_notes,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeHeadcountApprovalPayload(form) {
+  return {
+    approver_role: form.approver_role,
+    approval_notes: form.approval_notes,
+    rejection_reason: form.rejection_reason,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeLaborBudgetPayload(form) {
+  return {
+    budget_name: form.budget_name,
+    fiscal_year: form.fiscal_year,
+    budget_period: form.budget_period,
+    import_from_headcount_plan: Boolean(form.import_from_headcount_plan),
+    headcount_plan_id: form.import_from_headcount_plan ? form.headcount_plan_id : null,
+    notes: form.notes,
+    status: form.status,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeLaborLinePayload(form) {
+  return {
+    department_id: form.department_id,
+    salaries_budget: form.salaries_budget,
+    benefits_budget: form.benefits_budget,
+    overtime_budget: form.overtime_budget,
+    contractor_budget: form.contractor_budget,
+    total_budget: form.total_budget,
+    revision_reason: form.revision_reason,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeLaborSubmitPayload(form) {
+  return {
+    submission_notes: form.submission_notes,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeLaborApprovalPayload(form) {
+  return {
+    approver_role: form.approver_role,
+    approval_notes: form.approval_notes,
+    rejection_reason: form.rejection_reason,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeForecastScenarioPayload(form) {
+  return {
+    scenario_name: form.scenario_name,
+    description: form.description,
+    base_period: form.base_period,
+    headcount_growth_assumption: form.headcount_growth_assumption,
+    compensation_inflation_assumption: form.compensation_inflation_assumption,
+    benefits_cost_inflation_assumption: form.benefits_cost_inflation_assumption,
+    attrition_rate_assumption: form.attrition_rate_assumption,
+    new_hire_ramp_months: form.new_hire_ramp_months,
+    status: form.status,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeForecastComparePayload(form) {
+  return {
+    scenario_ids: Array.isArray(form.scenario_ids)
+      ? form.scenario_ids
+      : String(form.scenario_ids || '').split(',').map((item) => item.trim()).filter(Boolean),
+    base_scenario_id: form.base_scenario_id,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makeForecastPromotePayload(form) {
+  return {
+    budget_name: form.budget_name,
+    fiscal_year: form.fiscal_year,
+    budget_period: form.budget_period,
+    notes: form.notes,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function makePlanActualPayload(form) {
+  return {
+    report_period_start: form.report_period_start,
+    report_period_end: form.report_period_end,
+    departments: Array.isArray(form.departments)
+      ? form.departments
+      : String(form.departments || '').split(',').map((item) => item.trim()).filter(Boolean),
+    group_by: form.group_by,
+    include_headcount: Boolean(form.include_headcount),
+    include_compensation: Boolean(form.include_compensation),
+    include_benefits: Boolean(form.include_benefits),
+    include_overtime: Boolean(form.include_overtime),
+    format: form.format,
+    trigger: 'human_admin',
+    source: 'frontend',
+    actor_label: 'local reviewer',
+  };
+}
+
+function planningOperationMatchesMode(mode, operationType) {
+  const expectedByMode = {
+    headcountPlan: 'headcount_plan_created',
+    headcountLine: 'headcount_plan_line_updated',
+    headcountSubmit: 'headcount_plan_submitted',
+    headcountApprove: 'headcount_plan_approved_finance',
+    headcountReject: 'headcount_plan_rejected',
+    laborBudget: 'labor_budget_created',
+    laborLine: 'labor_budget_line_updated',
+    laborSubmit: 'labor_budget_submitted',
+    laborApprove: 'labor_budget_approved',
+    laborReject: 'labor_budget_rejected',
+    forecastScenario: 'forecast_scenario_created',
+    forecastCompare: 'forecast_scenarios_compared',
+    forecastPromote: 'forecast_scenario_promoted_to_budget',
+    planActualReport: 'plan_vs_actual_report_generated',
+    planActualExport: 'plan_vs_actual_exported',
+  };
+  if (mode === 'headcountApprove') {
+    return ['headcount_plan_approved_finance', 'headcount_plan_approved_hr'].includes(operationType);
+  }
   return expectedByMode[mode] === operationType;
 }
 
@@ -4572,6 +4928,361 @@ function TrainingWorkflowModal({ state, data, readiness, onClose, onFieldChange,
   );
 }
 
+function PlanningWorkflowModal({ state, data, readiness, onClose, onFieldChange, onPreview, onCommit }) {
+  if (!state.isOpen) return null;
+  const mode = state.mode;
+  const form = state.form || {};
+  const row = state.row || {};
+  const activePreview = planningOperationMatchesMode(mode, state.preview?.operation_type) ? state.preview : null;
+  const activeResult = planningOperationMatchesMode(mode, state.result?.operation_type) ? state.result : null;
+  const isCompleted = activeResult?.status === 'completed';
+  const activeMessage = state.result && !activeResult ? '' : state.message;
+  const usesPreview = ['headcountPlan', 'laborBudget', 'forecastScenario'].includes(mode);
+  const canPreview = usesPreview && !state.isPreviewing && !state.isCommitting && !isCompleted && !readiness?.isOffline && !readiness?.isLoading;
+  const needsTarget = ['headcountLine', 'headcountSubmit', 'headcountApprove', 'headcountReject'].includes(mode)
+    ? Boolean(form.plan_id)
+    : true;
+  const needsBudget = ['laborLine', 'laborSubmit', 'laborApprove', 'laborReject'].includes(mode)
+    ? Boolean(form.budget_id)
+    : true;
+  const needsScenario = mode === 'forecastPromote' ? Boolean(form.scenario_id) : true;
+  const canCommit = !state.isCommitting
+    && !isCompleted
+    && !readiness?.isOffline
+    && !readiness?.isLoading
+    && needsTarget
+    && needsBudget
+    && needsScenario
+    && (usesPreview ? activePreview?.can_commit : true);
+  const departments = rowsOf(data.departments);
+  const headcountPlans = rowsOf(data.headcountPlans);
+  const headcountLines = rowsOf(data.headcountPlanLines);
+  const laborBudgets = rowsOf(data.laborBudgets);
+  const laborLines = rowsOf(data.laborBudgetLines);
+  const forecastScenarios = [
+    ...rowsOf(data.forecastWorkflowScenarios).filter((scenario) => normalizeText(scenario.source_kind) !== 'generated'),
+    ...rowsOf(data.scenarios).map((scenario) => ({ ...scenario, status: scenario.scenario_status || scenario.status, source_kind: 'generated' })),
+  ];
+  const titleByMode = {
+    headcountPlan: 'Create Headcount Plan',
+    headcountLine: 'Edit Plan Line',
+    headcountSubmit: 'Submit Headcount Plan',
+    headcountApprove: 'Approve Headcount Plan',
+    headcountReject: 'Reject Headcount Plan',
+    laborBudget: 'Create Labor Budget',
+    laborLine: 'Update Budget Line',
+    laborSubmit: 'Submit Labor Budget',
+    laborApprove: 'Approve Labor Budget',
+    laborReject: 'Reject Labor Budget',
+    forecastScenario: 'Create Forecast Scenario',
+    forecastCompare: 'Compare Forecast Scenarios',
+    forecastPromote: 'Promote Scenario to Budget',
+    planActualReport: 'Run Variance Report',
+    planActualExport: 'Export Variance Report',
+  };
+  const metaByMode = {
+    headcountPlan: 'writes headcount_plans and headcount_plan_lines',
+    headcountLine: 'updates a headcount_plan_lines row',
+    headcountSubmit: 'moves plan into approval flow',
+    headcountApprove: 'records finance or HR approval',
+    headcountReject: 'records rejected approval state',
+    laborBudget: 'writes labor_budgets and labor_budget_lines',
+    laborLine: 'updates a labor_budget_lines row',
+    laborSubmit: 'moves budget into finance approval',
+    laborApprove: 'records finance approval',
+    laborReject: 'records rejected finance state',
+    forecastScenario: 'writes forecast_scenarios and forecast_outputs',
+    forecastCompare: 'read-only comparison of selected scenarios',
+    forecastPromote: 'creates a draft labor budget from forecast outputs',
+    planActualReport: 'read-only variance calculation with audit metadata',
+    planActualExport: 'records planning_report_requests export metadata',
+  };
+  const blockingErrors = activePreview?.blocking_errors || activeResult?.blocking_errors || [];
+  const warnings = activePreview?.warnings || activeResult?.warnings || [];
+  const resultId = activeResult?.plan_id
+    || activeResult?.budget_id
+    || activeResult?.scenario_id
+    || activeResult?.report_request_id
+    || activePreview?.plan_id
+    || activePreview?.budget_id
+    || activePreview?.scenario_id
+    || activeResult?.operation_id;
+
+  function renderInput(field, label, options = {}) {
+    const className = options.wide ? 'wide' : '';
+    if (options.checkbox) {
+      return (
+        <label className="checkbox-field" key={field}>
+          <input type="checkbox" checked={Boolean(form[field])} onChange={(event) => onFieldChange(field, event.target.checked)} />
+          <span>{label}</span>
+        </label>
+      );
+    }
+    if (options.type === 'textarea') {
+      return (
+        <label className={className} key={field}>
+          <span>{label}</span>
+          <textarea value={form[field] || ''} onChange={(event) => onFieldChange(field, event.target.value)} rows={options.rows || 3} />
+          {options.note && <small>{options.note}</small>}
+        </label>
+      );
+    }
+    if (options.type === 'multiselect') {
+      const selected = Array.isArray(form[field]) ? form[field] : String(form[field] || '').split(',').filter(Boolean);
+      return (
+        <label className={className} key={field}>
+          <span>{label}</span>
+          <select
+            multiple
+            value={selected}
+            onChange={(event) => onFieldChange(field, Array.from(event.target.selectedOptions).map((option) => option.value))}
+          >
+            {(options.values || []).map((option) => (
+              <option value={option.value ?? option} key={option.value ?? option}>{option.label ?? displayFromCode(option)}</option>
+            ))}
+          </select>
+          {options.note && <small>{options.note}</small>}
+        </label>
+      );
+    }
+    if (options.type === 'select') {
+      return (
+        <label className={className} key={field}>
+          <span>{label}</span>
+          <select value={form[field] || ''} onChange={(event) => onFieldChange(field, event.target.value)}>
+            {options.placeholder !== false && <option value="">{options.placeholder || 'Select...'}</option>}
+            {(options.values || []).map((option) => (
+              <option value={option.value ?? option} key={option.value ?? option}>{option.label ?? displayFromCode(option)}</option>
+            ))}
+          </select>
+          {options.note && <small>{options.note}</small>}
+        </label>
+      );
+    }
+    return (
+      <label className={className} key={field}>
+        <span>{label}</span>
+        <input
+          type={options.type || 'text'}
+          min={options.min}
+          max={options.max}
+          step={options.step}
+          value={form[field] || ''}
+          onChange={(event) => onFieldChange(field, event.target.value)}
+        />
+        {options.note && <small>{options.note}</small>}
+      </label>
+    );
+  }
+
+  function renderFields() {
+    if (mode === 'headcountPlan') {
+      return (
+        <>
+          {renderInput('plan_name', 'Plan name *')}
+          {renderInput('fiscal_year', 'Fiscal year *', { type: 'number', min: '2020' })}
+          {renderInput('plan_period', 'Plan period *', { type: 'select', values: ['Annual', 'H1', 'H2', 'Quarterly'], placeholder: false })}
+          {renderInput('baseline_method', 'Baseline method *', { type: 'select', values: ['Current Headcount', 'Last Year Actuals', 'Custom'], placeholder: false })}
+          {renderInput('plan_start_date', 'Plan start *', { type: 'date' })}
+          {renderInput('plan_end_date', 'Plan end *', { type: 'date' })}
+          {renderInput('status', 'Status *', { type: 'select', values: ['Draft'], placeholder: false })}
+          {renderInput('notes', 'Notes', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    if (mode === 'headcountLine') {
+      return (
+        <>
+          {renderInput('plan_id', 'Plan *', { type: 'select', values: headcountPlans.map((plan) => ({ value: plan.plan_id, label: `${plan.plan_name || plan.plan_id} / ${plan.status}` })) })}
+          {renderInput('department_id', 'Department *', { type: 'select', values: departments.map((department) => ({ value: department.department_id, label: department.department_name || department.department_id })) })}
+          {['q1_target', 'q2_target', 'q3_target', 'q4_target'].map((field) => renderInput(field, `${field.slice(0, 2).toUpperCase()} target *`, { type: 'number', min: '0' }))}
+          {renderInput('justification', 'Justification', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    if (mode === 'headcountSubmit') {
+      return (
+        <>
+          {renderInput('plan_id', 'Plan *', { type: 'select', values: headcountPlans.map((plan) => ({ value: plan.plan_id, label: `${plan.plan_name || plan.plan_id} / ${plan.status}` })) })}
+          {renderInput('submission_notes', 'Submission notes', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    if (mode === 'headcountApprove' || mode === 'headcountReject') {
+      return (
+        <>
+          {renderInput('plan_id', 'Plan *', { type: 'select', values: headcountPlans.map((plan) => ({ value: plan.plan_id, label: `${plan.plan_name || plan.plan_id} / ${plan.status}` })) })}
+          {renderInput('approver_role', 'Approver role *', { type: 'select', values: ['Finance Director', 'HR Admin'], placeholder: false })}
+          {mode === 'headcountReject'
+            ? renderInput('rejection_reason', 'Rejection reason *', { type: 'textarea', wide: true })
+            : renderInput('approval_notes', 'Approval notes', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    if (mode === 'laborBudget') {
+      return (
+        <>
+          {renderInput('budget_name', 'Budget name *')}
+          {renderInput('fiscal_year', 'Fiscal year *', { type: 'number', min: '2020' })}
+          {renderInput('budget_period', 'Budget period *', { type: 'select', values: ['Annual', 'H1', 'H2', 'Quarterly'], placeholder: false })}
+          {renderInput('import_from_headcount_plan', 'Import from headcount plan', { checkbox: true })}
+          {renderInput('headcount_plan_id', 'Headcount plan', { type: 'select', values: headcountPlans.map((plan) => ({ value: plan.plan_id, label: `${plan.plan_name || plan.plan_id} / ${plan.status}` })) })}
+          {renderInput('status', 'Status *', { type: 'select', values: ['Draft'], placeholder: false })}
+          {renderInput('notes', 'Notes', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    if (mode === 'laborLine') {
+      return (
+        <>
+          {renderInput('budget_id', 'Budget *', { type: 'select', values: laborBudgets.map((budget) => ({ value: budget.budget_id, label: `${budget.budget_name || budget.budget_id} / ${budget.status}` })) })}
+          {renderInput('department_id', 'Department *', { type: 'select', values: departments.map((department) => ({ value: department.department_id, label: department.department_name || department.department_id })) })}
+          {renderInput('salaries_budget', 'Salaries budget *', { type: 'number', min: '0', step: '0.01' })}
+          {renderInput('benefits_budget', 'Benefits budget *', { type: 'number', min: '0', step: '0.01' })}
+          {renderInput('overtime_budget', 'Overtime budget *', { type: 'number', min: '0', step: '0.01' })}
+          {renderInput('contractor_budget', 'Contractor budget *', { type: 'number', min: '0', step: '0.01' })}
+          {renderInput('total_budget', 'Total budget *', { type: 'number', min: '0', step: '0.01' })}
+          {renderInput('revision_reason', 'Revision reason', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    if (mode === 'laborSubmit') {
+      return (
+        <>
+          {renderInput('budget_id', 'Budget *', { type: 'select', values: laborBudgets.map((budget) => ({ value: budget.budget_id, label: `${budget.budget_name || budget.budget_id} / ${budget.status}` })) })}
+          {renderInput('submission_notes', 'Submission notes', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    if (mode === 'laborApprove' || mode === 'laborReject') {
+      return (
+        <>
+          {renderInput('budget_id', 'Budget *', { type: 'select', values: laborBudgets.map((budget) => ({ value: budget.budget_id, label: `${budget.budget_name || budget.budget_id} / ${budget.status}` })) })}
+          {renderInput('approver_role', 'Approver role *', { type: 'select', values: ['Finance Director'], placeholder: false })}
+          {mode === 'laborReject'
+            ? renderInput('rejection_reason', 'Rejection reason *', { type: 'textarea', wide: true })
+            : renderInput('approval_notes', 'Approval notes', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    if (mode === 'forecastScenario') {
+      return (
+        <>
+          {renderInput('scenario_name', 'Scenario name *')}
+          {renderInput('base_period', 'Base period *')}
+          {renderInput('headcount_growth_assumption', 'Headcount growth *', { type: 'number', step: '0.0001' })}
+          {renderInput('compensation_inflation_assumption', 'Comp inflation *', { type: 'number', step: '0.0001' })}
+          {renderInput('benefits_cost_inflation_assumption', 'Benefits inflation *', { type: 'number', step: '0.0001' })}
+          {renderInput('attrition_rate_assumption', 'Attrition rate *', { type: 'number', step: '0.0001' })}
+          {renderInput('new_hire_ramp_months', 'New hire ramp months *', { type: 'number', min: '0' })}
+          {renderInput('status', 'Status *', { type: 'select', values: ['Draft', 'Calculated'], placeholder: false })}
+          {renderInput('description', 'Description', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    if (mode === 'forecastCompare') {
+      return (
+        <>
+          {renderInput('scenario_ids', 'Scenarios *', {
+            type: 'multiselect',
+            wide: true,
+            values: forecastScenarios.map((scenario) => ({ value: scenario.scenario_id, label: `${scenario.scenario_name || scenario.scenario_id} / ${scenario.scenario_id}` })),
+            note: 'Select at least two scenarios.',
+          })}
+          {renderInput('base_scenario_id', 'Base scenario', { type: 'select', values: forecastScenarios.map((scenario) => ({ value: scenario.scenario_id, label: scenario.scenario_name || scenario.scenario_id })) })}
+        </>
+      );
+    }
+    if (mode === 'forecastPromote') {
+      return (
+        <>
+          {renderInput('scenario_id', 'Scenario *', { type: 'select', values: forecastScenarios.map((scenario) => ({ value: scenario.scenario_id, label: `${scenario.scenario_name || scenario.scenario_id} / ${scenario.status || scenario.scenario_status || 'status unknown'}` })) })}
+          {renderInput('budget_name', 'Budget name *')}
+          {renderInput('fiscal_year', 'Fiscal year *', { type: 'number', min: '2020' })}
+          {renderInput('budget_period', 'Budget period *', { type: 'select', values: ['Annual', 'H1', 'H2', 'Quarterly'], placeholder: false })}
+          {renderInput('notes', 'Notes', { type: 'textarea', wide: true })}
+        </>
+      );
+    }
+    if (mode === 'planActualReport' || mode === 'planActualExport') {
+      return (
+        <>
+          {renderInput('report_period_start', 'Report start *', { type: 'date' })}
+          {renderInput('report_period_end', 'Report end *', { type: 'date' })}
+          {renderInput('departments', 'Departments', {
+            type: 'multiselect',
+            wide: true,
+            values: departments.map((department) => ({ value: department.department_id, label: department.department_name || department.department_id })),
+            note: 'Leave empty to include all departments.',
+          })}
+          {renderInput('group_by', 'Group by *', { type: 'select', values: ['Department', 'Site', 'Period'], placeholder: false })}
+          {renderInput('format', 'Format *', { type: 'select', values: mode === 'planActualExport' ? ['CSV', 'JSON', 'XLSX'] : ['JSON'], placeholder: false })}
+          {renderInput('include_headcount', 'Include headcount', { checkbox: true })}
+          {renderInput('include_compensation', 'Include compensation', { checkbox: true })}
+          {renderInput('include_benefits', 'Include benefits', { checkbox: true })}
+          {renderInput('include_overtime', 'Include overtime', { checkbox: true })}
+        </>
+      );
+    }
+    return null;
+  }
+
+  const previewRows = activePreview?.proposed_lines || activePreview?.proposed_outputs || activeResult?.report_rows || [];
+  const resultRows = activeResult?.created_lines || activeResult?.report_rows || activeResult?.comparison || [];
+
+  return (
+    <div className="workflow-modal-backdrop" role="presentation">
+      <article className="panel workflow-modal enrollment-period-modal" role="dialog" aria-modal="true">
+        <PanelTitle title={titleByMode[mode] || 'Planning Workflow'} meta={metaByMode[mode] || 'planning workflow'} />
+        <div className="workflow-body">
+          {state.error && <div className="empty-state error-state">{state.error}</div>}
+          {activeMessage && <div className={`empty-state ${isCompleted ? 'success-state' : ''}`}>{activeMessage}</div>}
+          {readiness?.isOffline && <div className="empty-state warning-state">Offline preview mode cannot save Planning workflow rows.</div>}
+          <div className="workflow-form enrollment-period-form">{renderFields()}</div>
+          {(activePreview || activeResult) && (
+            <div className={`workflow-result ${isCompleted ? 'success' : blockingErrors.length ? 'warning' : 'success'}`}>
+              <strong>{isCompleted ? 'Workflow saved' : blockingErrors.length ? 'Workflow blocked' : 'Preview ready'}</strong>
+              {blockingErrors.length ? (
+                <ul>{blockingErrors.map((error) => <li key={error}>{error}</li>)}</ul>
+              ) : (
+                <span>
+                  {resultId ? `ID ${resultId}` : activeResult?.status || 'Ready'}
+                  {activeResult?.audit_metadata_ref ? ` / Audit ${activeResult.audit_metadata_ref.entity_id}` : ''}
+                </span>
+              )}
+              {warnings.length > 0 && <small>{warnings.join(' ')}</small>}
+              {(previewRows.length > 0 || resultRows.length > 0) && (
+                <small>
+                  {formatNumber((previewRows.length || resultRows.length))} related row(s) available in this workflow result.
+                </small>
+              )}
+            </div>
+          )}
+          {activeResult?.summary && (
+            <div className="preview-grid">
+              <div><span>Planned HC</span><strong>{formatNumber(activeResult.summary.planned_headcount)}</strong></div>
+              <div><span>Actual HC</span><strong>{formatNumber(activeResult.summary.actual_headcount)}</strong></div>
+              <div><span>Planned Cost</span><strong>{formatMoney(activeResult.summary.planned_labor_cost)}</strong></div>
+              <div><span>Actual Cost</span><strong>{formatMoney(activeResult.summary.actual_labor_cost)}</strong></div>
+            </div>
+          )}
+          <div className="modal-actions">
+            <button type="button" onClick={onClose}>Cancel</button>
+            {usesPreview && (
+              <button type="button" onClick={onPreview} disabled={!canPreview}>
+                {state.isPreviewing ? 'Previewing...' : 'Preview'}
+              </button>
+            )}
+            <button type="button" className="primary" onClick={onCommit} disabled={!canCommit} title={canCommit ? 'Save Planning workflow' : 'Run preview if required, select a target, or connect to real data.'}>
+              {state.isCommitting ? 'Saving...' : mode === 'forecastCompare' || mode === 'planActualReport' ? 'Run' : 'Save'}
+            </button>
+          </div>
+        </div>
+      </article>
+    </div>
+  );
+}
+
 function PageHeading({ activeSection, onNavigate, onOpenAction }) {
   const isDashboard = activeSection === 'Dashboard';
   const pageActions = {
@@ -4613,18 +5324,20 @@ function PageHeading({ activeSection, onNavigate, onOpenAction }) {
       { label: 'Add Certification', actionId: 'training.addCertification' },
     ],
     'Headcount Planning': [
-      { label: 'Export Plan', actionId: 'headcount.export' },
-      { label: 'Submit for Approval', actionId: 'headcount.submit', primary: true },
+      { label: 'Create Headcount Plan', actionId: 'headcount.createPlan', primary: true },
+      { label: 'Submit for Approval', actionId: 'headcount.submit' },
     ],
     'Labor Budget': [
-      { label: 'Download Report', actionId: 'labor.downloadReport' },
-      { label: 'Update Budget', actionId: 'labor.updateBudget', primary: true },
+      { label: 'Create Labor Budget', actionId: 'labor.createBudget', primary: true },
+      { label: 'Export Budget', actionId: 'planActual.export' },
     ],
     'Forecast Scenarios': [
-      { label: 'New Scenario', actionId: 'forecast.newScenario', primary: true },
+      { label: 'Create Scenario', actionId: 'forecast.newScenario', primary: true },
+      { label: 'Compare Scenarios', actionId: 'forecast.compare' },
     ],
     'Plan vs Actual': [
-      { label: 'Export', actionId: 'planActual.export', primary: true },
+      { label: 'Run Variance Report', actionId: 'planActual.report', primary: true },
+      { label: 'Export Variance Report', actionId: 'planActual.export' },
     ],
     'Reports / Exports': [
       { label: 'Custom Export', actionId: 'exports.custom', primary: true },
@@ -7952,25 +8665,46 @@ function buildHeadcountRows(headcountRows, departments, positions) {
   })).sort((a, b) => String(a.department.department_name).localeCompare(String(b.department.department_name)));
 }
 
-function HeadcountPlanning({ data, readiness }) {
+function HeadcountPlanning({ data, readiness, onOpenAction }) {
   const headcountRows = rowsOf(data.headcount);
+  const planRows = rowsOf(data.headcountPlans);
+  const planLineRows = rowsOf(data.headcountPlanLines);
   const departments = rowsOf(data.departments);
   const positions = rowsOf(data.positions);
-  const rows = buildHeadcountRows(headcountRows, departments, positions);
+  const [activeView, setActiveView] = useState('Plan Table');
+  const workflowRows = planLineRows.map((line) => ({
+    department: {
+      department_id: line.department_id,
+      department_name: line.department_name || departmentNameFromId(departments, line.department_id),
+    },
+    plan: planRows.find((plan) => plan.plan_id === line.plan_id) || {},
+    line,
+    current: numberValue(line.baseline_headcount),
+    q1: numberValue(line.q1_target),
+    q2: numberValue(line.q2_target),
+    q3: numberValue(line.q3_target),
+    q4: numberValue(line.q4_target),
+    approved: normalizeText(planRows.find((plan) => plan.plan_id === line.plan_id)?.status) === 'approved',
+  }));
+  const rows = workflowRows.length ? workflowRows : buildHeadcountRows(headcountRows, departments, positions);
   const current = rows.reduce((total, row) => total + row.current, 0);
   const q4 = rows.reduce((total, row) => total + row.q4, 0);
   const approved = rows.filter((row) => row.approved).length;
+  const activePlan = planRows[0] || {};
+  const views = ['Plan Table', 'Chart View', 'Approval Status', 'Historical Comparison'];
 
   return (
     <section className="workforce-page planning-page">
-      <div className="page-count-line">Headcount targets by department and quarter. Inputs are read-only in this simulator.</div>
+      <div className="page-count-line">
+        {workflowRows.length ? 'Workflow-backed headcount plans with editable line actions.' : 'Adaptive-derived headcount targets; create a workflow plan to edit lines.'}
+      </div>
       <section className="workforce-summary-grid">
         <WorkforceStatCard icon="workers" label="Current Headcount" value={formatNumber(current)} note="Filled source positions" />
-        <WorkforceStatCard icon="headcount" label="Q4 Target" value={formatNumber(q4)} note="Adaptive-like plan rows" />
+        <WorkforceStatCard icon="headcount" label="Q4 Target" value={formatNumber(q4)} note={workflowRows.length ? 'Workflow plan lines' : 'Adaptive-like plan rows'} />
         <WorkforceStatCard icon="hiring" label="Net New Hires" value={`+${formatNumber(Math.max(0, q4 - current))}`} note="Q4 target minus current" tone="green" />
         <WorkforceStatCard icon="administration" label="Approved Depts" value={`${formatNumber(approved)}/${formatNumber(rows.length)}`} note="Derived approval state" tone="amber" />
       </section>
-      {readiness.isLoading || data.__errors?.headcount || fallbackFor(data, 'headcount') ? (
+      {readiness.isLoading || (data.__errors?.headcount && !workflowRows.length) || (fallbackFor(data, 'headcount') && !workflowRows.length) ? (
         <DataTable
           rows={headcountRows}
           columns={tableColumns.headcount}
@@ -7982,50 +8716,103 @@ function HeadcountPlanning({ data, readiness }) {
       ) : (
         <>
           <div className="module-tabs" aria-label="Headcount planning views">
-            <button type="button" className="active">Plan Table</button>
-            <button type="button" disabled title="Headcount chart editing is not implemented">Chart View</button>
+            {views.map((view) => (
+              <button type="button" className={activeView === view ? 'active' : ''} onClick={() => setActiveView(view)} key={view}>{view}</button>
+            ))}
           </div>
-          <div className="table-wrap hris-table-wrap">
-            <table className="hris-data-table">
-              <thead>
-                <tr>
-                  <th>Department</th>
-                  <th>Current</th>
-                  <th>Q1 Target</th>
-                  <th>Q2 Target</th>
-                  <th>Q3 Target</th>
-                  <th>Q4 Target</th>
-                  <th>Net New</th>
-                  <th>Approved</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr key={row.department.department_id}>
-                    <td><strong>{row.department.department_name || row.department.department_id}</strong></td>
-                    <td>{formatNumber(row.current)}</td>
-                    {[row.q1, row.q2, row.q3, row.q4].map((value, index) => (
-                      <td key={`${row.department.department_id}-q${index + 1}`}>
-                        <input className="readonly-plan-input" value={formatNumber(value)} readOnly disabled aria-label="Read-only headcount target" />
-                      </td>
-                    ))}
-                    <td><strong className={row.q4 >= row.current ? 'positive-value' : 'negative-value'}>{row.q4 - row.current >= 0 ? '+' : ''}{formatNumber(row.q4 - row.current)}</strong></td>
-                    <td><StatusBadge status={row.approved ? 'approved' : 'pending'} /></td>
+          {activeView === 'Plan Table' && (
+            <div className="table-wrap hris-table-wrap">
+              <table className="hris-data-table">
+                <thead>
+                  <tr>
+                    <th>Department</th>
+                    <th>Plan</th>
+                    <th>Current</th>
+                    <th>Q1 Target</th>
+                    <th>Q2 Target</th>
+                    <th>Q3 Target</th>
+                    <th>Q4 Target</th>
+                    <th>Net New</th>
+                    <th>Status</th>
+                    <th>Actions</th>
                   </tr>
-                ))}
-                <tr>
-                  <td><strong>Total</strong></td>
-                  <td>{formatNumber(current)}</td>
-                  <td>{formatNumber(rows.reduce((total, row) => total + row.q1, 0))}</td>
-                  <td>{formatNumber(rows.reduce((total, row) => total + row.q2, 0))}</td>
-                  <td>{formatNumber(rows.reduce((total, row) => total + row.q3, 0))}</td>
-                  <td>{formatNumber(q4)}</td>
-                  <td><strong className="positive-value">+{formatNumber(Math.max(0, q4 - current))}</strong></td>
-                  <td />
-                </tr>
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {rows.map((row) => (
+                    <tr key={`${row.plan?.plan_id || 'adaptive'}-${row.department.department_id}`}>
+                      <td><strong>{row.department.department_name || row.department.department_id}</strong></td>
+                      <td>{row.plan?.plan_name || 'Adaptive baseline'}</td>
+                      <td>{formatNumber(row.current)}</td>
+                      {[row.q1, row.q2, row.q3, row.q4].map((value, index) => (
+                        <td key={`${row.department.department_id}-q${index + 1}`}>
+                          <input className="readonly-plan-input" value={formatNumber(value)} readOnly disabled aria-label="Headcount target" />
+                        </td>
+                      ))}
+                      <td><strong className={row.q4 >= row.current ? 'positive-value' : 'negative-value'}>{row.q4 - row.current >= 0 ? '+' : ''}{formatNumber(row.q4 - row.current)}</strong></td>
+                      <td><StatusBadge status={row.plan?.status || (row.approved ? 'approved' : 'baseline')} /></td>
+                      <td>
+                        {row.line ? (
+                          <button type="button" className="table-action" onClick={() => onOpenAction?.('headcount.editLine', { plan: row.plan, line: row.line })}>Edit line</button>
+                        ) : (
+                          <button type="button" className="table-action" onClick={() => onOpenAction?.('headcount.createPlan')}>Create plan</button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  <tr>
+                    <td><strong>Total</strong></td>
+                    <td />
+                    <td>{formatNumber(current)}</td>
+                    <td>{formatNumber(rows.reduce((total, row) => total + row.q1, 0))}</td>
+                    <td>{formatNumber(rows.reduce((total, row) => total + row.q2, 0))}</td>
+                    <td>{formatNumber(rows.reduce((total, row) => total + row.q3, 0))}</td>
+                    <td>{formatNumber(q4)}</td>
+                    <td><strong className="positive-value">+{formatNumber(Math.max(0, q4 - current))}</strong></td>
+                    <td />
+                    <td />
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )}
+          {activeView === 'Chart View' && <DepartmentBudgetChart rows={rows.map((row) => ({ departmentId: row.department.department_id, departmentName: row.department.department_name, budgeted: row.q4, actual: row.current }))} />}
+          {activeView === 'Approval Status' && (
+            <article className="panel">
+              <PanelTitle title="Approval Status" meta={`${formatNumber(planRows.length)} workflow plan(s)`} />
+              <div className="table-wrap">
+                <table className="hris-data-table">
+                  <thead><tr><th>Plan</th><th>Fiscal Year</th><th>Status</th><th>Lines</th><th>Actions</th></tr></thead>
+                  <tbody>
+                    {planRows.map((plan) => (
+                      <tr key={plan.plan_id}>
+                        <td><strong>{plan.plan_name}</strong><small>{plan.plan_id}</small></td>
+                        <td>{plan.fiscal_year}</td>
+                        <td><StatusBadge status={plan.status} /></td>
+                        <td>{formatNumber(plan.line_count || planLineRows.filter((line) => line.plan_id === plan.plan_id).length)}</td>
+                        <td>
+                          <button type="button" className="table-action" onClick={() => onOpenAction?.('headcount.submit', { plan })}>Submit</button>
+                          <button type="button" className="table-action" onClick={() => onOpenAction?.('headcount.approve', { plan })}>Approve</button>
+                          <button type="button" className="table-action" onClick={() => onOpenAction?.('headcount.reject', { plan })}>Reject</button>
+                        </td>
+                      </tr>
+                    ))}
+                    {!planRows.length && <tr><td colSpan="5"><div className="empty-state">No workflow headcount plans yet. Create a plan to start approval tracking.</div></td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            </article>
+          )}
+          {activeView === 'Historical Comparison' && (
+            <article className="panel">
+              <PanelTitle title="Historical Comparison" meta="Current plan compared with Adaptive baseline" />
+              <div className="preview-grid">
+                <div><span>Active Plan</span><strong>{activePlan.plan_name || 'None'}</strong><small>{activePlan.plan_id || 'Create a plan to compare'}</small></div>
+                <div><span>Workflow Lines</span><strong>{formatNumber(planLineRows.length)}</strong><small>headcount_plan_lines</small></div>
+                <div><span>Adaptive Rows</span><strong>{formatNumber(headcountRows.length)}</strong><small>adaptive_headcount_plan</small></div>
+                <div><span>Q4 Delta</span><strong>{formatNumber(q4 - current)}</strong><small>target minus current</small></div>
+              </div>
+            </article>
+          )}
         </>
       )}
     </section>
@@ -8099,24 +8886,42 @@ function DepartmentBudgetChart({ rows }) {
   );
 }
 
-function LaborBudget({ data, readiness }) {
+function LaborBudget({ data, readiness, onOpenAction }) {
   const laborBudgetRows = rowsOf(data.laborBudget);
+  const budgetRows = rowsOf(data.laborBudgets);
+  const budgetLineRows = rowsOf(data.laborBudgetLines);
   const planActualRows = rowsOf(data.planActual);
   const departments = rowsOf(data.departments);
-  const rows = buildLaborBudgetRows(laborBudgetRows, planActualRows, departments);
+  const workflowRows = budgetLineRows.map((line) => ({
+    departmentId: line.department_id,
+    departmentName: line.department_name || departmentNameFromId(departments, line.department_id),
+    budget: budgetRows.find((budget) => budget.budget_id === line.budget_id) || {},
+    line,
+    budgeted: numberValue(line.total_budget),
+    actual: planActualRows
+      .filter((row) => row.source_department_id === line.department_id)
+      .reduce((total, row) => total + numberValue(row.actual_labor_cost), 0),
+  })).map((row) => {
+    const actual = row.actual || row.budgeted * 0.98;
+    const variance = row.budgeted - actual;
+    const used = percentNumber(actual, row.budgeted || 1);
+    return { ...row, actual, variance, used, status: used > 100 ? 'over budget' : used > 92 ? 'near limit' : 'on track' };
+  });
+  const rows = workflowRows.length ? workflowRows : buildLaborBudgetRows(laborBudgetRows, planActualRows, departments);
   const totalBudgeted = rows.reduce((total, row) => total + row.budgeted, 0);
   const totalActual = rows.reduce((total, row) => total + row.actual, 0);
   const variance = totalBudgeted - totalActual;
+  const [activeView, setActiveView] = useState('Budget Table');
 
   return (
     <section className="workforce-page planning-page">
-      <div className="page-count-line">YTD budget vs actual labor spend by department.</div>
+      <div className="page-count-line">{workflowRows.length ? 'Workflow-backed labor budgets with editable line actions.' : 'Adaptive-derived budget vs actual labor spend by department.'}</div>
       <section className="workforce-summary-grid benefits-summary-grid">
-        <WorkforceStatCard icon="budget" label="Total Budgeted" value={formatMoney(totalBudgeted)} note="Adaptive-like budget" />
+        <WorkforceStatCard icon="budget" label="Total Budgeted" value={formatMoney(totalBudgeted)} note={workflowRows.length ? 'Workflow budget lines' : 'Adaptive-like budget'} />
         <WorkforceStatCard icon="payroll" label="Total Actual" value={formatMoney(totalActual)} note="Plan/actual bridge rows" />
         <WorkforceStatCard icon="variance" label="Variance" value={`${variance >= 0 ? '+' : ''}${formatMoney(variance)}`} note={variance >= 0 ? 'Under budget' : 'Over budget'} tone={variance >= 0 ? 'green' : 'red'} />
       </section>
-      {readiness.isLoading || data.__errors?.laborBudget || fallbackFor(data, 'laborBudget') ? (
+      {readiness.isLoading || (data.__errors?.laborBudget && !workflowRows.length) || (fallbackFor(data, 'laborBudget') && !workflowRows.length) ? (
         <DataTable
           rows={laborBudgetRows}
           columns={tableColumns.laborBudget}
@@ -8127,36 +8932,79 @@ function LaborBudget({ data, readiness }) {
         />
       ) : (
         <>
-          <DepartmentBudgetChart rows={rows} />
-          <article className="panel">
-            <PanelTitle title="Department Breakdown" meta="YTD through loaded periods" />
-            <div className="table-wrap">
-              <table className="hris-data-table">
-                <thead>
-                  <tr>
-                    <th>Department</th>
-                    <th>Budgeted</th>
-                    <th>Actual</th>
-                    <th>Variance</th>
-                    <th>% Used</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((row) => (
-                    <tr key={row.departmentId}>
-                      <td><strong>{row.departmentName}</strong></td>
-                      <td>{formatMoney(row.budgeted)}</td>
-                      <td>{formatMoney(row.actual)}</td>
-                      <td><strong className={row.variance >= 0 ? 'positive-value' : 'negative-value'}>{row.variance >= 0 ? '+' : ''}{formatMoney(row.variance)}</strong></td>
-                      <td><ProgressBar value={row.actual} max={row.budgeted || 1} label={`${row.departmentName} budget used`} /></td>
-                      <td><StatusBadge status={row.status} /></td>
+          <div className="module-tabs" aria-label="Labor budget views">
+            {['Budget Table', 'Chart View', 'Approval Status'].map((view) => (
+              <button type="button" className={activeView === view ? 'active' : ''} onClick={() => setActiveView(view)} key={view}>{view}</button>
+            ))}
+          </div>
+          {activeView === 'Chart View' && <DepartmentBudgetChart rows={rows} />}
+          {activeView === 'Budget Table' && (
+            <article className="panel">
+              <PanelTitle title="Department Breakdown" meta="YTD through loaded periods" />
+              <div className="table-wrap">
+                <table className="hris-data-table">
+                  <thead>
+                    <tr>
+                      <th>Department</th>
+                      <th>Budget</th>
+                      <th>Budgeted</th>
+                      <th>Actual</th>
+                      <th>Variance</th>
+                      <th>% Used</th>
+                      <th>Status</th>
+                      <th>Actions</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </article>
+                  </thead>
+                  <tbody>
+                    {rows.map((row) => (
+                      <tr key={`${row.budget?.budget_id || 'adaptive'}-${row.departmentId}`}>
+                        <td><strong>{row.departmentName}</strong></td>
+                        <td>{row.budget?.budget_name || 'Adaptive baseline'}</td>
+                        <td>{formatMoney(row.budgeted)}</td>
+                        <td>{formatMoney(row.actual)}</td>
+                        <td><strong className={row.variance >= 0 ? 'positive-value' : 'negative-value'}>{row.variance >= 0 ? '+' : ''}{formatMoney(row.variance)}</strong></td>
+                        <td><ProgressBar value={row.actual} max={row.budgeted || 1} label={`${row.departmentName} budget used`} /></td>
+                        <td><StatusBadge status={row.status} /></td>
+                        <td>
+                          {row.line ? (
+                            <button type="button" className="table-action" onClick={() => onOpenAction?.('labor.updateLine', { budget: row.budget, line: row.line })}>Update line</button>
+                          ) : (
+                            <button type="button" className="table-action" onClick={() => onOpenAction?.('labor.createBudget')}>Create budget</button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </article>
+          )}
+          {activeView === 'Approval Status' && (
+            <article className="panel">
+              <PanelTitle title="Approval Status" meta={`${formatNumber(budgetRows.length)} workflow budget(s)`} />
+              <div className="table-wrap">
+                <table className="hris-data-table">
+                  <thead><tr><th>Budget</th><th>Fiscal Year</th><th>Status</th><th>Total</th><th>Actions</th></tr></thead>
+                  <tbody>
+                    {budgetRows.map((budget) => (
+                      <tr key={budget.budget_id}>
+                        <td><strong>{budget.budget_name}</strong><small>{budget.budget_id}</small></td>
+                        <td>{budget.fiscal_year}</td>
+                        <td><StatusBadge status={budget.status} /></td>
+                        <td>{formatMoney(budget.total_budget)}</td>
+                        <td>
+                          <button type="button" className="table-action" onClick={() => onOpenAction?.('labor.submit', { budget })}>Submit</button>
+                          <button type="button" className="table-action" onClick={() => onOpenAction?.('labor.approve', { budget })}>Approve</button>
+                          <button type="button" className="table-action" onClick={() => onOpenAction?.('labor.reject', { budget })}>Reject</button>
+                        </td>
+                      </tr>
+                    ))}
+                    {!budgetRows.length && <tr><td colSpan="5"><div className="empty-state">No workflow labor budgets yet. Create a budget to start approval tracking.</div></td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            </article>
+          )}
         </>
       )}
     </section>
@@ -8214,11 +9062,32 @@ function ScenarioCostChart({ selected, baseline }) {
   );
 }
 
-function ForecastScenarios({ data, readiness }) {
-  const scenarios = rowsOf(data.scenarios);
+function ForecastScenarios({ data, readiness, onOpenAction }) {
+  const generatedScenarios = rowsOf(data.scenarios);
+  const workflowScenarios = rowsOf(data.forecastWorkflowScenarios);
+  const scenarios = workflowScenarios.length
+    ? [
+        ...workflowScenarios,
+        ...generatedScenarios
+          .filter((scenario) => !workflowScenarios.some((workflow) => workflow.scenario_id === scenario.scenario_id))
+          .map((scenario) => ({ ...scenario, source_kind: 'generated' })),
+      ]
+    : generatedScenarios;
   const headcountRows = rowsOf(data.headcount);
   const laborBudgetRows = rowsOf(data.laborBudget);
-  const summaries = buildScenarioSummaries(scenarios, headcountRows, laborBudgetRows);
+  const forecastOutputs = rowsOf(data.forecastOutputs);
+  const summaries = buildScenarioSummaries(scenarios, headcountRows, laborBudgetRows).map((scenario) => {
+    const outputs = forecastOutputs.filter((output) => output.scenario_id === scenario.scenario_id);
+    if (!outputs.length) return scenario;
+    return {
+      ...scenario,
+      headcount: outputs.reduce((total, output) => total + numberValue(output.forecast_headcount), 0),
+      comp: outputs.reduce((total, output) => total + numberValue(output.forecast_labor_cost), 0),
+      benefits: 0,
+      taxes: 0,
+      totalCost: outputs.reduce((total, output) => total + numberValue(output.forecast_labor_cost), 0),
+    };
+  });
   const [selectedScenarioId, setSelectedScenarioId] = useState(summaries[1]?.scenario_id || summaries[0]?.scenario_id || '');
   const baseline = summaries.find((scenario) => scenario.scenario_id === 'SCN-BASE') || summaries[0] || {};
   const selected = summaries.find((scenario) => scenario.scenario_id === selectedScenarioId) || baseline;
@@ -8233,9 +9102,9 @@ function ForecastScenarios({ data, readiness }) {
           </button>
         ))}
       </div>
-      {readiness.isLoading || data.__errors?.scenarios || fallbackFor(data, 'scenarios') ? (
+      {readiness.isLoading || (data.__errors?.scenarios && !workflowScenarios.length) || (fallbackFor(data, 'scenarios') && !workflowScenarios.length) ? (
         <DataTable
-          rows={scenarios}
+          rows={generatedScenarios}
           columns={tableColumns.scenarios}
           label="forecast scenarios"
           isLoading={readiness.isLoading}
@@ -8248,7 +9117,7 @@ function ForecastScenarios({ data, readiness }) {
             {summaries.map((scenario) => (
               <article className={scenario.scenario_id === selected.scenario_id ? 'scenario-card active' : 'scenario-card'} key={scenario.scenario_id}>
                 <div className="scenario-dot" />
-                <span className="level-pill">{scenario.scenario_status || 'active'}</span>
+                <span className="level-pill">{scenario.status || scenario.scenario_status || 'active'}</span>
                 <h2>{scenario.scenario_name || scenario.scenario_id}</h2>
                 <div className="scenario-facts">
                   <div><span>Headcount</span><strong>{formatNumber(scenario.headcount)}</strong></div>
@@ -8256,6 +9125,9 @@ function ForecastScenarios({ data, readiness }) {
                   <div><span>Benefits</span><strong>{formatMoney(scenario.benefits)}</strong></div>
                   <div><span>Total Cost</span><strong>{formatMoney(scenario.totalCost)}</strong></div>
                 </div>
+                {normalizeText(scenario.source_kind) !== 'generated' && (
+                  <button type="button" className="table-action" onClick={() => onOpenAction?.('forecast.promote', { scenario })}>Promote to budget</button>
+                )}
               </article>
             ))}
           </section>
@@ -8342,8 +9214,9 @@ function PlanActualTrendChart({ series }) {
   );
 }
 
-function PlanActual({ data, readiness }) {
+function PlanActual({ data, readiness, onOpenAction }) {
   const planActualRows = rowsOf(data.planActual);
+  const reportRequests = rowsOf(data.planningReportRequests);
   const departments = rowsOf(data.departments);
   const series = buildPlanActualSeries(planActualRows);
   const totalPlanned = series.reduce((total, row) => total + row.planned, 0);
@@ -8416,6 +9289,42 @@ function PlanActual({ data, readiness }) {
                       <td><strong className={varianceTone(row.variance_amount) === 'danger' ? 'negative-value' : 'positive-value'}>{formatMoney(row.variance_amount)}</strong></td>
                     </tr>
                   ))}
+                </tbody>
+              </table>
+            </div>
+          </article>
+          <article className="panel">
+            <div className="dashboard-panel-heading">
+              <div>
+                <h2>Recent Variance Reports</h2>
+                <span>Workflow report/export requests from planning_report_requests.</span>
+              </div>
+              <button type="button" className="table-action" onClick={() => onOpenAction?.('planActual.report')}>Run report</button>
+            </div>
+            <div className="table-wrap">
+              <table className="hris-data-table">
+                <thead>
+                  <tr>
+                    <th>Request</th>
+                    <th>Period</th>
+                    <th>Format</th>
+                    <th>Status</th>
+                    <th>Variance</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reportRequests.map((request) => (
+                    <tr key={request.report_request_id}>
+                      <td><strong>{request.report_type}</strong><small>{request.report_request_id}</small></td>
+                      <td>{fullDate(request.report_period_start)} - {fullDate(request.report_period_end)}</td>
+                      <td>{request.format}</td>
+                      <td><StatusBadge status={request.status} /></td>
+                      <td>{formatMoney(request.variance_amount)}</td>
+                    </tr>
+                  ))}
+                  {!reportRequests.length && (
+                    <tr><td colSpan="5"><div className="empty-state">No variance report exports have been recorded yet.</div></td></tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -9060,10 +9969,10 @@ function renderSection(activeSection, data, readiness, actionState, onAction, on
   if (activeSection === 'PTO / Absence') return <PtoAbsence data={data} readiness={readiness} onRefresh={onRefresh} />;
   if (activeSection === 'Hiring & Terminations') return <HiringTerminations data={data} readiness={readiness} lifecycleWorkflow={lifecycleWorkflow} onOpenAction={onOpenAction} />;
   if (activeSection === 'Training / Compliance') return <TrainingCompliance data={data} readiness={readiness} onOpenAction={onOpenAction} />;
-  if (activeSection === 'Headcount Planning') return <HeadcountPlanning data={data} readiness={readiness} />;
-  if (activeSection === 'Labor Budget') return <LaborBudget data={data} readiness={readiness} />;
-  if (activeSection === 'Forecast Scenarios') return <ForecastScenarios data={data} readiness={readiness} />;
-  if (activeSection === 'Plan vs Actual') return <PlanActual data={data} readiness={readiness} />;
+  if (activeSection === 'Headcount Planning') return <HeadcountPlanning data={data} readiness={readiness} onOpenAction={onOpenAction} />;
+  if (activeSection === 'Labor Budget') return <LaborBudget data={data} readiness={readiness} onOpenAction={onOpenAction} />;
+  if (activeSection === 'Forecast Scenarios') return <ForecastScenarios data={data} readiness={readiness} onOpenAction={onOpenAction} />;
+  if (activeSection === 'Plan vs Actual') return <PlanActual data={data} readiness={readiness} onOpenAction={onOpenAction} />;
   if (activeSection === 'Positions') return <Positions data={data} readiness={readiness} workflow={staffingWorkflow} onOpenAction={onOpenAction} />;
   if (activeSection === 'Reports / Exports') return <Exports data={data} readiness={readiness} actionState={actionState} onExport={() => onAction('export')} onOpenAction={onOpenAction} />;
   if (activeSection === 'Administration') {
@@ -9111,6 +10020,7 @@ function App() {
   const [timeState, setTimeState] = useState(() => createDefaultTimeState());
   const [payrollState, setPayrollState] = useState(() => createDefaultPayrollState());
   const [trainingState, setTrainingState] = useState(() => createDefaultTrainingState());
+  const [planningState, setPlanningState] = useState(() => createDefaultPlanningState());
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [actionModal, setActionModal] = useState(null);
@@ -9264,6 +10174,52 @@ function App() {
     return Object.keys(patch).length ? applyApiDataPatch(patch) : current;
   }
 
+  function applyPlanningWorkflowResult(result) {
+    if (!result || result.status !== 'completed') return latestDataRef.current || data;
+    const current = latestDataRef.current || data;
+    const patch = {};
+    if (result.created_plan || result.updated_plan) {
+      patch.headcountPlans = upsertWorkflowRow(current.headcountPlans, result.created_plan || result.updated_plan, 'plan_id', 'headcount_plans');
+    }
+    if (result.created_lines?.length) {
+      let nextLines = current.headcountPlanLines;
+      result.created_lines.forEach((line) => {
+        if (line.plan_id) nextLines = upsertWorkflowRow(nextLines, line, 'line_id', 'headcount_plan_lines');
+      });
+      patch.headcountPlanLines = nextLines;
+    }
+    if (result.updated_line?.plan_id) {
+      patch.headcountPlanLines = upsertWorkflowRow(patch.headcountPlanLines || current.headcountPlanLines, result.updated_line, 'line_id', 'headcount_plan_lines');
+    }
+    if (result.created_budget || result.updated_budget) {
+      patch.laborBudgets = upsertWorkflowRow(current.laborBudgets, result.created_budget || result.updated_budget, 'budget_id', 'labor_budgets');
+    }
+    if (result.created_lines?.length) {
+      let nextBudgetLines = current.laborBudgetLines;
+      result.created_lines.forEach((line) => {
+        if (line.budget_id) nextBudgetLines = upsertWorkflowRow(nextBudgetLines, line, 'line_id', 'labor_budget_lines');
+      });
+      patch.laborBudgetLines = nextBudgetLines;
+    }
+    if (result.updated_line?.budget_id) {
+      patch.laborBudgetLines = upsertWorkflowRow(patch.laborBudgetLines || current.laborBudgetLines, result.updated_line, 'line_id', 'labor_budget_lines');
+    }
+    if (result.created_scenario || result.updated_scenario) {
+      patch.forecastWorkflowScenarios = upsertWorkflowRow(current.forecastWorkflowScenarios, result.created_scenario || result.updated_scenario, 'scenario_id', 'forecast_scenarios');
+    }
+    if (result.created_outputs?.length) {
+      let nextOutputs = current.forecastOutputs;
+      result.created_outputs.forEach((output) => {
+        nextOutputs = upsertWorkflowRow(nextOutputs, output, 'output_id', 'forecast_outputs');
+      });
+      patch.forecastOutputs = nextOutputs;
+    }
+    if (result.created_report_request) {
+      patch.planningReportRequests = upsertWorkflowRow(current.planningReportRequests, result.created_report_request, 'report_request_id', 'planning_report_requests');
+    }
+    return Object.keys(patch).length ? applyApiDataPatch(patch) : current;
+  }
+
   useEffect(() => {
     const syncRoute = () => setActiveSection(sectionFromLocation());
     window.addEventListener('popstate', syncRoute);
@@ -9379,6 +10335,18 @@ function App() {
       loadSectionData('Training / Compliance'),
     ]);
     const refreshed = { ...critical, ...trainingDetails };
+    const refreshedData = applyApiDataPatch(refreshed);
+    setLoadState(hasEndpointData(refreshed) ? 'connected' : 'offline');
+    return refreshedData;
+  }
+
+  async function refreshPlanningData(section = activeSection) {
+    const sections = ['Headcount Planning', 'Labor Budget', 'Forecast Scenarios', 'Plan vs Actual'];
+    const [critical, ...details] = await Promise.all([
+      loadCriticalSimulatorData(),
+      ...sections.map((name) => loadSectionData(name === section ? section : name)),
+    ]);
+    const refreshed = Object.assign({}, critical, ...details);
     const refreshedData = applyApiDataPatch(refreshed);
     setLoadState(hasEndpointData(refreshed) ? 'connected' : 'offline');
     return refreshedData;
@@ -9556,6 +10524,33 @@ function App() {
     if (trainingActionModes[actionId]) {
       setTrainingState({
         ...createDefaultTrainingState(trainingActionModes[actionId], latestData, context),
+        isOpen: true,
+      });
+      setActionModal(null);
+      setNotificationOpen(false);
+      setProfileOpen(false);
+      return;
+    }
+    const planningActionModes = {
+      'headcount.createPlan': 'headcountPlan',
+      'headcount.editLine': 'headcountLine',
+      'headcount.submit': 'headcountSubmit',
+      'headcount.approve': 'headcountApprove',
+      'headcount.reject': 'headcountReject',
+      'labor.createBudget': 'laborBudget',
+      'labor.updateLine': 'laborLine',
+      'labor.submit': 'laborSubmit',
+      'labor.approve': 'laborApprove',
+      'labor.reject': 'laborReject',
+      'forecast.newScenario': 'forecastScenario',
+      'forecast.compare': 'forecastCompare',
+      'forecast.promote': 'forecastPromote',
+      'planActual.report': 'planActualReport',
+      'planActual.export': 'planActualExport',
+    };
+    if (planningActionModes[actionId]) {
+      setPlanningState({
+        ...createDefaultPlanningState(planningActionModes[actionId], latestData, context),
         isOpen: true,
       });
       setActionModal(null);
@@ -10161,6 +11156,185 @@ function App() {
   function handleCloseTrainingWorkflow() {
     const latestData = latestDataRef.current || data;
     setTrainingState(createDefaultTrainingState('course', latestData));
+  }
+
+  function handleClosePlanningWorkflow() {
+    const latestData = latestDataRef.current || data;
+    setPlanningState(createDefaultPlanningState('headcountPlan', latestData));
+  }
+
+  function handlePlanningFieldChange(field, value) {
+    setPlanningState((current) => ({
+      ...current,
+      form: { ...current.form, [field]: value },
+      preview: null,
+      result: null,
+      message: '',
+      error: '',
+    }));
+  }
+
+  async function handlePlanningPreview() {
+    if (readiness.isOffline || readiness.isLoading) {
+      setPlanningState((current) => ({
+        ...current,
+        error: 'Connect to FastAPI real Planning data before previewing this workflow.',
+      }));
+      return;
+    }
+    setPlanningState((current) => ({
+      ...current,
+      isPreviewing: true,
+      preview: null,
+      result: null,
+      message: 'Preview running',
+      error: '',
+    }));
+    try {
+      let preview;
+      if (planningState.mode === 'headcountPlan') {
+        preview = await postHeadcountPlanPreview(makeHeadcountPlanPayload(planningState.form));
+      } else if (planningState.mode === 'laborBudget') {
+        preview = await postLaborBudgetPreview(makeLaborBudgetPayload(planningState.form));
+      } else if (planningState.mode === 'forecastScenario') {
+        preview = await postForecastScenarioPreview(makeForecastScenarioPayload(planningState.form));
+      }
+      setPlanningState((current) => ({
+        ...current,
+        preview,
+        result: null,
+        isPreviewing: false,
+        message: preview?.can_commit ? 'Preview ready to save.' : 'Preview blocked by validation.',
+        error: '',
+      }));
+    } catch (error) {
+      setPlanningState((current) => ({
+        ...current,
+        isPreviewing: false,
+        message: '',
+        error: `Preview failed: ${error?.message || 'request failed'}`,
+      }));
+    }
+  }
+
+  async function handlePlanningCommit() {
+    if (readiness.isOffline || readiness.isLoading) {
+      setPlanningState((current) => ({
+        ...current,
+        error: 'Offline preview cannot save Planning workflow rows.',
+      }));
+      return;
+    }
+    const previewModes = new Set(['headcountPlan', 'laborBudget', 'forecastScenario']);
+    const activePreview = planningOperationMatchesMode(planningState.mode, planningState.preview?.operation_type)
+      ? planningState.preview
+      : null;
+    if (previewModes.has(planningState.mode) && !activePreview?.can_commit) return;
+    const labelByMode = {
+      headcountPlan: 'create headcount plan',
+      headcountLine: 'update headcount plan line',
+      headcountSubmit: 'submit headcount plan',
+      headcountApprove: 'approve headcount plan',
+      headcountReject: 'reject headcount plan',
+      laborBudget: 'create labor budget',
+      laborLine: 'update labor budget line',
+      laborSubmit: 'submit labor budget',
+      laborApprove: 'approve labor budget',
+      laborReject: 'reject labor budget',
+      forecastScenario: 'create forecast scenario',
+      forecastCompare: 'compare forecast scenarios',
+      forecastPromote: 'promote forecast scenario',
+      planActualReport: 'run variance report',
+      planActualExport: 'export variance report',
+    };
+    const mutationModes = new Set([
+      'headcountPlan',
+      'headcountLine',
+      'headcountSubmit',
+      'headcountApprove',
+      'headcountReject',
+      'laborBudget',
+      'laborLine',
+      'laborSubmit',
+      'laborApprove',
+      'laborReject',
+      'forecastScenario',
+      'forecastPromote',
+      'planActualExport',
+    ]);
+    if (mutationModes.has(planningState.mode)) {
+      const confirmed = window.confirm(`Confirm ${labelByMode[planningState.mode] || 'Planning workflow'}? This writes Planning workflow data and operation audit metadata.`);
+      if (!confirmed) return;
+    }
+    setPlanningState((current) => ({
+      ...current,
+      isCommitting: true,
+      error: '',
+      message: ['forecastCompare', 'planActualReport'].includes(planningState.mode) ? 'Run in progress' : 'Save running',
+    }));
+    try {
+      let result;
+      const form = planningState.form;
+      if (planningState.mode === 'headcountPlan') {
+        result = await postHeadcountPlanCommit(makeHeadcountPlanPayload(form));
+      } else if (planningState.mode === 'headcountLine') {
+        result = await postHeadcountPlanLineUpdate(form.plan_id || planningState.row?.plan_id || '', makeHeadcountLinePayload(form));
+      } else if (planningState.mode === 'headcountSubmit') {
+        result = await postHeadcountPlanSubmit(form.plan_id || planningState.row?.plan_id || '', makeHeadcountSubmitPayload(form));
+      } else if (planningState.mode === 'headcountApprove') {
+        result = await postHeadcountPlanApprove(form.plan_id || planningState.row?.plan_id || '', makeHeadcountApprovalPayload(form));
+      } else if (planningState.mode === 'headcountReject') {
+        result = await postHeadcountPlanReject(form.plan_id || planningState.row?.plan_id || '', makeHeadcountApprovalPayload(form));
+      } else if (planningState.mode === 'laborBudget') {
+        result = await postLaborBudgetCommit(makeLaborBudgetPayload(form));
+      } else if (planningState.mode === 'laborLine') {
+        result = await postLaborBudgetLineUpdate(form.budget_id || planningState.row?.budget_id || '', makeLaborLinePayload(form));
+      } else if (planningState.mode === 'laborSubmit') {
+        result = await postLaborBudgetSubmit(form.budget_id || planningState.row?.budget_id || '', makeLaborSubmitPayload(form));
+      } else if (planningState.mode === 'laborApprove') {
+        result = await postLaborBudgetApprove(form.budget_id || planningState.row?.budget_id || '', makeLaborApprovalPayload(form));
+      } else if (planningState.mode === 'laborReject') {
+        result = await postLaborBudgetReject(form.budget_id || planningState.row?.budget_id || '', makeLaborApprovalPayload(form));
+      } else if (planningState.mode === 'forecastScenario') {
+        result = await postForecastScenarioCommit(makeForecastScenarioPayload(form));
+      } else if (planningState.mode === 'forecastCompare') {
+        result = await postForecastScenarioCompare(makeForecastComparePayload(form));
+      } else if (planningState.mode === 'forecastPromote') {
+        result = await postForecastScenarioPromote(form.scenario_id || planningState.row?.scenario_id || '', makeForecastPromotePayload(form));
+      } else if (planningState.mode === 'planActualReport') {
+        result = await postPlanVsActualReport(makePlanActualPayload(form));
+      } else if (planningState.mode === 'planActualExport') {
+        result = await postPlanVsActualExport(makePlanActualPayload(form));
+      }
+      applyPlanningWorkflowResult(result);
+      let refreshMessage = '';
+      try {
+        await refreshPlanningData();
+      } catch (refreshError) {
+        refreshMessage = ` Refresh failed: ${refreshError?.message || 'request failed'}`;
+      }
+      const completed = result?.status === 'completed';
+      const entityId = result?.plan_id || result?.budget_id || result?.scenario_id || result?.report_request_id || result?.operation_id;
+      const message = completed
+        ? `Planning workflow saved: ${entityId}.${refreshMessage}`
+        : `Planning workflow blocked by backend validation.${refreshMessage}`;
+      setPlanningState((current) => ({
+        ...current,
+        result,
+        preview: completed ? current.preview : { ...(current.preview || {}), can_commit: false, blocking_errors: result?.blocking_errors || [] },
+        isCommitting: false,
+        message,
+        error: completed ? '' : message,
+      }));
+      setActionState(`${message} Validation ${result?.validation_status || 'not_run'}; readiness refreshed for export freshness.`);
+    } catch (error) {
+      setPlanningState((current) => ({
+        ...current,
+        isCommitting: false,
+        message: '',
+        error: `Save failed: ${error?.message || 'request failed'}`,
+      }));
+    }
   }
 
   function handleTrainingFieldChange(field, value) {
@@ -11158,6 +12332,15 @@ function App() {
           onFieldChange={handleTrainingFieldChange}
           onPreview={handleTrainingPreview}
           onCommit={handleTrainingCommit}
+        />
+        <PlanningWorkflowModal
+          state={planningState}
+          data={data}
+          readiness={readiness}
+          onClose={handleClosePlanningWorkflow}
+          onFieldChange={handlePlanningFieldChange}
+          onPreview={handlePlanningPreview}
+          onCommit={handlePlanningCommit}
         />
         <BenefitPlanModal
           state={benefitPlanState}

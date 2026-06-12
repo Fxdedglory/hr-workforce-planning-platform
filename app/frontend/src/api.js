@@ -58,9 +58,16 @@ const endpoints = {
   trainingCertifications: '/api/training/certifications?limit=500',
   versions: '/api/adaptive/versions?limit=25',
   headcount: '/api/adaptive/headcount?limit=50',
+  headcountPlans: '/api/planning/headcount-plans?limit=100',
+  headcountPlanLines: '/api/planning/headcount-plan-lines?limit=500',
   laborBudget: '/api/adaptive/labor-budget?limit=50',
+  laborBudgets: '/api/planning/labor-budgets?limit=100',
+  laborBudgetLines: '/api/planning/labor-budget-lines?limit=500',
   scenarios: '/api/adaptive/scenarios?limit=25',
+  forecastWorkflowScenarios: '/api/planning/forecast-scenarios?limit=100',
+  forecastOutputs: '/api/planning/forecast-outputs?limit=500',
   planActual: '/api/adaptive/plan-actual?limit=50',
+  planningReportRequests: '/api/planning/report-requests?limit=100',
   exports: '/api/exports',
   freshness: '/api/monitoring/source-freshness',
   runHistory: '/api/monitoring/run-history',
@@ -133,10 +140,10 @@ const sectionEndpointKeys = {
     'onboardingTasks',
   ],
   'Training / Compliance': ['training', 'trainingCourses', 'trainingAssignments', 'trainingReminders', 'trainingCertifications', 'workers'],
-  'Headcount Planning': ['headcount', 'departments', 'positions'],
-  'Labor Budget': ['laborBudget', 'planActual', 'departments'],
-  'Forecast Scenarios': ['versions', 'scenarios', 'headcount', 'laborBudget', 'planActual'],
-  'Plan vs Actual': ['planActual', 'departments'],
+  'Headcount Planning': ['headcount', 'headcountPlans', 'headcountPlanLines', 'departments', 'positions'],
+  'Labor Budget': ['laborBudget', 'laborBudgets', 'laborBudgetLines', 'headcountPlans', 'headcountPlanLines', 'planActual', 'departments'],
+  'Forecast Scenarios': ['versions', 'scenarios', 'forecastWorkflowScenarios', 'forecastOutputs', 'headcount', 'laborBudget', 'laborBudgets', 'planActual', 'departments'],
+  'Plan vs Actual': ['planActual', 'planningReportRequests', 'departments'],
   'Reports / Exports': ['exports', 'exportLatest', 'runHistory'],
   Administration: [
     'health',
@@ -504,6 +511,78 @@ export async function postTrainingCertificationCommit(payload) {
 
 export async function postTrainingCertificationRenew(certificationId, payload) {
   return postWorkflowCommit(`/api/training/certifications/${encodeURIComponent(certificationId)}/renew`, payload);
+}
+
+export async function postHeadcountPlanPreview(payload) {
+  return postWorkflowPreview('/api/planning/headcount-plans/preview', payload);
+}
+
+export async function postHeadcountPlanCommit(payload) {
+  return postWorkflowCommit('/api/planning/headcount-plans/commit', payload);
+}
+
+export async function postHeadcountPlanLineUpdate(planId, payload) {
+  return postWorkflowCommit(`/api/planning/headcount-plans/${encodeURIComponent(planId)}/line-update`, payload);
+}
+
+export async function postHeadcountPlanSubmit(planId, payload) {
+  return postWorkflowCommit(`/api/planning/headcount-plans/${encodeURIComponent(planId)}/submit`, payload);
+}
+
+export async function postHeadcountPlanApprove(planId, payload) {
+  return postWorkflowCommit(`/api/planning/headcount-plans/${encodeURIComponent(planId)}/approve`, payload);
+}
+
+export async function postHeadcountPlanReject(planId, payload) {
+  return postWorkflowCommit(`/api/planning/headcount-plans/${encodeURIComponent(planId)}/reject`, payload);
+}
+
+export async function postLaborBudgetPreview(payload) {
+  return postWorkflowPreview('/api/planning/labor-budgets/preview', payload);
+}
+
+export async function postLaborBudgetCommit(payload) {
+  return postWorkflowCommit('/api/planning/labor-budgets/commit', payload);
+}
+
+export async function postLaborBudgetLineUpdate(budgetId, payload) {
+  return postWorkflowCommit(`/api/planning/labor-budgets/${encodeURIComponent(budgetId)}/line-update`, payload);
+}
+
+export async function postLaborBudgetSubmit(budgetId, payload) {
+  return postWorkflowCommit(`/api/planning/labor-budgets/${encodeURIComponent(budgetId)}/submit`, payload);
+}
+
+export async function postLaborBudgetApprove(budgetId, payload) {
+  return postWorkflowCommit(`/api/planning/labor-budgets/${encodeURIComponent(budgetId)}/approve`, payload);
+}
+
+export async function postLaborBudgetReject(budgetId, payload) {
+  return postWorkflowCommit(`/api/planning/labor-budgets/${encodeURIComponent(budgetId)}/reject`, payload);
+}
+
+export async function postForecastScenarioPreview(payload) {
+  return postWorkflowPreview('/api/planning/forecast-scenarios/preview', payload);
+}
+
+export async function postForecastScenarioCommit(payload) {
+  return postWorkflowCommit('/api/planning/forecast-scenarios/commit', payload);
+}
+
+export async function postForecastScenarioCompare(payload) {
+  return postWorkflowPreview('/api/planning/forecast-scenarios/compare', payload);
+}
+
+export async function postForecastScenarioPromote(scenarioId, payload) {
+  return postWorkflowCommit(`/api/planning/forecast-scenarios/${encodeURIComponent(scenarioId)}/promote-to-budget`, payload);
+}
+
+export async function postPlanVsActualReport(payload) {
+  return postWorkflowPreview('/api/planning/plan-vs-actual/report', payload);
+}
+
+export async function postPlanVsActualExport(payload) {
+  return postWorkflowCommit('/api/planning/plan-vs-actual/export', payload);
 }
 
 export async function getWorkerAssignmentContext(workerId) {
