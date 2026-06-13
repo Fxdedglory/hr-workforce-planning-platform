@@ -91,10 +91,34 @@ class ScheduleBuilderService:
         *,
         actor: ActorContext | None = None,
     ) -> dict[str, Any]:
+        schedule_id = request.schedule_id.strip() or self.repository.generate_next_employee_schedule_block_id()
+        existing = self.repository.find_employee_schedule_block(schedule_id)
+        if existing is not None:
+            requested = {
+                "employee_id": request.employee_id.strip(),
+                "date": request.date.strip(),
+                "start_time": request.start_time.strip(),
+                "end_time": request.end_time.strip(),
+                "location": request.location.strip(),
+                "department": request.department.strip(),
+                "role_or_job": request.role_or_job.strip(),
+                "status": self._status_key(request.status),
+            }
+            existing_projection = {key: existing.get(key, "") for key in requested}
+            if existing_projection == requested:
+                return {
+                    "status": "completed",
+                    "operation_type": "schedule_created",
+                    "schedule_id": schedule_id,
+                    "created_schedule": existing,
+                    "blocking_errors": [],
+                    "warnings": [],
+                    "idempotent_replay": True,
+                }
+            return self._blocked_payload("schedule_create", ["schedule_id already exists with different values."], {"existing_schedule": existing})
         errors, context = self._validate_request(request)
         if errors:
             return self._blocked_payload("schedule_create", errors, context)
-        schedule_id = request.schedule_id.strip() or self.repository.generate_next_employee_schedule_block_id()
         timestamp = self._now_utc_iso()
         row = self._with_source_metadata(
             {
@@ -118,6 +142,7 @@ class ScheduleBuilderService:
         )
         self.repository.append_rows(self.TABLE_NAME, [row])
         self._audit("SCHEDULE_BLOCK_CREATED", actor, schedule_id, None, row)
+        self._emit_schedule_event(row, actor, "created")
         return {
             "status": "completed",
             "operation_type": "schedule_created",
@@ -137,6 +162,8 @@ class ScheduleBuilderService:
         existing = self.repository.find_employee_schedule_block(schedule_id)
         if existing is None:
             raise ControlPlaneValidationError(f"schedule_id {schedule_id} was not found.")
+        if self._status_key(existing.get("status")) == "cancelled":
+            return self._blocked_payload("schedule_update", ["cancelled schedule blocks cannot be edited."], {"existing_schedule": existing})
         errors, context = self._validate_request(request, existing_schedule_id=schedule_id)
         if errors:
             return self._blocked_payload("schedule_update", errors, {**context, "existing_schedule": existing})
@@ -162,6 +189,7 @@ class ScheduleBuilderService:
                 break
         self.repository.write_rows(self.TABLE_NAME, rows)
         self._audit("SCHEDULE_BLOCK_UPDATED", actor, schedule_id, before, updated)
+        self._emit_schedule_event(updated, actor, "updated")
         return {
             "status": "completed",
             "operation_type": "schedule_updated",
@@ -199,6 +227,7 @@ class ScheduleBuilderService:
                 break
         self.repository.write_rows(self.TABLE_NAME, rows)
         self._audit("SCHEDULE_BLOCK_CANCELLED", actor, schedule_id, before, updated)
+        self._emit_schedule_event(updated, actor, "cancelled")
         return {
             "status": "completed",
             "operation_type": "schedule_cancelled",
@@ -315,6 +344,23 @@ class ScheduleBuilderService:
             request_id=schedule_id,
             before_snapshot=before,
             after_snapshot=after,
+        )
+
+    def _emit_schedule_event(self, schedule: dict[str, Any], actor: ActorContext | None, change_type: str) -> None:
+        self.control_plane.emit_data_event(
+            event_type="schedule.changed",
+            aggregate_type="schedule_block",
+            aggregate_id=schedule.get("schedule_id", ""),
+            actor=actor,
+            request_id=schedule.get("schedule_id", ""),
+            payload={
+                "schedule_id": schedule.get("schedule_id", ""),
+                "employee_id": schedule.get("employee_id", ""),
+                "date": schedule.get("date", ""),
+                "status": schedule.get("status", ""),
+                "change_type": change_type,
+            },
+            sensitivity_classification="employee_pii",
         )
 
     def _with_source_metadata(

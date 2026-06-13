@@ -3296,6 +3296,86 @@ td {
   grid-template-columns: repeat(3, minmax(220px, 1fr));
 }
 
+.admin-card-grid {
+  padding: 1rem;
+}
+
+.admin-action-card {
+  background: #f8fafc;
+  border: 1px solid var(--hris-soft-border);
+  border-radius: 8px;
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+  padding: 0.85rem;
+}
+
+.admin-action-card strong,
+.admin-action-card span,
+.admin-action-card small {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-action-card span,
+.admin-action-card small {
+  color: #64748b;
+  font-size: 0.8rem;
+}
+
+.report-field-grid {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: repeat(4, minmax(170px, 1fr));
+  padding: 1rem;
+}
+
+.report-field-chip {
+  align-items: flex-start;
+  background: #f8fafc;
+  border: 1px solid var(--hris-soft-border);
+  border-radius: 8px;
+  color: var(--hris-navy);
+  display: grid;
+  gap: 0.3rem;
+  justify-items: start;
+  min-height: 72px;
+  padding: 0.7rem;
+  text-align: left;
+}
+
+.report-field-chip.active {
+  background: #e8f1fb;
+  border-color: #91b8de;
+}
+
+.report-field-chip span {
+  color: #64748b;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.admin-filter-field {
+  display: grid;
+  gap: 0.4rem;
+  padding: 1rem 1rem 0;
+}
+
+.admin-filter-field span {
+  color: #52647c;
+  font-size: 0.75rem;
+  font-weight: 850;
+  text-transform: uppercase;
+}
+
+.admin-filter-field input {
+  border: 1px solid var(--hris-border);
+  border-radius: 6px;
+  font: inherit;
+  min-height: 40px;
+  padding: 0.62rem 0.72rem;
+}
+
 .admin-role-card {
   display: grid;
   gap: 0.9rem;
@@ -3400,7 +3480,8 @@ td {
   .department-card-grid,
   .export-template-grid,
   .admin-card-grid,
-  .integration-grid {
+  .integration-grid,
+  .report-field-grid {
     grid-template-columns: repeat(2, minmax(180px, 1fr));
   }
 
@@ -3467,6 +3548,7 @@ td {
   .export-template-grid,
   .admin-card-grid,
   .integration-grid,
+  .report-field-grid,
   .admin-user-row,
   .notification-setting-row {
     grid-template-columns: 1fr;

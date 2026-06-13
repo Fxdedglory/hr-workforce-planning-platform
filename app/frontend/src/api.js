@@ -74,7 +74,17 @@ const endpoints = {
   runHistory: '/api/monitoring/run-history',
   securityEvents: '/api/monitoring/security-events',
   userAccess: '/api/monitoring/user-access',
+  controlPlanePermissions: '/api/control-plane/permissions',
+  controlPlaneRoles: '/api/control-plane/roles',
   controlPlaneUsers: '/api/control-plane/users',
+  controlPlaneAuditEvents: '/api/control-plane/audit-events?limit=200',
+  reportCatalog: '/api/control-plane/reports/catalog',
+  savedReports: '/api/control-plane/reports/saved',
+  dataEvents: '/api/control-plane/data-events?limit=200',
+  integrations: '/api/control-plane/integrations?limit=200',
+  integrationEventMappings: '/api/control-plane/integration-event-mappings',
+  integrationSyncJobs: '/api/control-plane/integrations/sync-jobs',
+  integrationSyncHistory: '/api/control-plane/integrations/sync-history?limit=200',
   approvalInbox: '/api/control-plane/approval-inbox',
   notificationTemplates: '/api/control-plane/notifications/templates',
   workflowDefinitions: '/api/control-plane/workflow-definitions',
@@ -168,7 +178,17 @@ const sectionEndpointKeys = {
     'continuousLogs',
     'securityEvents',
     'userAccess',
+    'controlPlanePermissions',
+    'controlPlaneRoles',
     'controlPlaneUsers',
+    'controlPlaneAuditEvents',
+    'reportCatalog',
+    'savedReports',
+    'dataEvents',
+    'integrations',
+    'integrationEventMappings',
+    'integrationSyncJobs',
+    'integrationSyncHistory',
     'approvalInbox',
     'notificationTemplates',
     'workflowDefinitions',
@@ -315,6 +335,163 @@ async function postControlPlaneAction(path, payload = {}) {
     throw new Error(detail || `${response.status} ${response.statusText}`);
   }
   return response.json();
+}
+
+async function putControlPlaneAction(path, payload = {}) {
+  const response = await fetch(`${API_BASE_URL}${routedApiPath(path)}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-User-Id': HRIS_USER_ID,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(detail || `${response.status} ${response.statusText}`);
+  }
+  return response.json();
+}
+
+async function deleteControlPlaneAction(path) {
+  const response = await fetch(`${API_BASE_URL}${routedApiPath(path)}`, {
+    method: 'DELETE',
+    headers: {
+      'X-User-Id': HRIS_USER_ID,
+    },
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(detail || `${response.status} ${response.statusText}`);
+  }
+  return response.json();
+}
+
+export async function postControlPlaneRole(payload) {
+  return postControlPlaneAction('/api/control-plane/roles', payload);
+}
+
+export async function putControlPlaneRole(roleId, payload) {
+  return putControlPlaneAction(`/api/control-plane/roles/${encodeURIComponent(roleId)}`, payload);
+}
+
+export async function postControlPlaneRolePermission(roleId, payload) {
+  return postControlPlaneAction(`/api/control-plane/roles/${encodeURIComponent(roleId)}/permissions`, payload);
+}
+
+export async function deleteControlPlaneRolePermission(roleId, permission) {
+  return deleteControlPlaneAction(`/api/control-plane/roles/${encodeURIComponent(roleId)}/permissions/${encodeURIComponent(permission)}`);
+}
+
+export async function postControlPlaneRoleDeactivate(roleId) {
+  return postControlPlaneAction(`/api/control-plane/roles/${encodeURIComponent(roleId)}/deactivate`, {});
+}
+
+export async function postControlPlaneUser(payload) {
+  return postControlPlaneAction('/api/control-plane/users', payload);
+}
+
+export async function putControlPlaneUserStatus(userId, payload) {
+  return putControlPlaneAction(`/api/control-plane/users/${encodeURIComponent(userId)}/status`, payload);
+}
+
+export async function putControlPlaneUserEmployeeLink(userId, payload) {
+  return putControlPlaneAction(`/api/control-plane/users/${encodeURIComponent(userId)}/employee-link`, payload);
+}
+
+export async function postControlPlaneUserRole(userId, payload) {
+  return postControlPlaneAction(`/api/control-plane/users/${encodeURIComponent(userId)}/roles`, payload);
+}
+
+export async function deleteControlPlaneUserRole(userId, roleId) {
+  return deleteControlPlaneAction(`/api/control-plane/users/${encodeURIComponent(userId)}/roles/${encodeURIComponent(roleId)}`);
+}
+
+export async function putSecuritySettings(payload) {
+  return putControlPlaneAction('/api/control-plane/security-settings', payload);
+}
+
+export async function postIntegrationConnection(payload) {
+  return postControlPlaneAction('/api/control-plane/integrations', payload);
+}
+
+export async function putIntegrationConnection(connectionId, payload) {
+  return putControlPlaneAction(`/api/control-plane/integrations/${encodeURIComponent(connectionId)}`, payload);
+}
+
+export async function postIntegrationStatus(connectionId, status) {
+  return postControlPlaneAction(`/api/control-plane/integrations/${encodeURIComponent(connectionId)}/status`, { status });
+}
+
+export async function getControlPlaneAuditEvents(filters = {}) {
+  const params = new URLSearchParams();
+  Object.entries(filters).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && String(value).trim()) {
+      params.set(key, String(value).trim());
+    }
+  });
+  if (!params.has('limit')) params.set('limit', '200');
+  return getJson(`/api/control-plane/audit-events?${params.toString()}`);
+}
+
+export async function postReportQuery(payload) {
+  return postControlPlaneAction('/api/control-plane/reports/query', payload);
+}
+
+export async function postSavedReport(payload) {
+  return postControlPlaneAction('/api/control-plane/reports/saved', payload);
+}
+
+export async function putSavedReport(reportId, payload) {
+  return putControlPlaneAction(`/api/control-plane/reports/saved/${encodeURIComponent(reportId)}`, payload);
+}
+
+export async function postSavedReportRun(reportId) {
+  return postControlPlaneAction(`/api/control-plane/reports/saved/${encodeURIComponent(reportId)}/run`, {});
+}
+
+export async function postSavedReportDeactivate(reportId) {
+  return postControlPlaneAction(`/api/control-plane/reports/saved/${encodeURIComponent(reportId)}/deactivate`, {});
+}
+
+export async function postReportExport(payload) {
+  return postControlPlaneAction('/api/control-plane/reports/export', payload);
+}
+
+export async function postSavedReportExport(reportId, maxRows = 1000) {
+  return postControlPlaneAction(`/api/control-plane/reports/saved/${encodeURIComponent(reportId)}/export?max_rows=${encodeURIComponent(maxRows)}`, {});
+}
+
+export async function postDataEventReplay(payload) {
+  return postControlPlaneAction('/api/control-plane/data-events/replay', payload);
+}
+
+export async function postDataEventMarkReplayed(eventId) {
+  return postControlPlaneAction(`/api/control-plane/data-events/${encodeURIComponent(eventId)}/mark-replayed`, {});
+}
+
+export async function postIntegrationEventMapping(payload) {
+  return postControlPlaneAction('/api/control-plane/integration-event-mappings', payload);
+}
+
+export async function putIntegrationEventMapping(mappingId, payload) {
+  return putControlPlaneAction(`/api/control-plane/integration-event-mappings/${encodeURIComponent(mappingId)}`, payload);
+}
+
+export async function postIntegrationEventMappingStatus(mappingId, status) {
+  return postControlPlaneAction(`/api/control-plane/integration-event-mappings/${encodeURIComponent(mappingId)}/status`, { status });
+}
+
+export async function postIntegrationSyncJob(payload) {
+  return postControlPlaneAction('/api/control-plane/integrations/sync-jobs', payload);
+}
+
+export async function postIntegrationSyncRun(jobId, payload) {
+  return postControlPlaneAction(`/api/control-plane/integrations/sync-jobs/${encodeURIComponent(jobId)}/runs`, payload);
+}
+
+export async function postIntegrationSyncRunCancel(runId) {
+  return postControlPlaneAction(`/api/control-plane/integrations/sync-runs/${encodeURIComponent(runId)}/cancel`, {});
 }
 
 export async function postApprovalApprove(approvalRequestId, payload) {

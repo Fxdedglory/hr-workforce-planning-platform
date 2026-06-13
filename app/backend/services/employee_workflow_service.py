@@ -349,6 +349,21 @@ class EmployeeWorkflowService:
             workflow_id=operation_id,
             request_id=operation_id,
         )
+        self.control_plane.emit_data_event(
+            event_type="leave.ended",
+            aggregate_type="leave",
+            aggregate_id=request.leave_id,
+            actor=actor,
+            request_id=operation_id,
+            correlation_id=operation_id,
+            payload={
+                "leave_id": request.leave_id,
+                "employee_id": updated_worker.get("worker_id", worker.get("worker_id", "")),
+                "actual_return_date": request.actual_return_date,
+                "status": updated_leave.get("status", "returned"),
+            },
+            sensitivity_classification="employee_pii",
+        )
         return {
             "status": "completed",
             "operation_id": operation_id,
@@ -517,7 +532,7 @@ class EmployeeWorkflowService:
             pass
         self._audit(event_type, actor, row["workflow_id"], before, updated)
         self._notify_terminal(updated, "workflow_completed")
-        self._emit_domain_event_hook(updated)
+        self._emit_domain_event_hook(updated, actor)
         return self._public_workflow_row(updated, include_sensitive=self._actor_can_read_sensitive(actor))
 
     def mark_rejected_workflow(self, approval_request_id: str, actor: ActorContext | None = None) -> dict[str, Any] | None:
@@ -1357,8 +1372,116 @@ class EmployeeWorkflowService:
             after_snapshot=after,
         )
 
-    def _emit_domain_event_hook(self, row: dict[str, Any]) -> None:
-        """Placeholder for Sprint 19 event hooks without introducing an event bus now."""
+    def _emit_domain_event_hook(self, row: dict[str, Any], actor: ActorContext | None) -> None:
+        workflow_type = str(row.get("workflow_type", ""))
+        request_payload = dict(row.get("request_payload") or {})
+        completion_payload = dict(row.get("completion_payload") or {})
+        workflow_id = row.get("workflow_id", "")
+        approval_request_id = row.get("approval_request_id", "")
+        employee_id = request_payload.get("employee_id") or request_payload.get("former_employee_id") or row.get("employee_id", "")
+
+        if workflow_type == "manager_change":
+            self.control_plane.emit_data_event(
+                event_type="manager.changed",
+                aggregate_type="employee",
+                aggregate_id=str(employee_id),
+                actor=actor,
+                request_id=workflow_id,
+                correlation_id=approval_request_id or workflow_id,
+                payload={
+                    "workflow_id": workflow_id,
+                    "approval_request_id": approval_request_id,
+                    "employee_id": employee_id,
+                    "manager_relationship_id": (completion_payload.get("created_manager_relationship") or {}).get("manager_relationship_id", ""),
+                    "proposed_manager_id": request_payload.get("proposed_manager_id", ""),
+                    "effective_date": request_payload.get("effective_date", ""),
+                },
+                sensitivity_classification="employee_pii",
+            )
+            return
+
+        if workflow_type == "promotion":
+            self.control_plane.emit_data_event(
+                event_type="promotion.completed",
+                aggregate_type="employee",
+                aggregate_id=str(employee_id),
+                actor=actor,
+                request_id=workflow_id,
+                correlation_id=approval_request_id or workflow_id,
+                payload={
+                    "workflow_id": workflow_id,
+                    "approval_request_id": approval_request_id,
+                    "employee_id": employee_id,
+                    "promotion_event_id": (completion_payload.get("promotion_event") or {}).get("promotion_event_id", ""),
+                    "from_job_profile_id": request_payload.get("current_job_id", ""),
+                    "to_job_profile_id": request_payload.get("proposed_job_id", ""),
+                    "effective_date": request_payload.get("effective_date", ""),
+                },
+                sensitivity_classification="employee_pii",
+            )
+            return
+
+        if workflow_type == "compensation_change":
+            self.control_plane.emit_data_event(
+                event_type="compensation.changed",
+                aggregate_type="employee",
+                aggregate_id=str(employee_id),
+                actor=actor,
+                request_id=workflow_id,
+                correlation_id=approval_request_id or workflow_id,
+                payload={
+                    "workflow_id": workflow_id,
+                    "approval_request_id": approval_request_id,
+                    "employee_id": employee_id,
+                    "compensation_id": (completion_payload.get("created_compensation") or {}).get("compensation_id", ""),
+                    "effective_date": request_payload.get("effective_date", ""),
+                    "value_redacted": True,
+                },
+                sensitivity_classification="compensation_sensitive",
+            )
+            return
+
+        if workflow_type == "rehire":
+            self.control_plane.emit_data_event(
+                event_type="employee.rehired",
+                aggregate_type="employee",
+                aggregate_id=str(employee_id),
+                actor=actor,
+                request_id=workflow_id,
+                correlation_id=approval_request_id or workflow_id,
+                payload={
+                    "workflow_id": workflow_id,
+                    "approval_request_id": approval_request_id,
+                    "employee_id": employee_id,
+                    "assignment_id": (completion_payload.get("created_assignment") or {}).get("assignment_id", ""),
+                    "position_id": request_payload.get("new_position", ""),
+                    "rehire_date": request_payload.get("rehire_date", ""),
+                    "compensation_value_redacted": True,
+                },
+                sensitivity_classification="compensation_sensitive",
+            )
+            return
+
+        if workflow_type == "leave_of_absence":
+            created_leave = completion_payload.get("created_leave") or {}
+            self.control_plane.emit_data_event(
+                event_type="leave.started",
+                aggregate_type="leave",
+                aggregate_id=created_leave.get("leave_id", workflow_id),
+                actor=actor,
+                request_id=workflow_id,
+                correlation_id=approval_request_id or workflow_id,
+                payload={
+                    "workflow_id": workflow_id,
+                    "approval_request_id": approval_request_id,
+                    "leave_id": created_leave.get("leave_id", ""),
+                    "employee_id": employee_id,
+                    "leave_type": created_leave.get("leave_type", request_payload.get("leave_type", "")),
+                    "start_date": request_payload.get("start_date", ""),
+                    "expected_return_date": request_payload.get("expected_return_date", ""),
+                },
+                sensitivity_classification="employee_pii",
+            )
 
     def _next_workflow_id(self) -> str:
         max_number = 0

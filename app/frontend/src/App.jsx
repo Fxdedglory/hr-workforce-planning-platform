@@ -6,11 +6,32 @@ import {
   loadCriticalSimulatorData,
   loadDashboardDetailData,
   loadSectionData,
+  deleteControlPlaneRolePermission,
+  deleteControlPlaneUserRole,
+  getControlPlaneAuditEvents,
   postApprovalApprove,
   postApprovalReject,
   postBenefitPlanCommit,
   postBenefitPlanPreview,
   postCompensationChangeSubmit,
+  postControlPlaneRole,
+  postControlPlaneRoleDeactivate,
+  postControlPlaneRolePermission,
+  postControlPlaneUser,
+  postControlPlaneUserRole,
+  postIntegrationConnection,
+  postIntegrationEventMapping,
+  postIntegrationEventMappingStatus,
+  postIntegrationSyncJob,
+  postIntegrationSyncRun,
+  postIntegrationSyncRunCancel,
+  postIntegrationStatus,
+  postReportExport,
+  postReportQuery,
+  postSavedReport,
+  postSavedReportDeactivate,
+  postSavedReportExport,
+  postSavedReportRun,
   postEmployeeEnrollmentCommit,
   postEmployeeEnrollmentPreview,
   postEnrollmentPeriodCommit,
@@ -98,6 +119,12 @@ import {
   postWorkerTransferPreview,
   postWorkScheduleCommit,
   postWorkSchedulePreview,
+  putControlPlaneRole,
+  putControlPlaneUserEmployeeLink,
+  putControlPlaneUserStatus,
+  putIntegrationConnection,
+  putIntegrationEventMapping,
+  putSecuritySettings,
   postSimulatorAction,
 } from './api.js';
 import { fallbackData } from './mockData.js';
@@ -9451,6 +9478,7 @@ const adminSections = [
   { label: 'Workflow Forms', icon: 'administration' },
   { label: 'Workflow Timeline', icon: 'calendar' },
   { label: 'Schedule Builder', icon: 'time' },
+  { label: 'Reports', icon: 'exports' },
   { label: 'Integrations', icon: 'forecast' },
   { label: 'Audit Log', icon: 'exports' },
 ];
@@ -9695,6 +9723,117 @@ function createScheduleBlockDefaults() {
   };
 }
 
+function createRoleFormDefaults() {
+  return {
+    role_id: '',
+    role_name: '',
+    description: '',
+    status: 'active',
+    permission: 'workforce.read',
+  };
+}
+
+function createUserAdminFormDefaults() {
+  return {
+    user_id: '',
+    email: '',
+    display_name: '',
+    status: 'active',
+    employee_id: '',
+    role_id: 'ROLE_EMPLOYEE',
+  };
+}
+
+function createSecuritySettingsDefaults(settings = {}) {
+  const domains = Array.isArray(settings.allowed_email_domains)
+    ? settings.allowed_email_domains.join(', ')
+    : settings.allowed_email_domains || '';
+  return {
+    session_timeout_minutes: settings.session_timeout_minutes || 30,
+    password_policy_enabled: Boolean(settings.password_policy_enabled),
+    mfa_required: Boolean(settings.mfa_required),
+    allowed_email_domains: domains,
+    approval_reauthentication_required: Boolean(settings.approval_reauthentication_required),
+    audit_retention_days: settings.audit_retention_days || 365,
+  };
+}
+
+function createIntegrationFormDefaults() {
+  return {
+    connection_id: '',
+    display_name: '',
+    integration_type: 'adp',
+    status: 'disabled',
+    config_metadata_json: '{ "environment": "demo" }',
+    credential_reference_json: '{ "reference_id": "vault/integration/demo" }',
+  };
+}
+
+function createReportBuilderDefaults() {
+  return {
+    domain: 'employees',
+    fieldsText: 'worker_id, display_name, current_status',
+    filterField: '',
+    filterOperator: 'contains',
+    filterValue: '',
+    sortField: '',
+    sortDirection: 'asc',
+    pageSize: 25,
+    reportName: '',
+    reportDescription: '',
+  };
+}
+
+function createIntegrationMappingFormDefaults() {
+  return {
+    mapping_id: '',
+    connection_id: '',
+    event_type: 'employee.updated',
+    status: 'enabled',
+    config_metadata_json: '{}',
+  };
+}
+
+function createIntegrationSyncJobFormDefaults() {
+  return {
+    job_id: '',
+    connection_id: '',
+    job_name: 'Manual domain event sync',
+    job_type: 'manual',
+    status: 'active',
+    schedule: '',
+    config_metadata_json: '{}',
+    force_status: 'succeeded',
+  };
+}
+
+function createAuditFilterDefaults() {
+  return {
+    actor: '',
+    target_type: '',
+    target_id: '',
+    event_type: '',
+    date_from: '',
+    date_to: '',
+    workflow_id: '',
+    correlation_id: '',
+    request_id: '',
+  };
+}
+
+function parseJsonObjectField(value, label) {
+  if (!String(value || '').trim()) return {};
+  try {
+    const parsed = JSON.parse(value);
+    if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') {
+      throw new Error(`${label} must be a JSON object.`);
+    }
+    return parsed;
+  } catch (error) {
+    throw new Error(`${label} must be valid JSON object text.`);
+  }
+}
+
 function Exports({ data, readiness, actionState, onExport, onOpenAction }) {
   const [activeCategory, setActiveCategory] = useState('All');
   const batches = data.exports?.batches ?? [];
@@ -9777,6 +9916,21 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
   const [scheduleForm, setScheduleForm] = useState(() => createScheduleBlockDefaults());
   const [scheduleWeekStart, setScheduleWeekStart] = useState(todayIsoDate());
   const [scheduleState, setScheduleState] = useState({ isSaving: false, editingId: '', message: '', error: '' });
+  const [roleForm, setRoleForm] = useState(() => createRoleFormDefaults());
+  const [roleState, setRoleState] = useState({ isSaving: false, message: '', error: '' });
+  const [userForm, setUserForm] = useState(() => createUserAdminFormDefaults());
+  const [userSearch, setUserSearch] = useState('');
+  const [userState, setUserState] = useState({ isSaving: false, message: '', error: '' });
+  const [securityForm, setSecurityForm] = useState(() => createSecuritySettingsDefaults());
+  const [securityState, setSecurityState] = useState({ isSaving: false, message: '', error: '' });
+  const [integrationForm, setIntegrationForm] = useState(() => createIntegrationFormDefaults());
+  const [integrationState, setIntegrationState] = useState({ isSaving: false, message: '', error: '' });
+  const [reportBuilderForm, setReportBuilderForm] = useState(() => createReportBuilderDefaults());
+  const [reportState, setReportState] = useState({ isSaving: false, preview: null, exportResult: null, message: '', error: '' });
+  const [integrationMappingForm, setIntegrationMappingForm] = useState(() => createIntegrationMappingFormDefaults());
+  const [integrationSyncJobForm, setIntegrationSyncJobForm] = useState(() => createIntegrationSyncJobFormDefaults());
+  const [auditFilters, setAuditFilters] = useState(() => createAuditFilterDefaults());
+  const [auditSearchState, setAuditSearchState] = useState({ isLoading: false, rows: null, message: '', error: '' });
   const build = data.health?.build || {};
   const storage = data.health?.storage || {};
   const auditRows = buildAuditRows(data);
@@ -9786,7 +9940,17 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
   const notificationTemplates = rowsOf(data.notificationTemplates);
   const workflowDefinitions = rowsOf(data.workflowDefinitions);
   const employeeWorkflowRequests = rowsOf(data.employeeWorkflowRequests);
+  const roleRows = data.controlPlaneRoles?.roles || [];
+  const permissionOptions = data.controlPlanePermissions?.all_permissions || [];
   const controlPlaneUsers = data.controlPlaneUsers?.users || [];
+  const auditEventRows = auditSearchState.rows || data.controlPlaneAuditEvents?.rows || [];
+  const reportCatalogDomains = data.reportCatalog?.domains || [];
+  const savedReportRows = data.savedReports?.reports || [];
+  const dataEventRows = data.dataEvents?.events || [];
+  const integrationRows = data.integrations?.connections || [];
+  const integrationMappingRows = data.integrationEventMappings?.mappings || data.integrations?.event_mappings || [];
+  const integrationSyncJobRows = data.integrationSyncJobs?.jobs || data.integrations?.sync_jobs || [];
+  const integrationSyncRuns = data.integrationSyncHistory?.runs || data.integrations?.sync_runs || [];
   const scheduleBlocks = rowsOf(data.scheduleBlocks);
   const workerRows = rowsOf(data.workers);
   const departmentRows = rowsOf(data.departments);
@@ -9850,6 +10014,565 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
       tone: storage.database_status || 'unknown',
     },
   ];
+
+  useEffect(() => {
+    const settingsPayload = data.securitySettings?.settings || data.securitySettings;
+    if (settingsPayload?.settings_id) {
+      setSecurityForm(createSecuritySettingsDefaults(settingsPayload));
+    }
+  }, [data.securitySettings?.settings?.updated_at, data.securitySettings?.updated_at]);
+
+  async function refreshAdministrationData() {
+    await onRefresh?.();
+  }
+
+  function handleRoleField(name, value) {
+    setRoleForm((current) => ({ ...current, [name]: value }));
+  }
+
+  function editRole(row) {
+    setRoleForm({
+      role_id: row.role_id || '',
+      role_name: row.role_name || '',
+      description: row.description || '',
+      status: row.status || 'active',
+      permission: (row.permissions || [])[0] || permissionOptions[0] || 'workforce.read',
+    });
+    setRoleState({ isSaving: false, message: `Editing ${row.role_id}`, error: '' });
+  }
+
+  async function handleRoleSave(event) {
+    event.preventDefault();
+    if (workflowActionsDisabled || roleState.isSaving) return;
+    if (!roleForm.role_name.trim()) {
+      setRoleState({ isSaving: false, message: '', error: 'Role name is required.' });
+      return;
+    }
+    const confirmed = window.confirm(`${roleForm.role_id ? 'Update' : 'Create'} role ${roleForm.role_name}?`);
+    if (!confirmed) return;
+    setRoleState({ isSaving: true, message: 'Saving role', error: '' });
+    try {
+      const payload = {
+        role_name: roleForm.role_name,
+        description: roleForm.description,
+        status: roleForm.status || 'active',
+      };
+      const result = roleForm.role_id
+        ? await putControlPlaneRole(roleForm.role_id, payload)
+        : await postControlPlaneRole(payload);
+      await refreshAdministrationData();
+      setRoleForm({ ...createRoleFormDefaults(), role_id: result.role_id || '' });
+      setRoleState({ isSaving: false, message: `Role saved: ${result.role_id}`, error: '' });
+    } catch (error) {
+      setRoleState({ isSaving: false, message: '', error: `Role save failed: ${error?.message || 'request failed'}` });
+    }
+  }
+
+  async function handleRolePermissionAdd(event) {
+    event.preventDefault();
+    if (workflowActionsDisabled || roleState.isSaving || !roleForm.role_id || !roleForm.permission) return;
+    setRoleState({ isSaving: true, message: 'Updating role permission', error: '' });
+    try {
+      await postControlPlaneRolePermission(roleForm.role_id, { permission: roleForm.permission, status: 'active' });
+      await refreshAdministrationData();
+      setRoleState({ isSaving: false, message: `Permission added: ${roleForm.permission}`, error: '' });
+    } catch (error) {
+      setRoleState({ isSaving: false, message: '', error: `Permission update failed: ${error?.message || 'request failed'}` });
+    }
+  }
+
+  async function handleRolePermissionRemove(roleId, permission) {
+    if (workflowActionsDisabled || roleState.isSaving) return;
+    if (!window.confirm(`Remove ${permission} from ${roleId}?`)) return;
+    setRoleState({ isSaving: true, message: 'Removing role permission', error: '' });
+    try {
+      await deleteControlPlaneRolePermission(roleId, permission);
+      await refreshAdministrationData();
+      setRoleState({ isSaving: false, message: `Permission removed: ${permission}`, error: '' });
+    } catch (error) {
+      setRoleState({ isSaving: false, message: '', error: `Permission removal failed: ${error?.message || 'request failed'}` });
+    }
+  }
+
+  async function handleRoleDeactivate(roleId) {
+    if (workflowActionsDisabled || roleState.isSaving) return;
+    if (!window.confirm(`Deactivate role ${roleId}? Protected system roles will be blocked by the backend.`)) return;
+    setRoleState({ isSaving: true, message: 'Deactivating role', error: '' });
+    try {
+      await postControlPlaneRoleDeactivate(roleId);
+      await refreshAdministrationData();
+      setRoleState({ isSaving: false, message: `Role deactivated: ${roleId}`, error: '' });
+    } catch (error) {
+      setRoleState({ isSaving: false, message: '', error: `Role deactivation failed: ${error?.message || 'request failed'}` });
+    }
+  }
+
+  function handleUserField(name, value) {
+    setUserForm((current) => ({ ...current, [name]: value }));
+  }
+
+  function editUser(row) {
+    setUserForm({
+      user_id: row.user_id || '',
+      email: row.email || '',
+      display_name: row.display_name || '',
+      status: row.status || 'active',
+      employee_id: row.employee_id || '',
+      role_id: (row.roles || [])[0]?.role_id || roleRows[0]?.role_id || 'ROLE_EMPLOYEE',
+    });
+    setUserState({ isSaving: false, message: `Editing ${row.user_id}`, error: '' });
+  }
+
+  async function handleUserSave(event) {
+    event.preventDefault();
+    if (workflowActionsDisabled || userState.isSaving) return;
+    if (!userForm.email.trim() || !userForm.display_name.trim()) {
+      setUserState({ isSaving: false, message: '', error: 'Display name and email are required.' });
+      return;
+    }
+    if (!window.confirm(`Save user ${userForm.user_id || userForm.email}?`)) return;
+    setUserState({ isSaving: true, message: 'Saving user', error: '' });
+    try {
+      const result = await postControlPlaneUser({
+        user_id: userForm.user_id || undefined,
+        email: userForm.email,
+        display_name: userForm.display_name,
+        status: userForm.status,
+        employee_id: userForm.employee_id,
+      });
+      await refreshAdministrationData();
+      setUserForm((current) => ({ ...current, user_id: result.user_id || current.user_id }));
+      setUserState({ isSaving: false, message: `User saved: ${result.user_id}`, error: '' });
+    } catch (error) {
+      setUserState({ isSaving: false, message: '', error: `User save failed: ${error?.message || 'request failed'}` });
+    }
+  }
+
+  async function handleUserStatus(status) {
+    if (workflowActionsDisabled || userState.isSaving || !userForm.user_id) return;
+    if (!window.confirm(`Set ${userForm.user_id} to ${status}? Last-admin protection is enforced by the backend.`)) return;
+    setUserState({ isSaving: true, message: 'Updating user status', error: '' });
+    try {
+      const result = await putControlPlaneUserStatus(userForm.user_id, { status });
+      await refreshAdministrationData();
+      setUserForm((current) => ({ ...current, status: result.status || status }));
+      setUserState({ isSaving: false, message: `User status updated: ${result.status}`, error: '' });
+    } catch (error) {
+      setUserState({ isSaving: false, message: '', error: `Status update failed: ${error?.message || 'request failed'}` });
+    }
+  }
+
+  async function handleUserEmployeeLink() {
+    if (workflowActionsDisabled || userState.isSaving || !userForm.user_id) return;
+    setUserState({ isSaving: true, message: 'Linking employee', error: '' });
+    try {
+      await putControlPlaneUserEmployeeLink(userForm.user_id, { employee_id: userForm.employee_id });
+      await refreshAdministrationData();
+      setUserState({ isSaving: false, message: `Employee link updated for ${userForm.user_id}`, error: '' });
+    } catch (error) {
+      setUserState({ isSaving: false, message: '', error: `Employee link failed: ${error?.message || 'request failed'}` });
+    }
+  }
+
+  async function handleUserRoleAssign() {
+    if (workflowActionsDisabled || userState.isSaving || !userForm.user_id || !userForm.role_id) return;
+    setUserState({ isSaving: true, message: 'Assigning role', error: '' });
+    try {
+      await postControlPlaneUserRole(userForm.user_id, { role_id: userForm.role_id, status: 'active' });
+      await refreshAdministrationData();
+      setUserState({ isSaving: false, message: `Role assigned: ${userForm.role_id}`, error: '' });
+    } catch (error) {
+      setUserState({ isSaving: false, message: '', error: `Role assignment failed: ${error?.message || 'request failed'}` });
+    }
+  }
+
+  async function handleUserRoleRemove(roleId) {
+    if (workflowActionsDisabled || userState.isSaving || !userForm.user_id || !roleId) return;
+    if (!window.confirm(`Remove role ${roleId} from ${userForm.user_id}?`)) return;
+    setUserState({ isSaving: true, message: 'Removing role', error: '' });
+    try {
+      await deleteControlPlaneUserRole(userForm.user_id, roleId);
+      await refreshAdministrationData();
+      setUserState({ isSaving: false, message: `Role removed: ${roleId}`, error: '' });
+    } catch (error) {
+      setUserState({ isSaving: false, message: '', error: `Role removal failed: ${error?.message || 'request failed'}` });
+    }
+  }
+
+  function handleSecurityField(name, value) {
+    setSecurityForm((current) => ({ ...current, [name]: value }));
+  }
+
+  async function handleSecuritySave(event) {
+    event.preventDefault();
+    if (workflowActionsDisabled || securityState.isSaving) return;
+    const timeout = Number(securityForm.session_timeout_minutes);
+    const retention = Number(securityForm.audit_retention_days);
+    const domains = String(securityForm.allowed_email_domains || '')
+      .split(',')
+      .map((domain) => domain.trim().toLowerCase())
+      .filter(Boolean);
+    if (!Number.isFinite(timeout) || timeout < 5) {
+      setSecurityState({ isSaving: false, message: '', error: 'Session timeout must be at least 5 minutes.' });
+      return;
+    }
+    if (!Number.isFinite(retention) || retention < 30) {
+      setSecurityState({ isSaving: false, message: '', error: 'Audit retention must be at least 30 days.' });
+      return;
+    }
+    if (domains.some((domain) => !domain.includes('.') || domain.includes('@'))) {
+      setSecurityState({ isSaving: false, message: '', error: 'Allowed email domains must look like example.com.' });
+      return;
+    }
+    if (!window.confirm('Update security settings?')) return;
+    setSecurityState({ isSaving: true, message: 'Saving security settings', error: '' });
+    try {
+      const result = await putSecuritySettings({
+        session_timeout_minutes: timeout,
+        password_policy_enabled: Boolean(securityForm.password_policy_enabled),
+        mfa_required: Boolean(securityForm.mfa_required),
+        allowed_email_domains: domains,
+        approval_reauthentication_required: Boolean(securityForm.approval_reauthentication_required),
+        audit_retention_days: retention,
+      });
+      await refreshAdministrationData();
+      setSecurityForm(createSecuritySettingsDefaults(result));
+      setSecurityState({ isSaving: false, message: 'Security settings saved.', error: '' });
+    } catch (error) {
+      setSecurityState({ isSaving: false, message: '', error: `Security update failed: ${error?.message || 'request failed'}` });
+    }
+  }
+
+  function handleIntegrationField(name, value) {
+    setIntegrationForm((current) => ({ ...current, [name]: value }));
+  }
+
+  function editIntegration(row) {
+    setIntegrationForm({
+      connection_id: row.connection_id || '',
+      display_name: row.display_name || '',
+      integration_type: row.integration_type || 'adp',
+      status: row.status || 'disabled',
+      config_metadata_json: JSON.stringify(row.config_metadata || {}, null, 2),
+      credential_reference_json: JSON.stringify(row.credential_reference || {}, null, 2),
+    });
+    setIntegrationState({ isSaving: false, message: `Editing ${row.connection_id}`, error: '' });
+  }
+
+  async function handleIntegrationSave(event) {
+    event.preventDefault();
+    if (workflowActionsDisabled || integrationState.isSaving) return;
+    let configMetadata;
+    let credentialReference;
+    try {
+      configMetadata = parseJsonObjectField(integrationForm.config_metadata_json, 'Config metadata');
+      credentialReference = parseJsonObjectField(integrationForm.credential_reference_json, 'Credential reference');
+    } catch (error) {
+      setIntegrationState({ isSaving: false, message: '', error: error.message });
+      return;
+    }
+    if (!integrationForm.display_name.trim()) {
+      setIntegrationState({ isSaving: false, message: '', error: 'Integration display name is required.' });
+      return;
+    }
+    if (!window.confirm(`${integrationForm.connection_id ? 'Update' : 'Create'} integration ${integrationForm.display_name}?`)) return;
+    setIntegrationState({ isSaving: true, message: 'Saving integration', error: '' });
+    try {
+      const payload = {
+        display_name: integrationForm.display_name,
+        integration_type: integrationForm.integration_type,
+        status: integrationForm.status || 'disabled',
+        config_metadata: configMetadata,
+        credential_reference: credentialReference,
+      };
+      const result = integrationForm.connection_id
+        ? await putIntegrationConnection(integrationForm.connection_id, payload)
+        : await postIntegrationConnection({ ...payload, status: 'disabled' });
+      await refreshAdministrationData();
+      setIntegrationForm((current) => ({ ...current, connection_id: result.connection_id || current.connection_id }));
+      setIntegrationState({ isSaving: false, message: `Integration saved: ${result.connection_id}`, error: '' });
+    } catch (error) {
+      setIntegrationState({ isSaving: false, message: '', error: `Integration save failed: ${error?.message || 'request failed'}` });
+    }
+  }
+
+  async function handleIntegrationStatus(row, status) {
+    if (workflowActionsDisabled || integrationState.isSaving || !row.connection_id) return;
+    if (!window.confirm(`${displayFromCode(status)} integration ${row.connection_id}?`)) return;
+    setIntegrationState({ isSaving: true, message: 'Updating integration status', error: '' });
+    try {
+      await postIntegrationStatus(row.connection_id, status);
+      await refreshAdministrationData();
+      setIntegrationState({ isSaving: false, message: `Integration ${status}: ${row.connection_id}`, error: '' });
+    } catch (error) {
+      setIntegrationState({ isSaving: false, message: '', error: `Integration status failed: ${error?.message || 'request failed'}` });
+    }
+  }
+
+  function selectedReportDomain() {
+    return reportCatalogDomains.find((domain) => domain.domain === reportBuilderForm.domain) || reportCatalogDomains[0] || { domain: 'employees', fields: [] };
+  }
+
+  function reportFieldKeysFromText(value = reportBuilderForm.fieldsText) {
+    return String(value || '')
+      .split(/[\n,]+/)
+      .map((field) => field.trim())
+      .filter(Boolean);
+  }
+
+  function reportQueryPayload() {
+    const fields = reportFieldKeysFromText();
+    const filters = reportBuilderForm.filterField && reportBuilderForm.filterValue
+      ? [{ field: reportBuilderForm.filterField, op: reportBuilderForm.filterOperator || 'contains', value: reportBuilderForm.filterValue }]
+      : [];
+    const sort = reportBuilderForm.sortField
+      ? { field: reportBuilderForm.sortField, direction: reportBuilderForm.sortDirection || 'asc' }
+      : null;
+    return {
+      domain: reportBuilderForm.domain,
+      fields,
+      filters,
+      sort,
+      page: 1,
+      page_size: Number(reportBuilderForm.pageSize) || 25,
+    };
+  }
+
+  function handleReportBuilderField(name, value) {
+    if (name === 'domain') {
+      const domain = reportCatalogDomains.find((item) => item.domain === value);
+      const fieldText = (domain?.fields || []).slice(0, 4).map((field) => field.key).join(', ');
+      setReportBuilderForm((current) => ({
+        ...current,
+        domain: value,
+        fieldsText: fieldText || current.fieldsText,
+        filterField: '',
+        sortField: '',
+      }));
+      return;
+    }
+    setReportBuilderForm((current) => ({ ...current, [name]: value }));
+  }
+
+  async function handleReportPreview(event) {
+    event.preventDefault();
+    if (workflowActionsDisabled || reportState.isSaving) return;
+    setReportState((current) => ({ ...current, isSaving: true, message: 'Running report preview', error: '', exportResult: null }));
+    try {
+      const result = await postReportQuery(reportQueryPayload());
+      setReportState({ isSaving: false, preview: result, exportResult: null, message: `${formatNumber(result.total || 0)} rows matched.`, error: '' });
+    } catch (error) {
+      setReportState((current) => ({ ...current, isSaving: false, message: '', error: `Report preview failed: ${error?.message || 'request failed'}` }));
+    }
+  }
+
+  async function handleSavedReportSave() {
+    if (workflowActionsDisabled || reportState.isSaving) return;
+    if (!reportBuilderForm.reportName.trim()) {
+      setReportState((current) => ({ ...current, error: 'Report name is required before saving.' }));
+      return;
+    }
+    if (!window.confirm(`Save report ${reportBuilderForm.reportName}?`)) return;
+    setReportState((current) => ({ ...current, isSaving: true, message: 'Saving report', error: '' }));
+    try {
+      const result = await postSavedReport({
+        name: reportBuilderForm.reportName,
+        description: reportBuilderForm.reportDescription,
+        query: reportQueryPayload(),
+      });
+      await refreshAdministrationData();
+      setReportState((current) => ({ ...current, isSaving: false, message: `Saved report: ${result.report_id}`, error: '' }));
+    } catch (error) {
+      setReportState((current) => ({ ...current, isSaving: false, message: '', error: `Save report failed: ${error?.message || 'request failed'}` }));
+    }
+  }
+
+  async function handleSavedReportRun(reportId) {
+    if (workflowActionsDisabled || reportState.isSaving) return;
+    setReportState((current) => ({ ...current, isSaving: true, message: 'Running saved report', error: '', exportResult: null }));
+    try {
+      const result = await postSavedReportRun(reportId);
+      await refreshAdministrationData();
+      setReportState({ isSaving: false, preview: result, exportResult: null, message: `Saved report run: ${result.run?.run_id || reportId}`, error: '' });
+    } catch (error) {
+      setReportState((current) => ({ ...current, isSaving: false, message: '', error: `Saved report run failed: ${error?.message || 'request failed'}` }));
+    }
+  }
+
+  async function handleSavedReportDeactivate(reportId) {
+    if (workflowActionsDisabled || reportState.isSaving) return;
+    if (!window.confirm(`Deactivate saved report ${reportId}?`)) return;
+    setReportState((current) => ({ ...current, isSaving: true, message: 'Deactivating report', error: '' }));
+    try {
+      await postSavedReportDeactivate(reportId);
+      await refreshAdministrationData();
+      setReportState((current) => ({ ...current, isSaving: false, message: `Saved report deactivated: ${reportId}`, error: '' }));
+    } catch (error) {
+      setReportState((current) => ({ ...current, isSaving: false, message: '', error: `Deactivate report failed: ${error?.message || 'request failed'}` }));
+    }
+  }
+
+  async function handleReportExport() {
+    if (workflowActionsDisabled || reportState.isSaving) return;
+    if (!window.confirm('Export this report preview to CSV? Field-level permissions are enforced by the backend.')) return;
+    setReportState((current) => ({ ...current, isSaving: true, message: 'Exporting CSV', error: '' }));
+    try {
+      const result = await postReportExport({ query: reportQueryPayload(), format: 'csv', max_rows: 1000 });
+      await refreshAdministrationData();
+      setReportState((current) => ({ ...current, isSaving: false, exportResult: result, message: `CSV export ready: ${result.filename}`, error: '' }));
+    } catch (error) {
+      setReportState((current) => ({ ...current, isSaving: false, message: '', error: `CSV export failed: ${error?.message || 'request failed'}` }));
+    }
+  }
+
+  async function handleSavedReportExport(reportId) {
+    if (workflowActionsDisabled || reportState.isSaving) return;
+    if (!window.confirm(`Export saved report ${reportId} to CSV?`)) return;
+    setReportState((current) => ({ ...current, isSaving: true, message: 'Exporting saved report', error: '' }));
+    try {
+      const result = await postSavedReportExport(reportId, 1000);
+      await refreshAdministrationData();
+      setReportState((current) => ({ ...current, isSaving: false, exportResult: result, message: `CSV export ready: ${result.filename}`, error: '' }));
+    } catch (error) {
+      setReportState((current) => ({ ...current, isSaving: false, message: '', error: `Saved report export failed: ${error?.message || 'request failed'}` }));
+    }
+  }
+
+  function handleIntegrationMappingField(name, value) {
+    setIntegrationMappingForm((current) => ({ ...current, [name]: value }));
+  }
+
+  function editIntegrationMapping(row) {
+    setIntegrationMappingForm({
+      mapping_id: row.mapping_id || '',
+      connection_id: row.connection_id || '',
+      event_type: row.event_type || 'employee.updated',
+      status: row.status || 'enabled',
+      config_metadata_json: JSON.stringify(row.config_metadata || {}, null, 2),
+    });
+    setIntegrationState({ isSaving: false, message: `Editing mapping ${row.mapping_id}`, error: '' });
+  }
+
+  async function handleIntegrationMappingSave(event) {
+    event.preventDefault();
+    if (workflowActionsDisabled || integrationState.isSaving) return;
+    let configMetadata;
+    try {
+      configMetadata = parseJsonObjectField(integrationMappingForm.config_metadata_json, 'Mapping metadata');
+    } catch (error) {
+      setIntegrationState({ isSaving: false, message: '', error: error.message });
+      return;
+    }
+    if (!integrationMappingForm.connection_id || !integrationMappingForm.event_type) {
+      setIntegrationState({ isSaving: false, message: '', error: 'Connection ID and event type are required for mappings.' });
+      return;
+    }
+    setIntegrationState({ isSaving: true, message: 'Saving event mapping', error: '' });
+    try {
+      const payload = {
+        connection_id: integrationMappingForm.connection_id,
+        event_type: integrationMappingForm.event_type,
+        status: integrationMappingForm.status || 'enabled',
+        config_metadata: configMetadata,
+      };
+      const result = integrationMappingForm.mapping_id
+        ? await putIntegrationEventMapping(integrationMappingForm.mapping_id, payload)
+        : await postIntegrationEventMapping(payload);
+      await refreshAdministrationData();
+      setIntegrationMappingForm((current) => ({ ...current, mapping_id: result.mapping_id || current.mapping_id }));
+      setIntegrationState({ isSaving: false, message: `Event mapping saved: ${result.mapping_id}`, error: '' });
+    } catch (error) {
+      setIntegrationState({ isSaving: false, message: '', error: `Event mapping save failed: ${error?.message || 'request failed'}` });
+    }
+  }
+
+  async function handleIntegrationMappingStatus(row, status) {
+    if (workflowActionsDisabled || integrationState.isSaving || !row.mapping_id) return;
+    setIntegrationState({ isSaving: true, message: 'Updating event mapping', error: '' });
+    try {
+      await postIntegrationEventMappingStatus(row.mapping_id, status);
+      await refreshAdministrationData();
+      setIntegrationState({ isSaving: false, message: `Mapping ${status}: ${row.mapping_id}`, error: '' });
+    } catch (error) {
+      setIntegrationState({ isSaving: false, message: '', error: `Mapping status failed: ${error?.message || 'request failed'}` });
+    }
+  }
+
+  function handleIntegrationSyncJobField(name, value) {
+    setIntegrationSyncJobForm((current) => ({ ...current, [name]: value }));
+  }
+
+  async function handleIntegrationSyncJobSave(event) {
+    event.preventDefault();
+    if (workflowActionsDisabled || integrationState.isSaving) return;
+    let configMetadata;
+    try {
+      configMetadata = parseJsonObjectField(integrationSyncJobForm.config_metadata_json, 'Sync job metadata');
+    } catch (error) {
+      setIntegrationState({ isSaving: false, message: '', error: error.message });
+      return;
+    }
+    if (!integrationSyncJobForm.connection_id || !integrationSyncJobForm.job_name) {
+      setIntegrationState({ isSaving: false, message: '', error: 'Connection ID and job name are required for sync jobs.' });
+      return;
+    }
+    setIntegrationState({ isSaving: true, message: 'Saving sync job', error: '' });
+    try {
+      const result = await postIntegrationSyncJob({
+        connection_id: integrationSyncJobForm.connection_id,
+        job_name: integrationSyncJobForm.job_name,
+        job_type: integrationSyncJobForm.job_type || 'manual',
+        status: integrationSyncJobForm.status || 'active',
+        schedule: integrationSyncJobForm.schedule,
+        config_metadata: configMetadata,
+        job_id: integrationSyncJobForm.job_id || undefined,
+      });
+      await refreshAdministrationData();
+      setIntegrationSyncJobForm((current) => ({ ...current, job_id: result.job_id || current.job_id }));
+      setIntegrationState({ isSaving: false, message: `Sync job saved: ${result.job_id}`, error: '' });
+    } catch (error) {
+      setIntegrationState({ isSaving: false, message: '', error: `Sync job save failed: ${error?.message || 'request failed'}` });
+    }
+  }
+
+  async function handleIntegrationSyncRun(job, forceStatus = integrationSyncJobForm.force_status || 'succeeded') {
+    if (workflowActionsDisabled || integrationState.isSaving || !job.job_id) return;
+    setIntegrationState({ isSaving: true, message: 'Starting sync run', error: '' });
+    try {
+      const result = await postIntegrationSyncRun(job.job_id, { force_status: forceStatus, metadata: { ui_trigger: true } });
+      await refreshAdministrationData();
+      setIntegrationState({ isSaving: false, message: `Sync run ${result.status}: ${result.sync_run_id}`, error: '' });
+    } catch (error) {
+      setIntegrationState({ isSaving: false, message: '', error: `Sync run failed: ${error?.message || 'request failed'}` });
+    }
+  }
+
+  async function handleIntegrationSyncRunCancel(row) {
+    if (workflowActionsDisabled || integrationState.isSaving || !row.sync_run_id) return;
+    setIntegrationState({ isSaving: true, message: 'Cancelling sync run', error: '' });
+    try {
+      await postIntegrationSyncRunCancel(row.sync_run_id);
+      await refreshAdministrationData();
+      setIntegrationState({ isSaving: false, message: `Sync run cancelled: ${row.sync_run_id}`, error: '' });
+    } catch (error) {
+      setIntegrationState({ isSaving: false, message: '', error: `Sync run cancel failed: ${error?.message || 'request failed'}` });
+    }
+  }
+
+  function handleAuditFilter(name, value) {
+    setAuditFilters((current) => ({ ...current, [name]: value }));
+  }
+
+  async function handleAuditSearch(event) {
+    event.preventDefault();
+    setAuditSearchState({ isLoading: true, rows: auditSearchState.rows, message: 'Searching audit events', error: '' });
+    try {
+      const result = await getControlPlaneAuditEvents(auditFilters);
+      setAuditSearchState({ isLoading: false, rows: result.rows || [], message: `${formatNumber(result.count || 0)} audit events matched.`, error: '' });
+    } catch (error) {
+      setAuditSearchState({ isLoading: false, rows: auditSearchState.rows, message: '', error: `Audit search failed: ${error?.message || 'request failed'}` });
+    }
+  }
 
   function resetEmployeeWorkflowForm(workflowType) {
     setActiveEmployeeWorkflow(workflowType);
@@ -10239,7 +10962,12 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
     }
 
     if (activeAdminSection === 'User Management') {
-      const userRows = controlPlaneUsers.map((user) => ({
+      const normalizedSearch = userSearch.trim().toLowerCase();
+      const filteredUsers = controlPlaneUsers.filter((user) => {
+        if (!normalizedSearch) return true;
+        return ['user_id', 'display_name', 'email', 'employee_id'].some((key) => String(user[key] || '').toLowerCase().includes(normalizedSearch));
+      });
+      const userRows = filteredUsers.map((user) => ({
         user_id: user.user_id,
         display_name: user.display_name,
         email: user.email,
@@ -10253,8 +10981,31 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
           <article className="panel admin-settings-panel">
             <PanelTitle title="User Management" meta={`${formatNumber(userRows.length)} users`} />
             <p className="section-note panel-note">
-              Control-plane users are read from the local HRIS foundation. Account provisioning remains future work, but linked employees, statuses, roles, and effective permission counts are visible for review.
+              Create/update local control-plane users, link employees, manage statuses, and assign roles. Identity-provider login remains outside this simulator boundary.
             </p>
+            {userState.error && <div className="empty-state error-state">{userState.error}</div>}
+            {userState.message && <div className="empty-state success-state">{userState.message}</div>}
+            <form className="workflow-form action-form-grid" onSubmit={handleUserSave}>
+              <WorkflowInput label="User ID" name="user_id" value={userForm.user_id} onChange={handleUserField} />
+              <WorkflowInput label="Display name" name="display_name" value={userForm.display_name} onChange={handleUserField} required />
+              <WorkflowInput label="Email" name="email" type="email" value={userForm.email} onChange={handleUserField} required />
+              <WorkflowInput label="Status" name="status" value={userForm.status} onChange={handleUserField} required />
+              <WorkflowInput label="Employee ID" name="employee_id" value={userForm.employee_id} onChange={handleUserField} />
+              <WorkflowInput label="Role ID" name="role_id" value={userForm.role_id} onChange={handleUserField} />
+              <div className="workflow-actions wide">
+                <button type="button" onClick={() => setUserForm(createUserAdminFormDefaults())}>Clear</button>
+                <button type="button" disabled={workflowActionsDisabled || userState.isSaving || !userForm.user_id} onClick={handleUserEmployeeLink}>Link employee</button>
+                <button type="button" disabled={workflowActionsDisabled || userState.isSaving || !userForm.user_id} onClick={handleUserRoleAssign}>Assign role</button>
+                <button type="button" disabled={workflowActionsDisabled || userState.isSaving || !userForm.user_id} onClick={() => handleUserStatus('active')}>Activate</button>
+                <button type="button" disabled={workflowActionsDisabled || userState.isSaving || !userForm.user_id} onClick={() => handleUserStatus('suspended')}>Suspend</button>
+                <button type="button" disabled={workflowActionsDisabled || userState.isSaving || !userForm.user_id} onClick={() => handleUserStatus('inactive')}>Deactivate</button>
+                <button type="submit" className="primary" disabled={workflowActionsDisabled || userState.isSaving}>{userState.isSaving ? 'Saving' : 'Save user'}</button>
+              </div>
+            </form>
+            <label className="admin-filter-field">
+              <span>Search users</span>
+              <input value={userSearch} onChange={(event) => setUserSearch(event.target.value)} placeholder="Search ID, name, email, employee" />
+            </label>
             <DataTable
               rows={userRows}
               columns={['user_id', 'display_name', 'email', 'status', 'employee_id', 'roles', 'permissions']}
@@ -10263,60 +11014,130 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
               isFallback={fallbackFor(data, 'controlPlaneUsers')}
               error={data.__errors?.controlPlaneUsers}
             />
+            <div className="admin-card-grid">
+              {filteredUsers.slice(0, 12).map((user) => (
+                <article className="admin-action-card" key={user.user_id}>
+                  <strong>{user.display_name}</strong>
+                  <span>{user.user_id} / {user.status}</span>
+                  <small>{(user.roles || []).map((role) => role.role_id).join(', ') || 'no roles'}</small>
+                  <div className="row-action-buttons">
+                    <button type="button" onClick={() => editUser(user)}>Edit</button>
+                    {(user.roles || []).map((role) => (
+                      <button type="button" key={role.role_id} onClick={() => handleUserRoleRemove(role.role_id)} disabled={workflowActionsDisabled || userState.isSaving || userForm.user_id !== user.user_id}>
+                        Remove {role.role_id}
+                      </button>
+                    ))}
+                  </div>
+                </article>
+              ))}
+            </div>
           </article>
         </section>
       );
     }
 
     if (activeAdminSection === 'Roles') {
-      const rolesById = new Map();
-      controlPlaneUsers.forEach((user) => {
-        (user.roles || []).forEach((role) => {
-          const roleId = role.role_id || role.role_name;
-          if (!rolesById.has(roleId)) {
-            rolesById.set(roleId, {
-              role_id: role.role_id,
-              role_name: role.role_name,
-              status: role.status,
-              users: 0,
-            });
-          }
-          rolesById.get(roleId).users += 1;
-        });
-      });
-      const roleRows = Array.from(rolesById.values());
+      const rbacRows = roleRows.map((role) => ({
+        role_id: role.role_id,
+        role_name: role.role_name,
+        description: role.description,
+        status: role.status,
+        protected: role.protected ? 'yes' : 'no',
+        active_users: role.active_user_count || 0,
+        permissions: (role.permissions || []).join(', '),
+      }));
       return (
         <section className="section-stack">
-          <article className="panel">
-            <PanelTitle title="Roles" meta={`${formatNumber(roleRows.length)} seeded roles`} />
+          <article className="panel admin-settings-panel">
+            <PanelTitle title="Roles" meta={`${formatNumber(rbacRows.length)} roles`} />
             <p className="section-note panel-note">
-              Role membership is real control-plane seed data. Role editing is held for a dedicated governance workflow.
+              Manage custom roles and role permissions. Protected system roles remain visible but cannot be deactivated.
             </p>
+            {roleState.error && <div className="empty-state error-state">{roleState.error}</div>}
+            {roleState.message && <div className="empty-state success-state">{roleState.message}</div>}
+            <form className="workflow-form action-form-grid" onSubmit={handleRoleSave}>
+              <WorkflowInput label="Role ID" name="role_id" value={roleForm.role_id} onChange={handleRoleField} />
+              <WorkflowInput label="Role name" name="role_name" value={roleForm.role_name} onChange={handleRoleField} required />
+              <WorkflowInput label="Status" name="status" value={roleForm.status} onChange={handleRoleField} required />
+              <WorkflowInput label="Description" name="description" value={roleForm.description} onChange={handleRoleField} textarea />
+              <label>
+                <span>Permission</span>
+                <select name="permission" value={roleForm.permission} onChange={(event) => handleRoleField('permission', event.target.value)}>
+                  {permissionOptions.map((permission) => <option key={permission} value={permission}>{permission}</option>)}
+                </select>
+              </label>
+              <div className="workflow-actions wide">
+                <button type="button" onClick={() => setRoleForm(createRoleFormDefaults())}>Clear</button>
+                <button type="button" disabled={workflowActionsDisabled || roleState.isSaving || !roleForm.role_id} onClick={handleRolePermissionAdd}>Add permission</button>
+                <button type="button" disabled={workflowActionsDisabled || roleState.isSaving || !roleForm.role_id} onClick={() => handleRoleDeactivate(roleForm.role_id)}>Deactivate role</button>
+                <button type="submit" className="primary" disabled={workflowActionsDisabled || roleState.isSaving}>{roleState.isSaving ? 'Saving' : 'Save role'}</button>
+              </div>
+            </form>
             <DataTable
-              rows={roleRows}
-              columns={['role_id', 'role_name', 'status', 'users']}
+              rows={rbacRows}
+              columns={['role_id', 'role_name', 'status', 'protected', 'active_users', 'permissions']}
               label="control-plane roles"
               isLoading={readiness.isLoading}
-              isFallback={fallbackFor(data, 'controlPlaneUsers')}
-              error={data.__errors?.controlPlaneUsers}
+              isFallback={fallbackFor(data, 'controlPlaneRoles')}
+              error={data.__errors?.controlPlaneRoles}
             />
+            <div className="admin-card-grid">
+              {roleRows.map((role) => (
+                <article className="admin-action-card" key={role.role_id}>
+                  <strong>{role.role_name}</strong>
+                  <span>{role.role_id} / {role.status}{role.protected ? ' / protected' : ''}</span>
+                  <small>{(role.permissions || []).slice(0, 6).join(', ') || 'no active permissions'}</small>
+                  <div className="row-action-buttons">
+                    <button type="button" onClick={() => editRole(role)}>Edit</button>
+                    {(role.permissions || []).slice(0, 3).map((permission) => (
+                      <button type="button" key={permission} onClick={() => handleRolePermissionRemove(role.role_id, permission)} disabled={workflowActionsDisabled || roleState.isSaving}>
+                        Remove {permission}
+                      </button>
+                    ))}
+                  </div>
+                </article>
+              ))}
+            </div>
           </article>
         </section>
       );
     }
 
     if (activeAdminSection === 'Security') {
-      const settingsRow = data.securitySettings?.settings || {};
+      const settingsRow = data.securitySettings?.settings || data.securitySettings || {};
       const domainList = Array.isArray(settingsRow.allowed_email_domains)
         ? settingsRow.allowed_email_domains.join(', ')
         : settingsRow.allowed_email_domains;
       return (
         <section className="section-stack">
           <article className="panel admin-settings-panel">
-            <PanelTitle title="Security Settings" meta="permission-gated read-only" />
+            <PanelTitle title="Security Settings" meta="permission-gated" />
             <p className="section-note panel-note">
-              Security settings are backed by the Sprint 15 control plane. Editing requires the guarded security settings endpoint and an approved admin workflow.
+              Security settings are backed by the control plane and require the elevated security management permission to save.
             </p>
+            {securityState.error && <div className="empty-state error-state">{securityState.error}</div>}
+            {securityState.message && <div className="empty-state success-state">{securityState.message}</div>}
+            <form className="workflow-form action-form-grid" onSubmit={handleSecuritySave}>
+              <WorkflowInput label="Session timeout minutes" name="session_timeout_minutes" type="number" value={securityForm.session_timeout_minutes} onChange={handleSecurityField} required />
+              <WorkflowInput label="Allowed email domains" name="allowed_email_domains" value={securityForm.allowed_email_domains} onChange={handleSecurityField} />
+              <WorkflowInput label="Audit retention days" name="audit_retention_days" type="number" value={securityForm.audit_retention_days} onChange={handleSecurityField} required />
+              <label>
+                <span>Password policy enabled</span>
+                <input name="password_policy_enabled" type="checkbox" checked={Boolean(securityForm.password_policy_enabled)} onChange={(event) => handleSecurityField('password_policy_enabled', event.target.checked)} />
+              </label>
+              <label>
+                <span>MFA required</span>
+                <input name="mfa_required" type="checkbox" checked={Boolean(securityForm.mfa_required)} onChange={(event) => handleSecurityField('mfa_required', event.target.checked)} />
+              </label>
+              <label>
+                <span>Approval reauthentication required</span>
+                <input name="approval_reauthentication_required" type="checkbox" checked={Boolean(securityForm.approval_reauthentication_required)} onChange={(event) => handleSecurityField('approval_reauthentication_required', event.target.checked)} />
+              </label>
+              <div className="workflow-actions wide">
+                <button type="button" onClick={() => setSecurityForm(createSecuritySettingsDefaults(settingsRow))}>Reset</button>
+                <button type="submit" className="primary" disabled={workflowActionsDisabled || securityState.isSaving}>{securityState.isSaving ? 'Saving' : 'Save security settings'}</button>
+              </div>
+            </form>
             <div className="admin-settings-grid">
               <AdminSettingField label="Session timeout" value={settingsRow.session_timeout_minutes ? `${settingsRow.session_timeout_minutes} minutes` : 'not configured'} />
               <AdminSettingField label="Password policy" value={settingsRow.password_policy_enabled ? 'Enabled' : 'Disabled'} />
@@ -10587,7 +11408,233 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
       );
     }
 
+    if (activeAdminSection === 'Reports') {
+      const domain = selectedReportDomain();
+      const reportFields = domain.fields || [];
+      const selectedFieldSet = new Set(reportFieldKeysFromText());
+      const previewRows = reportState.preview?.rows || [];
+      const previewColumns = (reportState.preview?.fields || []).map((field) => field.key);
+      const savedRows = savedReportRows.map((row) => ({
+        report_id: row.report_id,
+        name: row.name,
+        domain: row.query?.domain || '',
+        fields: (row.query?.fields || []).join(', '),
+        status: row.status,
+        updated_at: row.updated_at,
+      }));
+      const eventRows = dataEventRows.map((row) => ({
+        event_id: row.event_id,
+        event_type: row.event_type,
+        aggregate_type: row.aggregate_type,
+        aggregate_id: row.aggregate_id,
+        replay_status: row.replay_status,
+        sensitivity_classification: row.sensitivity_classification,
+        occurred_at: row.occurred_at,
+      }));
+      return (
+        <section className="section-stack report-builder-page">
+          <section className="kpi-grid compact">
+            <KpiCard label="Report domains" value={formatNumber(reportCatalogDomains.length)} note="Permission-filtered catalog" />
+            <KpiCard label="Visible fields" value={formatNumber(data.reportCatalog?.count || 0)} note="Field-level RBAC applied" />
+            <KpiCard label="Saved reports" value={formatNumber(savedReportRows.length)} note="Runtime permissions rechecked" />
+            <KpiCard label="Data events" value={formatNumber(dataEventRows.length)} note="Outbox rows visible to this user" />
+          </section>
+          <article className="panel admin-settings-panel">
+            <PanelTitle title="Report Builder" meta={domain.domain || 'catalog'} />
+            <p className="section-note panel-note">
+              The catalog hides fields this user cannot query. Compensation exports require the dedicated compensation export permission.
+            </p>
+            {workflowActionsDisabled && <div className="empty-state warning-state">Connect to real FastAPI control-plane data before running reports.</div>}
+            {data.__errors?.reportCatalog && <div className="empty-state error-state">Report catalog unavailable: {data.__errors.reportCatalog}</div>}
+            {reportState.error && <div className="empty-state error-state">{reportState.error}</div>}
+            {reportState.message && <div className="empty-state success-state">{reportState.message}</div>}
+            <form className="workflow-form action-form-grid" onSubmit={handleReportPreview}>
+              <label>
+                <span>Report domain</span>
+                <select value={reportBuilderForm.domain} onChange={(event) => handleReportBuilderField('domain', event.target.value)}>
+                  {reportCatalogDomains.map((item) => (
+                    <option value={item.domain} key={item.domain}>{displayFromCode(item.domain)}</option>
+                  ))}
+                </select>
+              </label>
+              <WorkflowInput label="Selected fields" name="fieldsText" value={reportBuilderForm.fieldsText} onChange={handleReportBuilderField} textarea required />
+              <label>
+                <span>Filter field</span>
+                <select value={reportBuilderForm.filterField} onChange={(event) => handleReportBuilderField('filterField', event.target.value)}>
+                  <option value="">No filter</option>
+                  {reportFields.map((field) => <option value={field.key} key={field.key}>{field.label}</option>)}
+                </select>
+              </label>
+              <label>
+                <span>Filter operator</span>
+                <select value={reportBuilderForm.filterOperator} onChange={(event) => handleReportBuilderField('filterOperator', event.target.value)}>
+                  <option value="contains">Contains</option>
+                  <option value="eq">Equals</option>
+                  <option value="gte">Greater/equal</option>
+                  <option value="lte">Less/equal</option>
+                </select>
+              </label>
+              <WorkflowInput label="Filter value" name="filterValue" value={reportBuilderForm.filterValue} onChange={handleReportBuilderField} />
+              <label>
+                <span>Sort field</span>
+                <select value={reportBuilderForm.sortField} onChange={(event) => handleReportBuilderField('sortField', event.target.value)}>
+                  <option value="">No sort</option>
+                  {reportFields.map((field) => <option value={field.key} key={field.key}>{field.label}</option>)}
+                </select>
+              </label>
+              <label>
+                <span>Sort direction</span>
+                <select value={reportBuilderForm.sortDirection} onChange={(event) => handleReportBuilderField('sortDirection', event.target.value)}>
+                  <option value="asc">Ascending</option>
+                  <option value="desc">Descending</option>
+                </select>
+              </label>
+              <WorkflowInput label="Page size" name="pageSize" type="number" value={reportBuilderForm.pageSize} onChange={handleReportBuilderField} required />
+              <WorkflowInput label="Saved report name" name="reportName" value={reportBuilderForm.reportName} onChange={handleReportBuilderField} />
+              <WorkflowInput label="Description" name="reportDescription" value={reportBuilderForm.reportDescription} onChange={handleReportBuilderField} />
+              <div className="workflow-actions wide">
+                <button type="button" onClick={() => { setReportBuilderForm(createReportBuilderDefaults()); setReportState({ isSaving: false, preview: null, exportResult: null, message: '', error: '' }); }}>Reset</button>
+                <button type="submit" className="primary" disabled={workflowActionsDisabled || reportState.isSaving || !reportCatalogDomains.length}>{reportState.isSaving ? 'Running' : 'Run preview'}</button>
+                <button type="button" disabled={workflowActionsDisabled || reportState.isSaving} onClick={handleSavedReportSave}>Save report</button>
+                <button type="button" disabled={workflowActionsDisabled || reportState.isSaving} onClick={handleReportExport}>Export CSV</button>
+              </div>
+            </form>
+            {reportState.exportResult && (
+              <div className="workflow-result success">
+                <strong>{reportState.exportResult.filename}</strong>
+                <p>{formatNumber(reportState.exportResult.row_count)} rows exported. CSV content is returned by the API for controlled download handling.</p>
+              </div>
+            )}
+          </article>
+          <article className="panel">
+            <PanelTitle title="Visible Field Catalog" meta={`${formatNumber(reportFields.length)} fields`} />
+            <div className="report-field-grid">
+              {reportFields.map((field) => (
+                <button
+                  type="button"
+                  className={selectedFieldSet.has(field.key) ? 'report-field-chip active' : 'report-field-chip'}
+                  key={`${field.domain}-${field.key}`}
+                  onClick={() => {
+                    const next = new Set(selectedFieldSet);
+                    if (next.has(field.key)) next.delete(field.key);
+                    else next.add(field.key);
+                    setReportBuilderForm((current) => ({ ...current, fieldsText: Array.from(next).join(', ') }));
+                  }}
+                >
+                  <strong>{field.label}</strong>
+                  <span>{field.key} / {field.sensitivity}</span>
+                </button>
+              ))}
+            </div>
+          </article>
+          <article className="panel">
+            <PanelTitle title="Preview Results" meta={`${formatNumber(reportState.preview?.total || 0)} matches`} />
+            <DataTable
+              rows={previewRows}
+              columns={previewColumns.length ? previewColumns : reportFieldKeysFromText()}
+              label="report preview"
+              isLoading={reportState.isSaving}
+              isFallback={false}
+              error=""
+            />
+          </article>
+          <article className="panel">
+            <PanelTitle title="Saved Reports" meta={`${formatNumber(savedRows.length)} definitions`} />
+            {savedRows.length ? (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>report</th>
+                      <th>name</th>
+                      <th>domain</th>
+                      <th>fields</th>
+                      <th>status</th>
+                      <th>actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {savedRows.map((row) => (
+                      <tr key={row.report_id}>
+                        <td>{row.report_id}</td>
+                        <td>{row.name}</td>
+                        <td>{displayFromCode(row.domain)}</td>
+                        <td>{row.fields || 'restricted fields hidden'}</td>
+                        <td><StatusBadge status={row.status} /></td>
+                        <td>
+                          <div className="row-action-buttons">
+                            <button type="button" disabled={workflowActionsDisabled || row.status !== 'active'} onClick={() => handleSavedReportRun(row.report_id)}>Run</button>
+                            <button type="button" disabled={workflowActionsDisabled || row.status !== 'active'} onClick={() => handleSavedReportExport(row.report_id)}>Export</button>
+                            <button type="button" disabled={workflowActionsDisabled || row.status !== 'active'} onClick={() => handleSavedReportDeactivate(row.report_id)}>Deactivate</button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="empty-state">No saved reports are available for this user.</div>
+            )}
+          </article>
+          <article className="panel">
+            <PanelTitle title="Data Event Outbox" meta={`${formatNumber(eventRows.length)} events`} />
+            <DataTable
+              rows={eventRows}
+              columns={['event_id', 'event_type', 'aggregate_type', 'aggregate_id', 'replay_status', 'sensitivity_classification', 'occurred_at']}
+              label="data event outbox"
+              isLoading={readiness.isLoading}
+              isFallback={fallbackFor(data, 'dataEvents')}
+              error={data.__errors?.dataEvents}
+            />
+          </article>
+        </section>
+      );
+    }
+
     if (activeAdminSection === 'Integrations') {
+      const connectionRows = integrationRows.map((row) => ({
+        connection_id: row.connection_id,
+        display_name: row.display_name,
+        integration_type: row.integration_type,
+        status: row.status,
+        credential_reference: Object.values(row.credential_reference || {}).join(', '),
+        updated_at: row.updated_at,
+      }));
+      const syncRows = integrationSyncRuns.map((row) => ({
+        sync_run_id: row.sync_run_id,
+        job_id: row.job_id,
+        connection_id: row.connection_id,
+        status: row.status,
+        started_at: row.started_at || row.created_at,
+        finished_at: row.finished_at,
+        records_processed: row.records_processed,
+        error_summary: row.error_summary || row.failure_reason || '',
+      }));
+      const mappingRows = integrationMappingRows.map((row) => ({
+        mapping_id: row.mapping_id,
+        connection_id: row.connection_id,
+        event_type: row.event_type,
+        status: row.status,
+        updated_at: row.updated_at,
+      }));
+      const syncJobRows = integrationSyncJobRows.map((row) => ({
+        job_id: row.job_id,
+        connection_id: row.connection_id,
+        job_name: row.job_name,
+        job_type: row.job_type,
+        status: row.status,
+        schedule: row.schedule,
+        updated_at: row.updated_at,
+      }));
+      const eventRows = dataEventRows.map((row) => ({
+        event_id: row.event_id,
+        event_type: row.event_type,
+        aggregate_type: row.aggregate_type,
+        aggregate_id: row.aggregate_id,
+        replay_status: row.replay_status,
+        sensitivity_classification: row.sensitivity_classification,
+      }));
       return (
         <section className="section-stack">
           <section className="integration-grid">
@@ -10595,27 +11642,272 @@ function Administration({ data, readiness, actionState, onAction, onContinuousSt
               <IntegrationCard {...card} key={card.title} />
             ))}
           </section>
-          <OperationConsole
-            data={data}
-            readiness={readiness}
-            actionState={actionState}
-            onAction={onAction}
-            onContinuousStart={onContinuousStart}
-            onContinuousStop={onContinuousStop}
-          />
+          <article className="panel admin-settings-panel">
+            <PanelTitle title="Integration Connections" meta={`${formatNumber(connectionRows.length)} records`} />
+            <p className="section-note panel-note">
+              Create disabled integration records and store credential references only. No plaintext secrets are accepted or displayed.
+            </p>
+            {integrationState.error && <div className="empty-state error-state">{integrationState.error}</div>}
+            {integrationState.message && <div className="empty-state success-state">{integrationState.message}</div>}
+            <form className="workflow-form action-form-grid" onSubmit={handleIntegrationSave}>
+              <WorkflowInput label="Connection ID" name="connection_id" value={integrationForm.connection_id} onChange={handleIntegrationField} />
+              <WorkflowInput label="Display name" name="display_name" value={integrationForm.display_name} onChange={handleIntegrationField} required />
+              <WorkflowInput label="Integration type" name="integration_type" value={integrationForm.integration_type} onChange={handleIntegrationField} required />
+              <WorkflowInput label="Status" name="status" value={integrationForm.status} onChange={handleIntegrationField} required />
+              <WorkflowInput label="Config metadata JSON" name="config_metadata_json" value={integrationForm.config_metadata_json} onChange={handleIntegrationField} textarea />
+              <WorkflowInput label="Credential reference JSON" name="credential_reference_json" value={integrationForm.credential_reference_json} onChange={handleIntegrationField} textarea required />
+              <div className="workflow-actions wide">
+                <button type="button" onClick={() => setIntegrationForm(createIntegrationFormDefaults())}>Clear</button>
+                <button type="submit" className="primary" disabled={workflowActionsDisabled || integrationState.isSaving}>{integrationState.isSaving ? 'Saving' : 'Save integration'}</button>
+              </div>
+            </form>
+            <DataTable
+              rows={connectionRows}
+              columns={['connection_id', 'display_name', 'integration_type', 'status', 'credential_reference', 'updated_at']}
+              label="integration connections"
+              isLoading={readiness.isLoading}
+              isFallback={fallbackFor(data, 'integrations')}
+              error={data.__errors?.integrations}
+            />
+            <div className="admin-card-grid">
+              {integrationRows.map((row) => (
+                <article className="admin-action-card" key={row.connection_id}>
+                  <strong>{row.display_name}</strong>
+                  <span>{row.connection_id} / {row.integration_type} / {row.status}</span>
+                  <small>{Object.values(row.credential_reference || {}).join(', ') || 'no credential reference'}</small>
+                  <div className="row-action-buttons">
+                    <button type="button" onClick={() => editIntegration(row)}>Edit</button>
+                    <button type="button" disabled={workflowActionsDisabled || integrationState.isSaving || row.status === 'enabled'} onClick={() => handleIntegrationStatus(row, 'enabled')}>Enable</button>
+                    <button type="button" disabled={workflowActionsDisabled || integrationState.isSaving || row.status === 'disabled'} onClick={() => handleIntegrationStatus(row, 'disabled')}>Disable</button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </article>
+          <article className="panel admin-settings-panel">
+            <PanelTitle title="Event Mappings" meta={`${formatNumber(mappingRows.length)} mappings`} />
+            <p className="section-note panel-note">
+              Map domain-event types to enabled integration connections. Disabled connections do not receive delivery attempts.
+            </p>
+            <form className="workflow-form action-form-grid" onSubmit={handleIntegrationMappingSave}>
+              <WorkflowInput label="Mapping ID" name="mapping_id" value={integrationMappingForm.mapping_id} onChange={handleIntegrationMappingField} />
+              <WorkflowInput label="Connection ID" name="connection_id" value={integrationMappingForm.connection_id} onChange={handleIntegrationMappingField} required />
+              <WorkflowInput label="Event type" name="event_type" value={integrationMappingForm.event_type} onChange={handleIntegrationMappingField} required />
+              <WorkflowInput label="Status" name="status" value={integrationMappingForm.status} onChange={handleIntegrationMappingField} required />
+              <WorkflowInput label="Config metadata JSON" name="config_metadata_json" value={integrationMappingForm.config_metadata_json} onChange={handleIntegrationMappingField} textarea />
+              <div className="workflow-actions wide">
+                <button type="button" onClick={() => setIntegrationMappingForm(createIntegrationMappingFormDefaults())}>Clear</button>
+                <button type="submit" className="primary" disabled={workflowActionsDisabled || integrationState.isSaving}>Save mapping</button>
+              </div>
+            </form>
+            {mappingRows.length ? (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>mapping</th>
+                      <th>connection</th>
+                      <th>event type</th>
+                      <th>status</th>
+                      <th>actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {mappingRows.map((row) => (
+                      <tr key={row.mapping_id}>
+                        <td>{row.mapping_id}</td>
+                        <td>{row.connection_id}</td>
+                        <td>{row.event_type}</td>
+                        <td><StatusBadge status={row.status} /></td>
+                        <td>
+                          <div className="row-action-buttons">
+                            <button type="button" onClick={() => editIntegrationMapping(row)}>Edit</button>
+                            <button type="button" disabled={workflowActionsDisabled || row.status === 'enabled'} onClick={() => handleIntegrationMappingStatus(row, 'enabled')}>Enable</button>
+                            <button type="button" disabled={workflowActionsDisabled || row.status === 'disabled'} onClick={() => handleIntegrationMappingStatus(row, 'disabled')}>Disable</button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="empty-state">No event mappings are configured yet.</div>
+            )}
+          </article>
+          <article className="panel admin-settings-panel">
+            <PanelTitle title="Sync Jobs" meta={`${formatNumber(syncJobRows.length)} jobs`} />
+            <form className="workflow-form action-form-grid" onSubmit={handleIntegrationSyncJobSave}>
+              <WorkflowInput label="Job ID" name="job_id" value={integrationSyncJobForm.job_id} onChange={handleIntegrationSyncJobField} />
+              <WorkflowInput label="Connection ID" name="connection_id" value={integrationSyncJobForm.connection_id} onChange={handleIntegrationSyncJobField} required />
+              <WorkflowInput label="Job name" name="job_name" value={integrationSyncJobForm.job_name} onChange={handleIntegrationSyncJobField} required />
+              <WorkflowInput label="Job type" name="job_type" value={integrationSyncJobForm.job_type} onChange={handleIntegrationSyncJobField} required />
+              <WorkflowInput label="Status" name="status" value={integrationSyncJobForm.status} onChange={handleIntegrationSyncJobField} required />
+              <WorkflowInput label="Schedule" name="schedule" value={integrationSyncJobForm.schedule} onChange={handleIntegrationSyncJobField} />
+              <WorkflowInput label="Config metadata JSON" name="config_metadata_json" value={integrationSyncJobForm.config_metadata_json} onChange={handleIntegrationSyncJobField} textarea />
+              <label>
+                <span>Manual run result</span>
+                <select value={integrationSyncJobForm.force_status} onChange={(event) => handleIntegrationSyncJobField('force_status', event.target.value)}>
+                  <option value="succeeded">Succeeded</option>
+                  <option value="failed">Failed</option>
+                </select>
+              </label>
+              <div className="workflow-actions wide">
+                <button type="button" onClick={() => setIntegrationSyncJobForm(createIntegrationSyncJobFormDefaults())}>Clear</button>
+                <button type="submit" className="primary" disabled={workflowActionsDisabled || integrationState.isSaving}>Save sync job</button>
+              </div>
+            </form>
+            {syncJobRows.length ? (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>job</th>
+                      <th>connection</th>
+                      <th>name</th>
+                      <th>status</th>
+                      <th>actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {syncJobRows.map((row) => (
+                      <tr key={row.job_id}>
+                        <td>{row.job_id}</td>
+                        <td>{row.connection_id}</td>
+                        <td>{row.job_name}</td>
+                        <td><StatusBadge status={row.status} /></td>
+                        <td>
+                          <div className="row-action-buttons">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIntegrationSyncJobForm((current) => ({ ...current, ...row, config_metadata_json: '{}', force_status: current.force_status || 'succeeded' }));
+                                setIntegrationState({ isSaving: false, message: `Editing sync job ${row.job_id}`, error: '' });
+                              }}
+                            >
+                              Edit
+                            </button>
+                            <button type="button" disabled={workflowActionsDisabled || row.status !== 'active'} onClick={() => handleIntegrationSyncRun(row, integrationSyncJobForm.force_status)}>
+                              Start run
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="empty-state">No sync jobs are configured yet.</div>
+            )}
+          </article>
+          <article className="panel">
+            <PanelTitle title="Integration Sync History" meta={`${formatNumber(syncRows.length)} runs`} />
+            {syncRows.length ? (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>run</th>
+                      <th>job</th>
+                      <th>connection</th>
+                      <th>status</th>
+                      <th>started</th>
+                      <th>summary</th>
+                      <th>actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {syncRows.map((row) => (
+                      <tr key={row.sync_run_id}>
+                        <td>{row.sync_run_id}</td>
+                        <td>{row.job_id}</td>
+                        <td>{row.connection_id}</td>
+                        <td><StatusBadge status={row.status} /></td>
+                        <td>{formatTimestamp(row.started_at)}</td>
+                        <td>{row.error_summary || `${formatNumber(row.records_processed || 0)} records`}</td>
+                        <td>
+                          <button type="button" disabled={workflowActionsDisabled || row.status === 'cancelled'} onClick={() => handleIntegrationSyncRunCancel(row)}>Cancel</button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <DataTable
+                rows={syncRows}
+                columns={['sync_run_id', 'connection_id', 'status', 'started_at', 'finished_at', 'error_summary']}
+                label="integration sync runs"
+                isLoading={readiness.isLoading}
+                isFallback={fallbackFor(data, 'integrationSyncHistory')}
+                error={data.__errors?.integrationSyncHistory}
+              />
+            )}
+          </article>
+          <article className="panel">
+            <PanelTitle title="Data Event Outbox" meta={`${formatNumber(eventRows.length)} visible`} />
+            <DataTable
+              rows={eventRows}
+              columns={['event_id', 'event_type', 'aggregate_type', 'aggregate_id', 'replay_status', 'sensitivity_classification']}
+              label="integration data events"
+              isLoading={readiness.isLoading}
+              isFallback={fallbackFor(data, 'dataEvents')}
+              error={data.__errors?.dataEvents}
+            />
+          </article>
         </section>
       );
     }
 
     if (activeAdminSection === 'Audit Log') {
+      const controlPlaneAuditRows = auditEventRows.map((row) => ({
+        event_id: row.event_id,
+        event_type: row.event_type,
+        actor_user_id: row.actor_user_id,
+        target_type: row.target_type,
+        target_id: row.target_id,
+        workflow_id: row.workflow_id,
+        request_id: row.request_id,
+        correlation_id: row.correlation_id,
+        created_at: row.created_at,
+      }));
       return (
         <section className="section-stack">
           <section className="kpi-grid compact">
+            <KpiCard label="Control-plane events" value={formatNumber(controlPlaneAuditRows.length)} note="Permission-gated audit envelope" />
             <KpiCard label="Run events" value={formatNumber(auditRows.length)} note="Generation, validation, and export metadata" />
             <KpiCard label="Security events" value={formatNumber(securityEvents.length)} note="Read-only monitoring store" />
             <KpiCard label="User access events" value={formatNumber(userAccessEvents.length)} note="Read-only monitoring store" />
-            <KpiCard label="Latest export" value={readiness.exportBatch} note={formatTimestamp(readiness.exportAt)} />
           </section>
+          <article className="panel admin-settings-panel">
+            <PanelTitle title="Audit Event Search" meta="read-only" />
+            {auditSearchState.error && <div className="empty-state error-state">{auditSearchState.error}</div>}
+            {auditSearchState.message && <div className="empty-state success-state">{auditSearchState.message}</div>}
+            <form className="workflow-form action-form-grid" onSubmit={handleAuditSearch}>
+              <WorkflowInput label="Actor user ID" name="actor" value={auditFilters.actor} onChange={handleAuditFilter} />
+              <WorkflowInput label="Event type" name="event_type" value={auditFilters.event_type} onChange={handleAuditFilter} />
+              <WorkflowInput label="Target type" name="target_type" value={auditFilters.target_type} onChange={handleAuditFilter} />
+              <WorkflowInput label="Target ID" name="target_id" value={auditFilters.target_id} onChange={handleAuditFilter} />
+              <WorkflowInput label="Date from" name="date_from" type="date" value={auditFilters.date_from} onChange={handleAuditFilter} />
+              <WorkflowInput label="Date to" name="date_to" type="date" value={auditFilters.date_to} onChange={handleAuditFilter} />
+              <WorkflowInput label="Workflow ID" name="workflow_id" value={auditFilters.workflow_id} onChange={handleAuditFilter} />
+              <WorkflowInput label="Correlation ID" name="correlation_id" value={auditFilters.correlation_id} onChange={handleAuditFilter} />
+              <WorkflowInput label="Request ID" name="request_id" value={auditFilters.request_id} onChange={handleAuditFilter} />
+              <div className="workflow-actions wide">
+                <button type="button" onClick={() => { setAuditFilters(createAuditFilterDefaults()); setAuditSearchState({ isLoading: false, rows: null, message: '', error: '' }); }}>Clear filters</button>
+                <button type="submit" className="primary" disabled={auditSearchState.isLoading}>{auditSearchState.isLoading ? 'Searching' : 'Search audit events'}</button>
+              </div>
+            </form>
+            <DataTable
+              rows={controlPlaneAuditRows}
+              columns={['event_id', 'event_type', 'actor_user_id', 'target_type', 'target_id', 'workflow_id', 'request_id', 'correlation_id', 'created_at']}
+              label="control-plane audit events"
+              isLoading={readiness.isLoading || auditSearchState.isLoading}
+              isFallback={fallbackFor(data, 'controlPlaneAuditEvents')}
+              error={data.__errors?.controlPlaneAuditEvents}
+            />
+          </article>
           <article className="panel">
             <PanelTitle title="Operation Audit Log" meta={`${formatNumber(auditRows.length)} rows`} />
             <DataTable

@@ -27,6 +27,7 @@ PERMISSION_GROUPS: dict[str, tuple[str, ...]] = {
         "compensation.read",
         "compensation.manage",
         "compensation.approve",
+        "compensation.export",
     ),
     "exports": (
         "exports.read",
@@ -35,6 +36,10 @@ PERMISSION_GROUPS: dict[str, tuple[str, ...]] = {
     "generation": (
         "generation.read",
         "generation.manage",
+    ),
+    "integrations": (
+        "integrations.read",
+        "integrations.manage",
     ),
     "notifications": (
         "notifications.read",
@@ -53,6 +58,11 @@ PERMISSION_GROUPS: dict[str, tuple[str, ...]] = {
     "rbac": (
         "rbac.read",
         "rbac.manage",
+    ),
+    "reports": (
+        "reports.read",
+        "reports.manage",
+        "reports.export",
     ),
     "security": (
         "security.read",
@@ -155,10 +165,14 @@ DEFAULT_ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
         "compensation.read",
         "compensation.manage",
         "compensation.approve",
+        "compensation.export",
         "notifications.read",
         "notifications.manage",
         "planning.read",
         "rbac.read",
+        "reports.read",
+        "reports.manage",
+        "reports.export",
         "security.read",
         "self_service.read",
         "talent.read",
@@ -213,9 +227,12 @@ DEFAULT_ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
         "compensation.read",
         "compensation.manage",
         "compensation.approve",
+        "compensation.export",
         "payroll.read",
         "payroll.manage",
         "payroll.approve",
+        "reports.read",
+        "reports.export",
         "time.read",
         "time.manage",
         "time.approve",
@@ -230,7 +247,12 @@ DEFAULT_ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
         "exports.manage",
         "generation.read",
         "generation.manage",
+        "integrations.read",
+        "integrations.manage",
         "notifications.read",
+        "reports.read",
+        "reports.manage",
+        "reports.export",
     ),
     "ROLE_SYSTEM_ADMIN": ALL_PERMISSIONS,
 }

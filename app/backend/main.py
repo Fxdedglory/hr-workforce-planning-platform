@@ -41,6 +41,12 @@ from .services import (
     ControlPlaneRepository,
     ControlPlaneService,
     ControlPlaneValidationError,
+    DataEventReplayRequest,
+    IntegrationConnectionRequest,
+    IntegrationEventMappingRequest,
+    IntegrationStatusRequest,
+    IntegrationSyncJobRequest,
+    IntegrationSyncRunRequest,
     EmployeeWorkflowService,
     EmployeeEnrollmentPreview,
     EmployeeEnrollmentRequest,
@@ -91,6 +97,8 @@ from .services import (
     PromotionRequest,
     PlanningWorkflowService,
     RehireRequest,
+    RolePermissionRequest,
+    RoleUpsertRequest,
     CertificationRenewalRequest,
     CertificationRenewalResult,
     EmployeeCertificationPreview,
@@ -107,12 +115,16 @@ from .services import (
     PtoAbsenceDecisionRequest,
     PtoAbsenceRequest,
     PtoAbsenceResult,
+    ReportExportRequest,
+    ReportQueryRequest,
     ScheduleAssignmentRequest,
     ScheduleAssignmentResult,
     ScheduleBlockCancelRequest,
     ScheduleBlockRequest,
     ScheduleBuilderService,
     SecuritySettingsRequest,
+    SavedReportRequest,
+    UserEmployeeLinkRequest,
     TalentCandidatePreview,
     TalentCandidateRejectRequest,
     TalentCandidateRejectResult,
@@ -150,6 +162,7 @@ from .services import (
     TrainingReminderResult,
     TrainingWorkflowService,
     UserRoleAssignmentRequest,
+    UserStatusRequest,
     UserUpsertRequest,
     WorkforceContextNotFoundError,
     WorkforceCsvRepository,
@@ -1069,20 +1082,119 @@ def control_plane_permissions(
 
 @app.get("/api/control-plane/roles")
 def control_plane_roles(
+    search: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
     x_user_id: str | None = Header(default=None),
     x_request_id: str | None = Header(default=None),
 ) -> dict[str, Any]:
     service, _actor = _control_plane_actor("rbac.read", x_user_id, x_request_id)
-    return service.list_roles()
+    return service.list_roles(search=search, status=status_filter)
+
+
+@app.get("/api/control-plane/roles/{role_id}")
+def control_plane_role_detail(
+    role_id: str,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, _actor = _control_plane_actor("rbac.read", x_user_id, x_request_id)
+    try:
+        return service.role_detail(role_id)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/roles")
+def control_plane_role_upsert(
+    request: RoleUpsertRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("rbac.manage", x_user_id, x_request_id)
+    try:
+        return service.upsert_role(request, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.put("/api/control-plane/roles/{role_id}")
+def control_plane_role_update(
+    role_id: str,
+    request: RoleUpsertRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("rbac.manage", x_user_id, x_request_id)
+    try:
+        payload = RoleUpsertRequest(
+            role_id=role_id,
+            role_name=request.role_name,
+            description=request.description,
+            status=request.status,
+            metadata=request.metadata,
+        )
+        return service.upsert_role(payload, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/roles/{role_id}/permissions")
+def control_plane_role_permission_add(
+    role_id: str,
+    request: RolePermissionRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("rbac.manage", x_user_id, x_request_id)
+    try:
+        return service.set_role_permission(role_id, request, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.delete("/api/control-plane/roles/{role_id}/permissions/{permission}")
+def control_plane_role_permission_remove(
+    role_id: str,
+    permission: str,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("rbac.manage", x_user_id, x_request_id)
+    try:
+        return service.remove_role_permission(role_id, permission, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/roles/{role_id}/deactivate")
+def control_plane_role_deactivate(
+    role_id: str,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("rbac.manage", x_user_id, x_request_id)
+    try:
+        return service.deactivate_role(role_id, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
 
 
 @app.get("/api/control-plane/users")
 def control_plane_users(
+    search: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    role_id: str | None = Query(default=None),
     x_user_id: str | None = Header(default=None),
     x_request_id: str | None = Header(default=None),
 ) -> dict[str, Any]:
     service, _actor = _control_plane_actor("users.read", x_user_id, x_request_id)
-    return service.list_users()
+    return service.list_users(search=search, status=status_filter, role_id=role_id)
 
 
 @app.get("/api/control-plane/users/{user_id}")
@@ -1128,15 +1240,277 @@ def control_plane_user_role_assign(
         raise
 
 
+@app.delete("/api/control-plane/users/{user_id}/roles/{role_id}")
+def control_plane_user_role_remove(
+    user_id: str,
+    role_id: str,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("rbac.manage", x_user_id, x_request_id)
+    try:
+        return service.remove_user_role(user_id, role_id, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.put("/api/control-plane/users/{user_id}/status")
+def control_plane_user_status_update(
+    user_id: str,
+    request: UserStatusRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("users.manage", x_user_id, x_request_id)
+    try:
+        return service.update_user_status(user_id, request, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.put("/api/control-plane/users/{user_id}/employee-link")
+def control_plane_user_employee_link(
+    user_id: str,
+    request: UserEmployeeLinkRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("users.manage", x_user_id, x_request_id)
+    try:
+        return service.link_user_employee(user_id, request, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
 @app.get("/api/control-plane/audit-events")
 def control_plane_audit_events(
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
+    actor: str | None = Query(default=None),
+    target_type: str | None = Query(default=None),
+    target_id: str | None = Query(default=None),
+    event_type: str | None = Query(default=None),
+    date_from: str | None = Query(default=None),
+    date_to: str | None = Query(default=None),
+    workflow_id: str | None = Query(default=None),
+    correlation_id: str | None = Query(default=None),
+    request_id: str | None = Query(default=None),
     x_user_id: str | None = Header(default=None),
     x_request_id: str | None = Header(default=None),
 ) -> dict[str, Any]:
-    service, _actor = _control_plane_actor("audit.read", x_user_id, x_request_id)
-    return service.list_audit_events(limit=limit, offset=offset)
+    service, control_actor = _control_plane_actor("audit.read", x_user_id, x_request_id)
+    return service.list_audit_events(
+        limit=limit,
+        offset=offset,
+        actor_user_id=actor,
+        target_type=target_type,
+        target_id=target_id,
+        event_type=event_type,
+        date_from=date_from,
+        date_to=date_to,
+        workflow_id=workflow_id,
+        correlation_id=correlation_id,
+        request_id=request_id,
+        include_sensitive="compensation.read" in control_actor.permissions,
+    )
+
+
+@app.get("/api/control-plane/reports/catalog")
+def control_plane_report_catalog(
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("reports.read", x_user_id, x_request_id)
+    return service.report_catalog(actor)
+
+
+@app.post("/api/control-plane/reports/query")
+def control_plane_report_query(
+    request: ReportQueryRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("reports.read", x_user_id, x_request_id)
+    try:
+        return service.query_report(request, actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.get("/api/control-plane/reports/saved")
+def control_plane_saved_reports(
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("reports.read", x_user_id, x_request_id)
+    return service.list_saved_reports(actor)
+
+
+@app.post("/api/control-plane/reports/saved")
+def control_plane_saved_report_create(
+    request: SavedReportRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("reports.manage", x_user_id, x_request_id)
+    try:
+        return service.upsert_saved_report(request, actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.get("/api/control-plane/reports/saved/{report_id}")
+def control_plane_saved_report_detail(
+    report_id: str,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("reports.read", x_user_id, x_request_id)
+    try:
+        return service.saved_report_detail(report_id, actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.put("/api/control-plane/reports/saved/{report_id}")
+def control_plane_saved_report_update(
+    report_id: str,
+    request: SavedReportRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("reports.manage", x_user_id, x_request_id)
+    try:
+        payload = SavedReportRequest(
+            name=request.name,
+            query=request.query,
+            description=request.description,
+            report_id=report_id,
+            status=request.status,
+            metadata=request.metadata,
+        )
+        return service.upsert_saved_report(payload, actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/reports/saved/{report_id}/run")
+def control_plane_saved_report_run(
+    report_id: str,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("reports.read", x_user_id, x_request_id)
+    try:
+        return service.run_saved_report(report_id, actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/reports/saved/{report_id}/deactivate")
+def control_plane_saved_report_deactivate(
+    report_id: str,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("reports.manage", x_user_id, x_request_id)
+    try:
+        return service.deactivate_saved_report(report_id, actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/reports/export")
+def control_plane_report_export(
+    request: ReportExportRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("reports.export", x_user_id, x_request_id)
+    try:
+        return service.export_report(request, actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/reports/saved/{report_id}/export")
+def control_plane_saved_report_export(
+    report_id: str,
+    max_rows: int = Query(1000, ge=1, le=1000),
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("reports.export", x_user_id, x_request_id)
+    try:
+        return service.export_saved_report(report_id, actor, max_rows=max_rows)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.get("/api/control-plane/data-events")
+def control_plane_data_events(
+    event_type: str | None = Query(default=None),
+    aggregate_type: str | None = Query(default=None),
+    aggregate_id: str | None = Query(default=None),
+    replay_status: str | None = Query(default=None),
+    date_from: str | None = Query(default=None),
+    date_to: str | None = Query(default=None),
+    cursor: str | None = Query(default=None),
+    limit: int = Query(100, ge=1, le=1000),
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("integrations.read", x_user_id, x_request_id)
+    return service.list_data_events(
+        actor=actor,
+        event_type=event_type,
+        aggregate_type=aggregate_type,
+        aggregate_id=aggregate_id,
+        replay_status=replay_status,
+        date_from=date_from,
+        date_to=date_to,
+        cursor=cursor,
+        limit=limit,
+    )
+
+
+@app.post("/api/control-plane/data-events/{event_id}/mark-replayed")
+def control_plane_data_event_mark_replayed(
+    event_id: str,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("integrations.manage", x_user_id, x_request_id)
+    try:
+        return service.mark_data_event_replayed(event_id, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/data-events/replay")
+def control_plane_data_events_replay(
+    request: DataEventReplayRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("integrations.manage", x_user_id, x_request_id)
+    try:
+        return service.replay_data_events(request, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
 
 
 @app.get("/api/control-plane/approval-rules")
@@ -1416,6 +1790,238 @@ def control_plane_security_settings_update(
     service, actor = _control_plane_actor("security.manage", x_user_id, x_request_id)
     try:
         return service.update_security_settings(request, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.get("/api/control-plane/integrations")
+def control_plane_integrations(
+    integration_type: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, _actor = _control_plane_actor("integrations.read", x_user_id, x_request_id)
+    return service.list_integrations(
+        integration_type=integration_type,
+        status=status_filter,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@app.get("/api/control-plane/integrations/sync-history")
+def control_plane_integration_sync_history(
+    connection_id: str | None = Query(default=None),
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, _actor = _control_plane_actor("integrations.read", x_user_id, x_request_id)
+    return service.integration_sync_history(connection_id=connection_id, limit=limit, offset=offset)
+
+
+@app.get("/api/control-plane/integration-event-mappings")
+def control_plane_integration_event_mappings(
+    connection_id: str | None = Query(default=None),
+    event_type: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, _actor = _control_plane_actor("integrations.read", x_user_id, x_request_id)
+    return service.list_integration_event_mappings(
+        connection_id=connection_id,
+        event_type=event_type,
+        status=status_filter,
+    )
+
+
+@app.post("/api/control-plane/integration-event-mappings")
+def control_plane_integration_event_mapping_upsert(
+    request: IntegrationEventMappingRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("integrations.manage", x_user_id, x_request_id)
+    try:
+        return service.upsert_integration_event_mapping(request, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.put("/api/control-plane/integration-event-mappings/{mapping_id}")
+def control_plane_integration_event_mapping_update(
+    mapping_id: str,
+    request: IntegrationEventMappingRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("integrations.manage", x_user_id, x_request_id)
+    try:
+        payload = IntegrationEventMappingRequest(
+            connection_id=request.connection_id,
+            event_type=request.event_type,
+            status=request.status,
+            config_metadata=request.config_metadata,
+            mapping_id=mapping_id,
+        )
+        return service.upsert_integration_event_mapping(payload, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/integration-event-mappings/{mapping_id}/status")
+def control_plane_integration_event_mapping_status(
+    mapping_id: str,
+    request: IntegrationStatusRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("integrations.manage", x_user_id, x_request_id)
+    try:
+        return service.set_integration_event_mapping_status(mapping_id, request, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.get("/api/control-plane/integrations/sync-jobs")
+def control_plane_integration_sync_jobs(
+    connection_id: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, _actor = _control_plane_actor("integrations.read", x_user_id, x_request_id)
+    return service.list_integration_sync_jobs(connection_id=connection_id, status=status_filter)
+
+
+@app.post("/api/control-plane/integrations/sync-jobs")
+def control_plane_integration_sync_job_upsert(
+    request: IntegrationSyncJobRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("integrations.manage", x_user_id, x_request_id)
+    try:
+        return service.upsert_integration_sync_job(request, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.get("/api/control-plane/integrations/sync-jobs/{job_id}/runs")
+def control_plane_integration_sync_job_runs(
+    job_id: str,
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, _actor = _control_plane_actor("integrations.read", x_user_id, x_request_id)
+    history = service.integration_sync_history(limit=limit, offset=offset)
+    runs = [row for row in history.get("runs", []) if row.get("job_id") == job_id]
+    return {"status": "ok", "job_id": job_id, "count": len(runs), "runs": runs}
+
+
+@app.post("/api/control-plane/integrations/sync-jobs/{job_id}/runs")
+def control_plane_integration_sync_run_start(
+    job_id: str,
+    request: IntegrationSyncRunRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("integrations.manage", x_user_id, x_request_id)
+    try:
+        return service.start_integration_sync_run(job_id, request, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/integrations/sync-runs/{run_id}/cancel")
+def control_plane_integration_sync_run_cancel(
+    run_id: str,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("integrations.manage", x_user_id, x_request_id)
+    try:
+        return service.cancel_integration_sync_run(run_id, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.get("/api/control-plane/integrations/{connection_id}")
+def control_plane_integration_detail(
+    connection_id: str,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, _actor = _control_plane_actor("integrations.read", x_user_id, x_request_id)
+    try:
+        return service.integration_detail(connection_id)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/integrations")
+def control_plane_integration_upsert(
+    request: IntegrationConnectionRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("integrations.manage", x_user_id, x_request_id)
+    try:
+        return service.upsert_integration_connection(request, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.put("/api/control-plane/integrations/{connection_id}")
+def control_plane_integration_update(
+    connection_id: str,
+    request: IntegrationConnectionRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("integrations.manage", x_user_id, x_request_id)
+    try:
+        payload = IntegrationConnectionRequest(
+            connection_id=connection_id,
+            display_name=request.display_name,
+            integration_type=request.integration_type,
+            status=request.status,
+            config_metadata=request.config_metadata,
+            credential_reference=request.credential_reference,
+            metadata=request.metadata,
+        )
+        return service.upsert_integration_connection(payload, actor=actor)
+    except Exception as exc:
+        _raise_control_plane_http_error(exc)
+        raise
+
+
+@app.post("/api/control-plane/integrations/{connection_id}/status")
+def control_plane_integration_status(
+    connection_id: str,
+    request: IntegrationStatusRequest,
+    x_user_id: str | None = Header(default=None),
+    x_request_id: str | None = Header(default=None),
+) -> dict[str, Any]:
+    service, actor = _control_plane_actor("integrations.manage", x_user_id, x_request_id)
+    try:
+        return service.set_integration_status(connection_id, request, actor=actor)
     except Exception as exc:
         _raise_control_plane_http_error(exc)
         raise
