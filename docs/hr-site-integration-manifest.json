@@ -1,0 +1,243 @@
+{
+  "app_name": "HR Workforce Planning Platform",
+  "app_slug": "hr",
+  "recommended_url": "https://hr.teemails.com",
+  "alternate_url": "https://teemails.com/hr",
+  "local_frontend_url": "http://127.0.0.1:5173",
+  "local_backend_url": "http://127.0.0.1:8000",
+  "health_endpoint": "/api/health",
+  "monitoring_health_endpoint": "/api/monitoring/health",
+  "frontend_routes": [
+    "/",
+    "/dashboard",
+    "/workers",
+    "/departments",
+    "/positions",
+    "/payroll",
+    "/time-attendance",
+    "/benefits",
+    "/pto-absence",
+    "/hiring-terminations",
+    "/training-compliance",
+    "/headcount-planning",
+    "/labor-budget",
+    "/forecast-scenarios",
+    "/plan-vs-actual",
+    "/exports",
+    "/administration",
+    "/health"
+  ],
+  "primary_routes": [
+    "/dashboard",
+    "/workers",
+    "/departments",
+    "/positions",
+    "/payroll",
+    "/time-attendance",
+    "/benefits",
+    "/pto-absence",
+    "/hiring-terminations",
+    "/training-compliance",
+    "/headcount-planning",
+    "/labor-budget",
+    "/forecast-scenarios",
+    "/plan-vs-actual",
+    "/exports",
+    "/administration"
+  ],
+  "backend_api_namespaces": [
+    "/api/health",
+    "/api/readiness",
+    "/api/dashboard",
+    "/api/workforce",
+    "/api/benefits",
+    "/api/talent",
+    "/api/time",
+    "/api/payroll",
+    "/api/training",
+    "/api/planning",
+    "/api/generation",
+    "/api/exports",
+    "/api/continuous",
+    "/api/adp",
+    "/api/adaptive",
+    "/api/monitoring",
+    "/api/control-plane",
+    "/api/workflows",
+    "/api/schedules",
+    "/api/operations"
+  ],
+  "primary_nav_items": [
+    {
+      "group": "Workforce",
+      "label": "Dashboard",
+      "route": "/dashboard"
+    },
+    {
+      "group": "Workforce",
+      "label": "Workers",
+      "route": "/workers"
+    },
+    {
+      "group": "Workforce",
+      "label": "Departments",
+      "route": "/departments"
+    },
+    {
+      "group": "Workforce",
+      "label": "Positions",
+      "route": "/positions"
+    },
+    {
+      "group": "Compensation & Time",
+      "label": "Payroll",
+      "route": "/payroll"
+    },
+    {
+      "group": "Compensation & Time",
+      "label": "Time & Attendance",
+      "route": "/time-attendance"
+    },
+    {
+      "group": "Compensation & Time",
+      "label": "Benefits",
+      "route": "/benefits"
+    },
+    {
+      "group": "Compensation & Time",
+      "label": "PTO / Absence",
+      "route": "/pto-absence"
+    },
+    {
+      "group": "Talent",
+      "label": "Hiring & Terminations",
+      "route": "/hiring-terminations"
+    },
+    {
+      "group": "Talent",
+      "label": "Training / Compliance",
+      "route": "/training-compliance"
+    },
+    {
+      "group": "Planning & Analytics",
+      "label": "Headcount Planning",
+      "route": "/headcount-planning"
+    },
+    {
+      "group": "Planning & Analytics",
+      "label": "Labor Budget",
+      "route": "/labor-budget"
+    },
+    {
+      "group": "Planning & Analytics",
+      "label": "Forecast Scenarios",
+      "route": "/forecast-scenarios"
+    },
+    {
+      "group": "Planning & Analytics",
+      "label": "Plan vs Actual",
+      "route": "/plan-vs-actual"
+    },
+    {
+      "group": "System",
+      "label": "Reports / Exports",
+      "route": "/exports"
+    },
+    {
+      "group": "System",
+      "label": "Administration",
+      "route": "/administration"
+    }
+  ],
+  "required_env_vars": [
+    "SIMULATOR_ENV",
+    "SIMULATOR_STORAGE_BACKEND",
+    "SIMULATOR_DATA_ROOT",
+    "SIMULATOR_EXPORT_ROOT",
+    "SIMULATOR_SERVE_FRONTEND",
+    "SIMULATOR_FRONTEND_DIST",
+    "SIMULATOR_RANDOM_SEED",
+    "SIMULATOR_DEFAULT_COMPANY_CODE",
+    "SIMULATOR_FISCAL_YEAR_START_MONTH",
+    "SIMULATOR_REQUIRE_CONFIRMATION",
+    "SIMULATOR_ALLOW_SCHEMA_DRIFT",
+    "SIMULATOR_ALLOW_LATE_ARRIVING_RECORDS",
+    "SIMULATOR_ALLOW_RETRO_PAYROLL_ADJUSTMENTS",
+    "SIMULATOR_CORS_ORIGINS",
+    "SIMULATOR_API_HOST",
+    "SIMULATOR_API_PORT",
+    "PORT",
+    "VITE_SIMULATOR_API_BASE_URL",
+    "VITE_HRIS_USER_ID"
+  ],
+  "required_secrets": [
+    "SIMULATOR_DATABASE_URL credential material if PostgreSQL mode is enabled",
+    "APPLICATIONINSIGHTS_CONNECTION_STRING if Application Insights is enabled",
+    "MONITOR_API_TOKEN if monitor publishing is enabled",
+    "Integration connection credentials if external integration sync is enabled"
+  ],
+  "optional_env_vars": [
+    "SIMULATOR_APP_VERSION",
+    "SIMULATOR_BUILD_SHA",
+    "SIMULATOR_BUILD_BRANCH",
+    "SIMULATOR_BUILD_TIME",
+    "APPLICATIONINSIGHTS_CONNECTION_STRING",
+    "DATA_LAKE_ACCOUNT_NAME",
+    "DATA_LAKE_CONTAINER",
+    "DATA_LAKE_AUTH_MODE",
+    "DATA_LAKE_BASE_PATH",
+    "HR_ACCEPTED_OUTPUT_POINTER_PATH"
+  ],
+  "production_dependencies": [
+    "Python App Service or equivalent managed Python host for FastAPI",
+    "Node/npm build step for React/Vite assets",
+    "Single App Service-style deployment can serve app/frontend/dist through FastAPI when SIMULATOR_SERVE_FRONTEND=true",
+    "CSV/JSON data root with durable storage, or optional PostgreSQL when durable database state is approved",
+    "TLS-enabled public endpoint for https://hr.teemails.com",
+    "Approved app settings and secret management",
+    "Optional Azure Storage or mounted storage for generated exports and logs",
+    "Optional Application Insights telemetry"
+  ],
+  "deployment_status": "release_candidate_ready",
+  "deployment_phase": "enterprise_hardening_rc1",
+  "recommended_hosting_option": "single_azure_app_service_fastapi_react",
+  "known_blockers": [
+    "Production HR hosting target is not provisioned",
+    "hr.teemails.com DNS record is not created or approved",
+    "TLS certificate binding is not configured",
+    "Production persistence decision is pending for CSV/JSON durable storage versus optional PostgreSQL",
+    "Production CORS origin and same-origin frontend build mode need final approval",
+    "Full authentication/session identity remains outside the release candidate",
+    "External notification delivery provider is not configured",
+    "External integration sync remains deterministic stub execution",
+    "Product Owner, Security, and Operations signoff are pending"
+  ],
+  "screenshots_location": "docs/designs/meridian-hris/screenshots",
+  "evidence_locations": [
+    "docs/releases/v1.2-enterprise-hardening-rc1.md",
+    "docs/releases/v1.1-hris-foundation-rc1.md",
+    "docs/azure/azure_hosting_plan.md",
+    "docs/azure/final_azure_deployment_execution_plan.md",
+    "docs/azure/app_settings_reference.md"
+  ],
+  "release_baseline_commit": "2f21618",
+  "release_baseline_label": "Release HR enterprise hardening RC1",
+  "repo_path": "E:\\HR_Workforce_Planning_Platform",
+  "site_wide_integration_status": "manifest_ready",
+  "recommended_launcher_status": "Manifest ready",
+  "launch_action_state": "disabled_until_hosting_dns_approved",
+  "launcher_card": {
+    "title": "HR Workforce Planning Platform",
+    "summary": "Enterprise HRIS and workforce planning simulator with workflow-backed workforce, payroll, time, benefits, talent, planning, reporting, and administration foundations.",
+    "status": "Manifest ready",
+    "recommended_url": "https://hr.teemails.com",
+    "disabled_launch_label": "Launch pending"
+  },
+  "integration_notes": [
+    "The HR app is not deployed and should not be exposed as a live teemails launch action yet.",
+    "Use /apps/hr as the teemails detail/status route until hosting, DNS, TLS, and signoff are complete.",
+    "Subdomain launch at hr.teemails.com is preferred over path routing for first production integration.",
+    "Path routing under teemails.com/hr would require SPA fallback, asset routing, API routing, CORS, and cookie/session review.",
+    "The HR backend remains its own authorization boundary; do not reuse teemails portfolio sessions as HR authorization."
+  ]
+}
