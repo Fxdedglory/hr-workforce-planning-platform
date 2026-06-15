@@ -42,6 +42,15 @@ button:focus {
   border-color: var(--hris-blue);
 }
 
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+.table-wrap:focus-visible {
+  outline: 3px solid rgba(37, 99, 235, 0.28);
+  outline-offset: 2px;
+}
+
 button.primary {
   border-color: var(--hris-navy);
   background: var(--hris-navy);
@@ -252,14 +261,57 @@ h2 {
 }
 
 .page-heading {
-  align-items: center;
+  align-items: flex-start;
   display: flex;
+  gap: 1rem;
   justify-content: space-between;
   padding: 1.25rem 1.25rem 1rem;
 }
 
 .dashboard-page-heading {
   padding-bottom: 0.8rem;
+}
+
+.page-heading-copy {
+  display: grid;
+  gap: 0.38rem;
+  min-width: 0;
+}
+
+.route-meta-row,
+.route-helper-row {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.route-meta-row span {
+  background: #eef4fb;
+  border: 1px solid #d7e4f2;
+  border-radius: 999px;
+  color: #35536f;
+  font-size: 0.68rem;
+  font-weight: 800;
+  line-height: 1;
+  padding: 0.28rem 0.48rem;
+  text-transform: uppercase;
+}
+
+.route-meta-row span:last-child {
+  background: #fff8ec;
+  border-color: #f1d8a8;
+  color: #865b16;
+}
+
+.route-helper-row {
+  color: #607185;
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.route-helper-row span {
+  max-width: 48rem;
 }
 
 .page-actions {
@@ -700,6 +752,30 @@ select {
   flex-wrap: wrap;
   gap: 0.45rem;
   grid-column: 1 / -1;
+}
+
+.deployment-disabled-note {
+  align-items: center;
+  background: #fff8ec;
+  border: 1px solid #f1d8a8;
+  border-radius: 8px;
+  color: #7a5518;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+  gap: 0.55rem;
+  grid-column: 1 / -1;
+  line-height: 1.4;
+  padding: 0.65rem 0.75rem;
+}
+
+.sr-only {
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
 }
 
 .readiness-chip {
@@ -1300,7 +1376,7 @@ select {
   align-items: center;
   display: grid;
   gap: 0.75rem;
-  grid-template-columns: minmax(240px, 1fr) minmax(112px, 150px) minmax(112px, 150px);
+  grid-template-columns: minmax(240px, 1fr) minmax(0, auto);
 }
 
 .hris-search-field {
@@ -1329,6 +1405,25 @@ select {
   width: 100%;
 }
 
+.hris-toolbar-controls {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  justify-content: flex-end;
+}
+
+.hris-toolbar-controls > * {
+  min-width: min(100%, 150px);
+}
+
+.hris-toolbar-note {
+  color: #65758b;
+  font-size: 0.74rem;
+  grid-column: 1 / -1;
+  line-height: 1.35;
+}
+
 .hris-filter-select {
   background: #ffffff;
   border: 1px solid var(--hris-border);
@@ -1345,6 +1440,32 @@ select {
   border: 1px solid var(--hris-border);
   border-radius: 8px;
   overflow: hidden;
+}
+
+.table-shell {
+  background: #ffffff;
+  border: 1px solid var(--hris-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.table-shell .table-wrap {
+  border-top: 1px solid var(--hris-soft-border);
+}
+
+.table-scroll-note {
+  color: #607185;
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 0.65rem 0.8rem;
+}
+
+caption {
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
 }
 
 .hris-data-table th {
@@ -2484,6 +2605,30 @@ td {
   color: #865b16;
 }
 
+.status-badge.launch-pending,
+.status-badge.disabled,
+.status-badge.draft,
+.status-badge.review,
+.status-badge.not-ready {
+  background: #fff4e5;
+  color: #865b16;
+}
+
+.status-badge.exported,
+.status-badge.available,
+.status-badge.enabled {
+  background: #e8f3f0;
+  color: #255e70;
+}
+
+.status-badge.cancelled,
+.status-badge.canceled,
+.status-badge.failed,
+.status-badge.error {
+  background: #fdeaea;
+  color: #9a2f2f;
+}
+
 .status-badge.denied,
 .status-badge.rejected {
   background: #fdeaea;
@@ -2691,6 +2836,32 @@ td {
 .workflow-modal {
   max-width: 980px;
   width: min(100%, 980px);
+}
+
+.workflow-modal .panel-heading {
+  border-bottom: 1px solid var(--hris-soft-border);
+  margin: -1px -1px 0;
+  padding: 1rem 1rem 0.85rem;
+}
+
+.workflow-intent-note {
+  background: #f8fafc;
+  border: 1px solid var(--hris-soft-border);
+  border-radius: 8px;
+  color: #53657d;
+  font-size: 0.86rem;
+  line-height: 1.45;
+  padding: 0.75rem 0.85rem;
+}
+
+.action-save-disabled-note {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.action-save-disabled-note strong,
+.action-save-disabled-note span {
+  display: block;
 }
 
 .workflow-form select[multiple] {
@@ -3568,6 +3739,10 @@ td {
     grid-template-columns: 1fr;
   }
 
+  .deployment-disabled-note {
+    align-items: flex-start;
+  }
+
   .actions,
   .control-row {
     justify-content: stretch;
@@ -3619,8 +3794,18 @@ td {
     display: grid;
   }
 
+  .page-heading {
+    align-items: stretch;
+    display: grid;
+    gap: 0.85rem;
+  }
+
   .dashboard-source-note small {
     margin-left: 0;
+  }
+
+  .route-helper-row {
+    display: grid;
   }
 
   .page-actions {
@@ -3629,6 +3814,28 @@ td {
 
   .page-actions button {
     flex: 1;
+  }
+
+  .hris-toolbar-controls {
+    justify-content: stretch;
+  }
+
+  .hris-toolbar-controls > * {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .workflow-modal-backdrop {
+    padding: 0.75rem;
+  }
+
+  .workflow-modal {
+    max-height: calc(100vh - 1.5rem);
+    overflow: auto;
+  }
+
+  table {
+    min-width: 640px;
   }
 
   .module-tabs,

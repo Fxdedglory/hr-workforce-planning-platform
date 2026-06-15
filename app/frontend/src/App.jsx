@@ -220,6 +220,21 @@ const sectionDescriptions = {
   Administration: 'Readiness, API/storage status, guarded controls, and runtime details.',
 };
 
+const sectionGroupByLabel = navGroups.reduce((acc, group) => {
+  group.items.forEach((item) => {
+    acc[item.label] = group.label;
+  });
+  return acc;
+}, {});
+
+const routeContextByGroup = {
+  Workforce: 'Core workforce records with guarded staffing and lifecycle workflows.',
+  'Compensation & Time': 'Pay, time, absence, and benefit activity with workflow-specific saves.',
+  Talent: 'Talent movement and compliance views backed by workflow rows.',
+  'Planning & Analytics': 'Planning, forecast, and variance views for operational review.',
+  System: 'Readiness, exports, audit, integration, and administration foundations.',
+};
+
 const actionFormSpecs = {
   'dashboard.exportReport': {
     page: 'Dashboard',
@@ -2684,39 +2699,53 @@ function KpiCard({ label, value, note }) {
 
 function DataTable({ rows, columns, label = 'view', isLoading = false, isFallback = false, error = '' }) {
   if (isLoading) {
-    return <div className="empty-state loading-state">Loading {label} data from FastAPI.</div>;
+    return <div className="empty-state loading-state">Loading {label} data from FastAPI. Route controls remain visible while source data loads.</div>;
   }
   if (error) {
     return <div className="empty-state error-state">Unable to load {label}: {error}</div>;
   }
   if (isFallback) {
-    return <div className="empty-state warning-state">Offline preview: API data did not load for {label}.</div>;
+    return <div className="empty-state warning-state">Offline preview: API data did not load for {label}. This is not production state.</div>;
   }
   if (!rows.length) {
-    return <div className="empty-state">No rows available for {label}.</div>;
+    return <div className="empty-state">No {label} rows are available for the current source data.</div>;
   }
   return (
-    <div className="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            {columns.map((column) => (
-              <th key={column}>{column.replaceAll('_', ' ')}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, index) => (
-            <tr key={`${row[columns[0]] || 'row'}-${index}`}>
+    <div className="table-shell">
+      <div className="table-scroll-note">Showing {formatNumber(rows.length)} rows. Scroll horizontally for additional columns.</div>
+      <div className="table-wrap" role="region" tabIndex="0" aria-label={`${label} table`}>
+        <table className="data-table">
+          <caption>{displayFromCode(label)} records</caption>
+          <thead>
+            <tr>
               {columns.map((column) => (
-                <td key={column}>{row[column] || ''}</td>
+                <th key={column}>{column.replaceAll('_', ' ')}</th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {rows.map((row, index) => (
+              <tr key={`${row[columns[0]] || 'row'}-${index}`}>
+                {columns.map((column) => (
+                  <td key={column}>{tableCellValue(row[column])}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
+}
+
+function tableCellValue(value) {
+  if (value === null || value === undefined || value === '') return '-';
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (Array.isArray(value)) return value.length ? `${formatNumber(value.length)} items` : 'None';
+  if (typeof value === 'object') {
+    return value.label || value.name || value.title || value.status || value.id || 'Structured data';
+  }
+  return String(value);
 }
 
 function DataSection({ config, payload, isFallback, error, isLoading }) {
@@ -2773,16 +2802,19 @@ function VisualRowAction({ label = 'View', onClick }) {
 
 function WorkforceToolbar({ searchValue, onSearchChange, searchPlaceholder, children }) {
   return (
-    <div className="hris-toolbar">
+    <div className="hris-toolbar" aria-label="Current route filters and actions">
       <label className="hris-search-field">
         <UtilityIcon name="search" />
+        <span className="sr-only">Search current route rows</span>
         <input value={searchValue} onChange={(event) => onSearchChange(event.target.value)} placeholder={searchPlaceholder} />
       </label>
-      {children}
+      <div className="hris-toolbar-controls">
+        {children}
+      </div>
+      <small className="hris-toolbar-note">Filters apply to loaded rows only; workflow actions remain guarded.</small>
     </div>
   );
 }
-
 function Workers({ data, readiness, lifecycleWorkflow }) {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
@@ -3274,9 +3306,12 @@ function ActionFormModal({ action, readiness, onClose }) {
 
   return (
     <div className="workflow-modal-backdrop" role="presentation">
-      <article className="panel workflow-modal action-form-modal" role="dialog" aria-modal="true">
+      <article className="panel workflow-modal action-form-modal" role="dialog" aria-modal="true" aria-label={spec.modalTitle}>
         <PanelTitle title={spec.modalTitle} meta={`${spec.page} / ${spec.buttonLabel}`} />
         <div className="workflow-body">
+          <p className="workflow-intent-note">
+            This visible product action is retained for review. Persistence stays disabled until the required workflow table and contract are approved.
+          </p>
           <div className="empty-state warning-state action-save-disabled-note">
             <strong>Save disabled</strong>
             <span>{saveReason}</span>
@@ -5324,6 +5359,9 @@ function PlanningWorkflowModal({ state, data, readiness, onClose, onFieldChange,
 
 function PageHeading({ activeSection, onNavigate, onOpenAction }) {
   const isDashboard = activeSection === 'Dashboard';
+  const sectionGroup = sectionGroupByLabel[activeSection] || 'System';
+  const routePath = sectionRoutes[activeSection] || sectionRoutes.Dashboard;
+  const routeContext = routeContextByGroup[sectionGroup] || 'Operational route using connected source data and guarded actions.';
   const pageActions = {
     Workers: [
       { label: 'Add Employee', actionId: 'employee.add', primary: true },
@@ -5387,9 +5425,18 @@ function PageHeading({ activeSection, onNavigate, onOpenAction }) {
   ));
   return (
     <div className={isDashboard ? 'page-heading dashboard-page-heading' : 'page-heading'}>
-      <div>
+      <div className="page-heading-copy">
+        <div className="route-meta-row" aria-label={`${activeSection} route context`}>
+          <span>{sectionGroup}</span>
+          <span>{routePath}</span>
+          <span>Launch disabled</span>
+        </div>
         <h1>{activeSection}</h1>
         <p>{isDashboard ? `${formatLongDate()} - Welcome back, Jordan.` : sectionDescriptions[activeSection]}</p>
+        <div className="route-helper-row">
+          <span>{routeContext}</span>
+          <span>Visible actions open guarded workflows or explain missing persistence.</span>
+        </div>
       </div>
       {isDashboard && (
         <div className="page-actions" aria-label="Dashboard actions">
@@ -5417,8 +5464,8 @@ function PageHeading({ activeSection, onNavigate, onOpenAction }) {
 }
 
 function StatusBadge({ status }) {
-  const normalized = String(status || 'unknown').toLowerCase();
-  return <span className={`status-badge ${normalized}`}>{status || 'unknown'}</span>;
+  const token = statusToken(status);
+  return <span className={`status-badge ${token}`}>{displayFromCode(status || 'unknown')}</span>;
 }
 
 function WorkflowMessages({ title, items, level = 'warning' }) {
@@ -6088,6 +6135,10 @@ function StatusBanner({ readiness, actionState }) {
       </div>
       <div className="readiness-chips" aria-label="Active readiness warnings">
         <WarningChips readiness={readiness} />
+      </div>
+      <div className="deployment-disabled-note">
+        <StatusBadge status="launch pending" />
+        <span>HR production launch remains disabled until hosting, DNS, TLS, health checks, and Product/Security/Ops approval are complete.</span>
       </div>
     </section>
   );

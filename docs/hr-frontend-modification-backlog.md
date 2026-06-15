@@ -4,6 +4,12 @@ Task: `HR-FRONTEND-MOD-00`
 Date: 2026-06-15
 Status: recommended backlog for future frontend implementation sprints
 
+## HR-FE-01 Completion Note
+
+`HR-FE-01` completed the first safe frontend polish layer: shared route headers, readiness launch-disabled messaging, generic table readability, toolbar wrapping, status badge token consistency, disabled-action modal copy, focus-visible styling, and mobile wrapping improvements.
+
+The next frontend implementation sprint should focus on dense mobile route interactions and table usability rather than broad redesign.
+
 ## Classification
 
 | Class | Meaning |
@@ -19,11 +25,11 @@ Status: recommended backlog for future frontend implementation sprints
 
 | Priority | Item | Class | Notes |
 | --- | --- | --- | --- |
-| 1 | Standardize route headings and action clusters | `safe_now` | Keep every screenshot-visible action present; improve ordering and labels. |
-| 2 | Normalize empty/loading/error/fallback states | `safe_now` | Apply consistent operational copy across shared and bespoke tables. |
-| 3 | Improve status badge vocabulary | `safe_now` | Align `StatusBadge`, `status-pill`, readiness chips, and module statuses. |
-| 4 | Table scanability pass | `safe_now` | Improve column hierarchy, action placement, and horizontal-scroll cues without data model changes. |
-| 5 | Modal copy and dependency guard polish | `safe_now` | Clarify preview requirements, disabled save states, and backend-pending workflows. |
+| 1 | Standardize route headings and action clusters | `safe_now` | Completed first pass in `HR-FE-01`; future work can refine per-route action order. |
+| 2 | Normalize empty/loading/error/fallback states | `safe_now` | Completed shared `DataTable` pass in `HR-FE-01`; bespoke module tables still need route-by-route copy review. |
+| 3 | Improve status badge vocabulary | `safe_now` | Completed shared token/styling pass in `HR-FE-01`; module-specific statuses can continue to align. |
+| 4 | Table scanability pass | `safe_now` | Completed shared table shell/scroll-note pass in `HR-FE-01`; dense route tables remain for `HR-FE-02`. |
+| 5 | Modal copy and dependency guard polish | `safe_now` | Completed generic disabled-action modal pass in `HR-FE-01`; domain workflow modals can be refined later. |
 | 6 | Dashboard density refinement | `safe_now` | Preserve current dashboard components while tightening KPI, chart, and source-note hierarchy. |
 | 7 | Workers route usability pass | `safe_now` | Improve assignment context, lifecycle actions, and filter/empty-state language. |
 | 8 | Positions route staffing workflow polish | `safe_now` | Make open-position eligibility and preview/commit state easier to scan. |
