@@ -12,7 +12,18 @@ Status: recommended backlog for future frontend implementation sprints
 
 `HR-FE-02` completed the next safe frontend polish layer: mobile dense-route interaction hardening, table overflow affordances, horizontally scrollable mobile navigation/tabs, stacked mobile action clusters, narrow modal/form behavior, and badge/chip wrapping safeguards.
 
-The next frontend implementation sprint should focus on workflow modal consistency rather than broad redesign.
+## HR-FRONTEND-QA-00 Evidence Note
+
+`HR-FRONTEND-QA-00` added the current manual browser QA and screenshot evidence package:
+
+- `docs/hr-frontend-qa-route-matrix.md`
+- `docs/hr-frontend-manual-browser-qa.md`
+- `docs/hr-frontend-screenshot-evidence-index.md`
+- Local generated evidence at `metadata/visual_audit/hr/frontend_qa/current/`
+
+The evidence captured 54 route viewport checks, 61 screenshots, 0 modal failures, 2 missing favicon console events, and 1 desktop `/training-compliance` overflow finding.
+
+The next frontend implementation sprint should focus on workflow modal consistency or the documented training/compliance overflow before broad redesign.
 
 ## Classification
 
@@ -55,7 +66,7 @@ The next frontend implementation sprint should focus on workflow modal consisten
 | 24 | Persistent settings, security, integration credentials | `needs_backend_contract` | Requires backend persistence and security plan. |
 | 25 | HRIS auth/RBAC/session rollout | `needs_auth/deployment_approval` | Explicitly out of current scope; profile/security screens are visual/reference only. |
 | 26 | Activate `https://hr.teemails.com` launch behavior | `needs_auth/deployment_approval` | Requires hosting, DNS, TLS, CORS/session review, and signoff. |
-| 27 | Add screenshot/visual-regression automation | `needs_design_decision` | Useful after route polish; do not add heavy tooling in baseline. |
+| 27 | Add screenshot/visual-regression automation | `needs_design_decision` | QA-00 added local CDP screenshot evidence; committed automation ownership still needs a tooling decision. |
 | 28 | Split `App.jsx` into route modules | `defer` | Helpful maintainability work, but higher regression risk than route-level UX polish. |
 | 29 | Code-split Vite bundle | `defer` | Build passes under Vite 8 but warns about a 651.02 kB JS chunk; consider after route modules are stable. |
 | 30 | Dependency remediation for Vite/esbuild audit | `safe_now` | Completed by `HR-FRONTEND-SEC-00`; audit now reports 0 vulnerabilities. Keep future package work explicitly scoped. |
@@ -67,7 +78,7 @@ The next frontend implementation sprint should focus on workflow modal consisten
 | --- | --- |
 | `HR-FE-01` | Route-level refinement and enterprise usability polish: headings, actions, statuses, tables, modals, empty/loading/error states. |
 | `HR-FE-02` | Completed mobile/responsive dense-route and table interaction polish without route, backend, package, or launch changes. |
-| `HR-FE-03` | Workflow modal consistency pass across workforce, payroll, time, benefits, talent, training, and planning. |
+| `HR-FE-03` | Workflow modal consistency pass across workforce, payroll, time, benefits, talent, training, and planning; include the QA-00 `/training-compliance` desktop overflow fix if Product wants it before modal work. |
 | `HR-FE-04` | Administration, exports, reporting, integration, notification, and security placeholder hardening. |
 | `HR-FE-05` | Visual QA automation and screenshot refresh workflow if approved. |
 | `HR-CONTRACT-01` | Backend/product contract pass for worker profiles, org admin, persistent settings, approvals, notifications, and integrations. |

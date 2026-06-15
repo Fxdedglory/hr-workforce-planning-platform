@@ -98,8 +98,12 @@ Existing visual reference and screenshot evidence:
 | `docs/designs/meridian-hris/enterprise-hris-design-spec.md` | Navigation groups, portfolio/login boundary, auth/RBAC out-of-scope notes. |
 | `docs/designs/meridian-hris/ui-mapping.md` | Screenshot-to-route/module mapping and reference-only login/profile/security handling. |
 | `docs/designs/meridian-hris/screenshots/` | Dashboard, workers, departments, positions, payroll, time, benefits, PTO, talent, training, planning, exports, administration, login/profile/notification references. |
+| `docs/hr-frontend-qa-route-matrix.md` | Current HR-FRONTEND-QA-00 route matrix and browser QA findings. |
+| `docs/hr-frontend-manual-browser-qa.md` | Current manual browser QA checklist and responsive QA summary. |
+| `docs/hr-frontend-screenshot-evidence-index.md` | Current screenshot evidence index for local generated artifacts. |
+| `metadata/visual_audit/hr/frontend_qa/current/manifest.json` | Local generated manifest: 54 route viewport checks, 61 screenshots, 1 route finding, 0 modal failures, 2 favicon console events. |
 
-Screenshots were not refreshed in this task. The Browser plugin is not available in this session and the repo has no committed screenshot automation workflow. No heavy screenshot tooling was added.
+Screenshots were refreshed in `HR-FRONTEND-QA-00` using installed Chrome through local CDP. The Browser plugin was not available and Playwright is not installed; no heavy screenshot tooling or dependency was added.
 
 ## Frontend Health Validation
 
@@ -199,6 +203,21 @@ Updated validation:
 | `.\.venv\Scripts\python.exe scripts\start_app_service.py --check` | Passed: startup target `app.backend.main:app`, frontend serving enabled, `status=ok`. |
 | Local Vite preview route smoke | Passed for all manifest routes. |
 | `npm run check` | Not defined in `app/frontend/package.json`; no check script was invented. |
+
+### HR-FRONTEND-QA-00 Update
+
+`HR-FRONTEND-QA-00` added the current manual browser QA and screenshot evidence package.
+
+| Area | Result |
+| --- | --- |
+| Route coverage | 54 route viewport checks across desktop, tablet, and mobile for all required routes. |
+| Screenshot evidence | 61 local PNG screenshots under `metadata/visual_audit/hr/frontend_qa/current/`. |
+| Route findings | 1 desktop `/training-compliance` page-level horizontal overflow finding. |
+| Modal evidence | 7 representative guarded/workflow modals opened and fit the desktop viewport. |
+| Console evidence | 2 missing `favicon.ico` 404 events; no framework overlay or app exception captured. |
+| Raw JSON visibility | No raw JSON or `[object Object]` found in captured routes. |
+| Deployment gating | `hr.teemails.com` launch remained disabled; no deployment, DNS, or launch-link activation occurred. |
+| Evidence docs | `docs/hr-frontend-qa-route-matrix.md`, `docs/hr-frontend-manual-browser-qa.md`, `docs/hr-frontend-screenshot-evidence-index.md` |
 
 ## UX Inventory
 

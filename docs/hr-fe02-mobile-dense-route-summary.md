@@ -106,6 +106,7 @@ The responsive foundation is improved, but the following items remain appropriat
 
 | Item | Classification | Notes |
 | --- | --- | --- |
+| Desktop `/training-compliance` overflow | `safe_now` | QA-00 captured a 200px page-level horizontal overflow at desktop `1440x1000`; tablet/mobile captures passed. |
 | Route-specific mobile card alternatives for very wide tables | `needs_design_decision` | HR-FE-02 preserved table contracts and added scroll affordances; converting tables to cards needs product approval. |
 | Workflow modal content hierarchy by domain | `safe_now` | HR-FE-02 improved mobile stacking; HR-FE-03 can refine copy and preview sections per workflow family. |
 | Worker profile/detail routes | `needs_backend_contract` | Requires route and API contract decisions. |
@@ -124,3 +125,18 @@ Suggested scope:
 - Preserve all existing preview and commit API contracts.
 - Keep unavailable or auth/deployment-gated actions visible with clear operational copy.
 - Avoid backend logic, schema, package, deployment, DNS, and launch-link changes.
+
+## Current Browser QA Evidence
+
+`HR-FRONTEND-QA-00` refreshed post-FE-02 evidence:
+
+| Evidence | Result |
+| --- | --- |
+| Route viewport checks | 54 checks across desktop, tablet, and mobile |
+| Screenshots | 61 local PNG artifacts under `metadata/visual_audit/hr/frontend_qa/current/` |
+| Route smoke | Passed HTTP 200 for all required routes |
+| Modal checks | 7 representative modals, 0 failures |
+| Route findings | 1 desktop `/training-compliance` overflow finding |
+| Console events | 2 missing `favicon.ico` 404 entries |
+| Large chunk warning | Still present: Vite JS chunk `653.50 kB` exceeds the 500 kB advisory threshold |
+| Evidence docs | `docs/hr-frontend-qa-route-matrix.md`, `docs/hr-frontend-manual-browser-qa.md`, `docs/hr-frontend-screenshot-evidence-index.md` |

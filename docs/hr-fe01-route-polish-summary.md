@@ -65,11 +65,24 @@ The shared shell changes apply to all current HR frontend routes:
 
 - No backend filters or API contracts were added.
 - No auth/RBAC/session behavior was added.
-- No screenshots or browser automation tooling was added.
+- No screenshots or browser automation tooling was added in FE-01. Current screenshot evidence was refreshed later by `HR-FRONTEND-QA-00`.
 - Deep worker profile/detail routes remain contract-gated.
 - Department/position create-edit-freeze workflows remain contract-gated.
 - The single JavaScript chunk warning remains and should be handled in a later route-module or code-splitting sprint.
 - Detailed mobile dense-table interaction patterns remain recommended for `HR-FE-02`.
+
+## Current QA Evidence
+
+`HR-FRONTEND-QA-00` added current browser QA evidence after FE-01 and FE-02:
+
+| Evidence | Result |
+| --- | --- |
+| Route viewport checks | 54 |
+| Screenshots | 61 local generated PNG artifacts |
+| Modal checks | 7 representative modals, 0 failures |
+| Route findings | 1 desktop `/training-compliance` overflow finding |
+| Console events | 2 missing `favicon.ico` 404 entries |
+| Evidence docs | `docs/hr-frontend-qa-route-matrix.md`, `docs/hr-frontend-manual-browser-qa.md`, `docs/hr-frontend-screenshot-evidence-index.md` |
 
 ## Validation Results
 
