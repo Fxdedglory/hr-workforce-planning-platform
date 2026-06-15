@@ -1,0 +1,77 @@
+# HR Frontend Modification Backlog
+
+Task: `HR-FRONTEND-MOD-00`
+Date: 2026-06-15
+Status: recommended backlog for future frontend implementation sprints
+
+## Classification
+
+| Class | Meaning |
+| --- | --- |
+| `safe_now` | Frontend-only, preserves route/API contracts, suitable for the next sprint. |
+| `needs_backend_contract` | Requires API, persistence, workflow, or schema agreement before UI implementation. |
+| `needs_design_decision` | Requires product/design decision before implementation. |
+| `needs_auth/deployment_approval` | Requires approved auth, hosting, DNS, TLS, or production launch decision. |
+| `blocked_by_dirty_worktree` | Must not depend on protected local/untracked files or unrelated dirty state. |
+| `defer` | Valuable later, but not needed for the next frontend polish sprint. |
+
+## Prioritized Backlog
+
+| Priority | Item | Class | Notes |
+| --- | --- | --- | --- |
+| 1 | Standardize route headings and action clusters | `safe_now` | Keep every screenshot-visible action present; improve ordering and labels. |
+| 2 | Normalize empty/loading/error/fallback states | `safe_now` | Apply consistent operational copy across shared and bespoke tables. |
+| 3 | Improve status badge vocabulary | `safe_now` | Align `StatusBadge`, `status-pill`, readiness chips, and module statuses. |
+| 4 | Table scanability pass | `safe_now` | Improve column hierarchy, action placement, and horizontal-scroll cues without data model changes. |
+| 5 | Modal copy and dependency guard polish | `safe_now` | Clarify preview requirements, disabled save states, and backend-pending workflows. |
+| 6 | Dashboard density refinement | `safe_now` | Preserve current dashboard components while tightening KPI, chart, and source-note hierarchy. |
+| 7 | Workers route usability pass | `safe_now` | Improve assignment context, lifecycle actions, and filter/empty-state language. |
+| 8 | Positions route staffing workflow polish | `safe_now` | Make open-position eligibility and preview/commit state easier to scan. |
+| 9 | Departments route clarity | `safe_now` | Clarify partial implementation and distinguish derived data from unavailable workflows. |
+| 10 | Payroll route workflow presentation | `safe_now` | Improve payroll run, adjustment, pay statement, and export action copy. |
+| 11 | Time & Attendance route polish | `safe_now` | Improve timecard, overtime, schedule, and attendance-state grouping. |
+| 12 | Benefits route workflow polish | `safe_now` | Align plan/enrollment/life-event modal messaging and dependency summaries. |
+| 13 | PTO / Absence route polish | `safe_now` | Clarify approval actions and refresh behavior. |
+| 14 | Talent route polish | `safe_now` | Make requisition, candidate, offer, onboarding, and termination groupings easier to parse. |
+| 15 | Training / Compliance route polish | `safe_now` | Clarify training status, reminders, certification renewal, and compliance labels. |
+| 16 | Planning routes visual consistency | `safe_now` | Align Headcount Planning, Labor Budget, Forecast Scenarios, and Plan vs Actual card/table patterns. |
+| 17 | Reports / Exports gating copy | `safe_now` | Separate export readiness, templates, latest manifest, and custom export placeholders. |
+| 18 | Administration panel organization | `safe_now` | Separate release readiness, simulator controls, audit, reports, notifications, integrations, and security placeholders. |
+| 19 | Accessibility contrast/focus review | `safe_now` | Manual QA first; avoid new tooling until approved. |
+| 20 | Responsive table/mobile route pass | `needs_design_decision` | CSS breakpoints exist; product should approve compact table/card patterns. |
+| 21 | Worker profile/detail routes | `needs_backend_contract` | Requires route model, API contract, and product scope for tabs/documents/contacts/compensation. |
+| 22 | Department and position create/edit/freeze | `needs_backend_contract` | Needs workflow and persistence contracts. |
+| 23 | Durable approval inbox and notification delivery | `needs_backend_contract` | Current stubs/read-only panels should remain guarded. |
+| 24 | Persistent settings, security, integration credentials | `needs_backend_contract` | Requires backend persistence and security plan. |
+| 25 | HRIS auth/RBAC/session rollout | `needs_auth/deployment_approval` | Explicitly out of current scope; profile/security screens are visual/reference only. |
+| 26 | Activate `https://hr.teemails.com` launch behavior | `needs_auth/deployment_approval` | Requires hosting, DNS, TLS, CORS/session review, and signoff. |
+| 27 | Add screenshot/visual-regression automation | `needs_design_decision` | Useful after route polish; do not add heavy tooling in baseline. |
+| 28 | Split `App.jsx` into route modules | `defer` | Helpful maintainability work, but higher regression risk than route-level UX polish. |
+| 29 | Code-split Vite bundle | `defer` | Build passes but warns about a 661.82 kB JS chunk; consider after route modules are stable. |
+| 30 | Dependency remediation for Vite/esbuild audit | `defer` | `npm audit` currently fails with two high findings; package changes are outside this task. |
+| 31 | Use or commit `hr_data_expansion_result.md` | `blocked_by_dirty_worktree` | Protected untracked local file; not part of committed frontend baseline. |
+
+## Recommended Sprint Sequence
+
+| Sprint | Recommended scope |
+| --- | --- |
+| `HR-FE-01` | Route-level refinement and enterprise usability polish: headings, actions, statuses, tables, modals, empty/loading/error states. |
+| `HR-FE-02` | Mobile/responsive table patterns after product/design approval. |
+| `HR-FE-03` | Workflow modal consistency pass across workforce, payroll, time, benefits, talent, training, and planning. |
+| `HR-FE-04` | Administration, exports, reporting, integration, notification, and security placeholder hardening. |
+| `HR-FE-05` | Visual QA automation and screenshot refresh workflow if approved. |
+| `HR-CONTRACT-01` | Backend/product contract pass for worker profiles, org admin, persistent settings, approvals, notifications, and integrations. |
+| `HR-LAUNCH-01` | Hosting/DNS/TLS/CORS/session approval and launch-link activation after deployment signoff. |
+
+## Recommended HR-FE-01 Scope
+
+`HR-FE-01` should be a frontend-only sprint with the following acceptance criteria:
+
+- All current routes remain visible and route-smokeable.
+- No production launch links are activated.
+- No auth/RBAC behavior is introduced.
+- No backend workflow logic or schema is changed.
+- Existing screenshot-visible actions remain present.
+- Unavailable workflows are labeled with clear operational copy rather than hidden.
+- Build, preflight, backend tests, route smoke, and `git diff --check` are rerun.
+- `npm audit` status is reported, with remediation handled only in an explicitly scoped dependency task.

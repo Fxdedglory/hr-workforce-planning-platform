@@ -1,0 +1,193 @@
+# HR Frontend Modification Baseline
+
+Task: `HR-FRONTEND-MOD-00`
+Date: 2026-06-15
+Status: baseline and planning only
+
+## Boundaries
+
+This baseline prepares the next HR frontend modification sprint. It does not implement `HR-FE-01`, deploy, create DNS records, activate `hr.teemails.com`, modify other repos, change backend workflow logic, change database schema, add UI libraries, or remediate dependencies.
+
+The repository remains implementation evidence, not the source of truth. Product decisions, deployment approvals, and auth/security scope must remain explicit before production launch behavior changes.
+
+## Source-Control Baseline
+
+Initial command:
+
+```powershell
+git status --short
+```
+
+Initial result:
+
+```text
+?? hr_data_expansion_result.md
+```
+
+Protected local file:
+
+| File | Status | Handling |
+| --- | --- | --- |
+| `hr_data_expansion_result.md` | Untracked local evidence file | Preserve exactly; do not modify, format, stage, or commit. |
+
+No other dirty files were present at task start.
+
+## Frontend Stack
+
+| Area | Current implementation |
+| --- | --- |
+| App framework | React 19 with Vite 6 under `app/frontend`. |
+| Entry points | `app/frontend/src/main.jsx`, `app/frontend/src/App.jsx`. |
+| Routing model | Browser-history SPA routing implemented in `App.jsx`; no file-system router. |
+| Styling | Single CSS stylesheet at `app/frontend/src/styles.css` using enterprise HRIS tokens and responsive media queries. |
+| Data access | `app/frontend/src/api.js` fetches FastAPI endpoints and supports `/HR` path-base detection. |
+| Fallback data | `app/frontend/src/mockData.js` supports offline preview and labeled degraded states. |
+| Build output | `app/frontend/dist`; ignored as generated build output. |
+| Local frontend | `http://127.0.0.1:5173` with `npm run dev -- --host 127.0.0.1 --port 5173`. |
+| Local backend | `http://127.0.0.1:8000` with `.\.venv\Scripts\python.exe -m uvicorn app.backend.main:app --host 127.0.0.1 --port 8000`. |
+| API base override | `VITE_SIMULATOR_API_BASE_URL`. |
+| User id override | `VITE_HRIS_USER_ID`, defaulting to `USR_HR_ADMIN`. |
+
+## Route Inventory
+
+Routes are documented in `docs/hr-site-integration-manifest.json` and rendered by `renderSection` in `app/frontend/src/App.jsx`.
+
+| Route | Nav label | Component | Current status |
+| --- | --- | --- | --- |
+| `/` | Dashboard fallback | `Dashboard` after redirect to `/dashboard` | Implemented SPA fallback. |
+| `/dashboard` | Dashboard | `Dashboard` | Implemented with KPIs, payroll chart, workforce mix, PTO, and open positions. |
+| `/workers` | Workers | `Workers` | Implemented directory with assignment context, transfer, and termination workflow entry points. |
+| `/departments` | Departments | `Departments` | Partially implemented operational summary and table views. |
+| `/positions` | Positions | `Positions` | Implemented inventory, open position context, and staffing workflow entry points. |
+| `/payroll` | Payroll | `Payroll` | Implemented payroll runs, adjustments, and guarded payroll actions. |
+| `/time-attendance` | Time & Attendance | `TimeAttendance` | Implemented timecards, attendance events, overtime, schedules, and workflow actions. |
+| `/benefits` | Benefits | `Benefits` | Implemented benefit plans, enrollment periods, employee enrollments, life events, and workflow modals. |
+| `/pto-absence` | PTO / Absence | `PtoAbsence` | Implemented PTO and absence request views with approval actions. |
+| `/hiring-terminations` | Hiring & Terminations | `HiringTerminations` | Implemented requisitions, candidates, offers, onboarding, lifecycle actions. |
+| `/training-compliance` | Training / Compliance | `TrainingCompliance` | Implemented training courses, assignments, reminders, certifications, and compliance views. |
+| `/headcount-planning` | Headcount Planning | `HeadcountPlanning` | Implemented planning workflow entry points and planning data views. |
+| `/labor-budget` | Labor Budget | `LaborBudget` | Implemented budget views and planning workflow actions. |
+| `/forecast-scenarios` | Forecast Scenarios | `ForecastScenarios` | Implemented forecast scenario views and compare actions. |
+| `/plan-vs-actual` | Plan vs Actual | `PlanActual` | Implemented variance chart/table and report/export actions. |
+| `/exports` | Reports / Exports | `Exports` | Implemented export readiness, templates, and guarded export actions. |
+| `/administration` | Administration | `Administration` | Partially implemented readiness, runtime, monitoring, control-plane, integration, audit, and simulator controls. |
+| `/health` | Administration alias | `Administration` | Implemented as a route alias for system health context. |
+
+## Layout And Component Inventory
+
+| Surface | Components / files | Notes |
+| --- | --- | --- |
+| App shell | `App`, `AppSidebar`, `AppTopbar`, `AppFooter` | Two-column enterprise shell with grouped navigation, sticky topbar, footer build metadata. |
+| Navigation | `navGroups`, `sectionRoutes`, `routeAliases`, `NavIcon`, `UtilityIcon` | Grouped HRIS navigation: Workforce, Compensation & Time, Talent, Planning & Analytics, System. |
+| Header actions | `PageHeading`, `SearchShell`, `NotificationPopover`, `ProfileMenu` | Visible actions open modals or read-only shells. Search and profile/auth behavior are intentionally visual or guarded. |
+| Status/readiness | `StatusBanner`, `ReadinessOverview`, `StatusBadge`, `WorkflowMessages` | Explicit connected/loading/offline/fallback/readiness messaging. |
+| Data views | `DataTable`, `DataSection`, module-specific tables | Shared fallback/loading/error/empty states exist; many module tables are bespoke for richer operational context. |
+| Dashboard | `DashboardKpiCard`, `PayrollPlanChart`, `WorkforceTypeCard`, `DepartmentHeadcountCard`, `RecentPtoCard`, `OpenPositionsCard` | Strongest visual landing route; derives summaries from live or fallback data. |
+| Workforce workflows | `StaffingWorkflowPanel`, `WorkerLifecyclePanel` | Preview/commit panels for staffing, transfer, and termination. |
+| Benefits workflows | `BenefitPlanModal`, `EnrollmentPeriodModal`, `EmployeeEnrollmentModal`, `LifeEventModal`, `LifeEventDecisionModal` | Dedicated benefits workflow modals with dependency guards. |
+| Domain workflow modals | `TalentWorkflowModal`, `TimeWorkflowModal`, `PayrollWorkflowModal`, `TrainingWorkflowModal`, `PlanningWorkflowModal` | Shared preview/commit pattern by domain. |
+| Export/admin | `ExportActionPanel`, `ExportTemplateCard`, `IntegrationCard`, `Administration` | Readiness, templates, integration stubs, audit, reporting, control-plane panels. |
+| API client | `app/frontend/src/api.js` | Central endpoint inventory and commit helpers. Commit helpers send `X-Confirm-Generation: true` where required. |
+
+## Visual Evidence
+
+Existing visual reference and screenshot evidence:
+
+| Location | Contents |
+| --- | --- |
+| `docs/designs/meridian-hris/enterprise-hris-design-spec.md` | Navigation groups, portfolio/login boundary, auth/RBAC out-of-scope notes. |
+| `docs/designs/meridian-hris/ui-mapping.md` | Screenshot-to-route/module mapping and reference-only login/profile/security handling. |
+| `docs/designs/meridian-hris/screenshots/` | Dashboard, workers, departments, positions, payroll, time, benefits, PTO, talent, training, planning, exports, administration, login/profile/notification references. |
+
+Screenshots were not refreshed in this task. The Browser plugin is not available in this session and the repo has no committed screenshot automation workflow. No heavy screenshot tooling was added.
+
+## Frontend Health Validation
+
+Validation was run from the current worktree, preserving the untracked protected file.
+
+| Command | Result |
+| --- | --- |
+| `.\.venv\Scripts\python.exe scripts\preflight_check.py` | Passed: `Preflight passed.` |
+| `.\.venv\Scripts\python.exe -m pytest` | Passed: 250 tests passed in 207.21s. |
+| `cd app\frontend; npm run build` | Passed: Vite build completed in 2.01s. Warning: JS chunk `661.82 kB` exceeds Vite's 500 kB warning threshold. |
+| `.\.venv\Scripts\python.exe scripts\start_app_service.py --check` | Passed: startup target `app.backend.main:app`, frontend serving enabled, `status=ok`. |
+| Local Vite preview route smoke | Passed: all manifest routes returned HTTP 200 and included the app root. |
+| `cd app\frontend; npm audit --audit-level=high` | Failed: 2 high findings via `esbuild` through `vite`; dependency remediation is out of scope for this baseline. |
+| `git diff --check` | Passed. |
+| `git diff --cached --check` | Passed. |
+
+Route smoke coverage:
+
+```text
+/ -> 200
+/dashboard -> 200
+/workers -> 200
+/departments -> 200
+/positions -> 200
+/payroll -> 200
+/time-attendance -> 200
+/benefits -> 200
+/pto-absence -> 200
+/hiring-terminations -> 200
+/training-compliance -> 200
+/headcount-planning -> 200
+/labor-budget -> 200
+/forecast-scenarios -> 200
+/plan-vs-actual -> 200
+/exports -> 200
+/administration -> 200
+/health -> 200
+```
+
+Whitespace validation passed for both unstaged and staged diffs before commit.
+
+## UX Inventory
+
+| Area | Current observation | Recommended handling |
+| --- | --- | --- |
+| Navigation | All primary routes are visible and navigable. `/health` is an Administration alias. | Keep route labels stable; add polish only after preserving current route contract. |
+| Layout density | Dashboard is polished; operational pages are dense and table-heavy. | Improve scan hierarchy route by route without broad redesign. |
+| Mobile/responsive | CSS includes tablet and phone breakpoints, but dense tables require horizontal scroll. | Add responsive table affordances and compact summaries in a later focused sprint. |
+| Empty/loading/error states | Shared `DataTable` and status components provide basic states; bespoke module tables vary. | Standardize wording and badge treatment for route-specific empty/error states. |
+| Disabled actions | Visual-only, backend-pending, and auth/RBAC-pending actions are guarded through modals or disabled buttons. | Preserve visible workflows; clarify "read-only", "visual only", and "requires backend contract" copy. |
+| Modal behavior | Most domains use preview/commit modals; generic action forms disable save when persistence is missing. | Normalize modal titles, dependency messages, preview summaries, and save button states. |
+| Tables | Shared and bespoke tables expose real source columns but vary in density and action placement. | Prioritize table scanability, sticky context, and action grouping. |
+| Status badges | `StatusBadge`, `status-pill`, readiness chips, and module-specific statuses are all used. | Create a shared status vocabulary before adding more statuses. |
+| Forms | Workflow modals are comprehensive but can be long and dependency-heavy. | Improve grouping, helper copy, and validation summaries without backend changes. |
+| Accessibility | Core semantic elements exist, but icon-only buttons, contrast, focus, and dense tables need manual QA. | Add an accessibility pass after route-level polish. |
+| Copy clarity | The app already labels offline preview and out-of-scope auth. Some module messages remain technical. | Rewrite user-facing blockers in operational language. |
+| Deployment gating | `hr.teemails.com` launch remains disabled outside this repo; HR app is not deployed. | Do not activate live launch links until hosting, DNS, TLS, and approval tasks complete. |
+
+## Safe Changes
+
+The following can be handled in the next frontend sprint without backend schema or workflow changes:
+
+- Refine page headings, action grouping, and module descriptions.
+- Standardize empty/loading/error/fallback messages.
+- Normalize status badge labels and colors across modules.
+- Improve table density, responsive scroll affordances, and record summaries.
+- Tighten modal copy, dependency messages, and preview summaries.
+- Polish Administration read-only/foundation panels.
+- Reference existing screenshots for visual alignment without adding new design tooling.
+
+## Risky Or Blocked Changes
+
+| Change type | Reason |
+| --- | --- |
+| Live `hr.teemails.com` activation | Requires hosting, DNS, TLS, and Product/Security/Ops approval. |
+| HRIS auth/RBAC/session behavior | Explicitly out of current scope and requires security architecture. |
+| Worker profile deep detail routes | Needs backend contract and route/product decisions. |
+| Persistent settings, notification preferences, integration credentials | Needs backend persistence and security contracts. |
+| Broad React route modularization | Useful later, but high risk before route-level polish and test coverage. |
+| Dependency remediation | `npm audit` findings remain, but package changes are out of scope for this baseline. |
+| Use of `hr_data_expansion_result.md` | Protected untracked local file; do not stage or rely on it for committed evidence. |
+
+## Recommended Next Sprint
+
+Recommended next implementation sprint:
+
+```text
+HR-FE-01 - HR route-level refinement and enterprise usability polish
+```
+
+Scope should be frontend-only and should target visible, low-risk polish: route headings, action grouping, status language, table scanability, modal dependency copy, and consistent empty/loading/error states. It should not activate production links, implement auth/RBAC, add dependencies, or change backend workflow logic.
