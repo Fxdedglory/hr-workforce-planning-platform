@@ -47,8 +47,8 @@ Status: recommended backlog for future frontend implementation sprints
 | 26 | Activate `https://hr.teemails.com` launch behavior | `needs_auth/deployment_approval` | Requires hosting, DNS, TLS, CORS/session review, and signoff. |
 | 27 | Add screenshot/visual-regression automation | `needs_design_decision` | Useful after route polish; do not add heavy tooling in baseline. |
 | 28 | Split `App.jsx` into route modules | `defer` | Helpful maintainability work, but higher regression risk than route-level UX polish. |
-| 29 | Code-split Vite bundle | `defer` | Build passes but warns about a 661.82 kB JS chunk; consider after route modules are stable. |
-| 30 | Dependency remediation for Vite/esbuild audit | `defer` | `npm audit` currently fails with two high findings; package changes are outside this task. |
+| 29 | Code-split Vite bundle | `defer` | Build passes under Vite 8 but warns about a 651.02 kB JS chunk; consider after route modules are stable. |
+| 30 | Dependency remediation for Vite/esbuild audit | `safe_now` | Completed by `HR-FRONTEND-SEC-00`; audit now reports 0 vulnerabilities. Keep future package work explicitly scoped. |
 | 31 | Use or commit `hr_data_expansion_result.md` | `blocked_by_dirty_worktree` | Protected untracked local file; not part of committed frontend baseline. |
 
 ## Recommended Sprint Sequence
@@ -74,4 +74,4 @@ Status: recommended backlog for future frontend implementation sprints
 - Existing screenshot-visible actions remain present.
 - Unavailable workflows are labeled with clear operational copy rather than hidden.
 - Build, preflight, backend tests, route smoke, and `git diff --check` are rerun.
-- `npm audit` status is reported, with remediation handled only in an explicitly scoped dependency task.
+- `npm audit --audit-level=high` remains clean after the `HR-FRONTEND-SEC-00` package update.

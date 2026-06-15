@@ -6,7 +6,7 @@ Status: baseline and planning only
 
 ## Boundaries
 
-This baseline prepares the next HR frontend modification sprint. It does not implement `HR-FE-01`, deploy, create DNS records, activate `hr.teemails.com`, modify other repos, change backend workflow logic, change database schema, add UI libraries, or remediate dependencies.
+This baseline prepares the next HR frontend modification sprint. The original `HR-FRONTEND-MOD-00` pass did not implement `HR-FE-01`, deploy, create DNS records, activate `hr.teemails.com`, modify other repos, change backend workflow logic, change database schema, add UI libraries, or remediate dependencies. The follow-up `HR-FRONTEND-SEC-00` audit remediation is recorded below.
 
 The repository remains implementation evidence, not the source of truth. Product decisions, deployment approvals, and auth/security scope must remain explicit before production launch behavior changes.
 
@@ -36,7 +36,7 @@ No other dirty files were present at task start.
 
 | Area | Current implementation |
 | --- | --- |
-| App framework | React 19 with Vite 6 under `app/frontend`. |
+| App framework | React 19 with Vite 8 under `app/frontend` after `HR-FRONTEND-SEC-00`. |
 | Entry points | `app/frontend/src/main.jsx`, `app/frontend/src/App.jsx`. |
 | Routing model | Browser-history SPA routing implemented in `App.jsx`; no file-system router. |
 | Styling | Single CSS stylesheet at `app/frontend/src/styles.css` using enterprise HRIS tokens and responsive media queries. |
@@ -139,6 +139,25 @@ Route smoke coverage:
 /health -> 200
 ```
 
+### HR-FRONTEND-SEC-00 Update
+
+The npm audit blocker identified during `HR-FRONTEND-MOD-00` has been remediated in `HR-FRONTEND-SEC-00` with a targeted frontend toolchain update:
+
+| Package | Before | After |
+| --- | --- | --- |
+| `vite` | `^6.0.5` / resolved `6.4.2` | `^8.0.16` / resolved `8.0.16` |
+| `@vitejs/plugin-react` | `^4.3.4` / resolved `4.7.0` | `^6.0.2` / resolved `6.0.2` |
+
+Updated validation:
+
+| Command | Result |
+| --- | --- |
+| `cd app\frontend; npm audit --audit-level=high` | Passed: found 0 vulnerabilities. |
+| `cd app\frontend; npm run build` | Passed under Vite `8.0.16`; large single JS chunk warning remains at 651.02 kB. |
+| Local Vite preview route smoke | Passed for all manifest routes. |
+
+`HR-FE-01` is now unblocked from the frontend audit perspective. Deployment, DNS, TLS, launch activation, Product/Security/Ops approval, and auth/RBAC remain separate blockers.
+
 Whitespace validation passed for both unstaged and staged diffs before commit.
 
 ## UX Inventory
@@ -179,7 +198,7 @@ The following can be handled in the next frontend sprint without backend schema 
 | Worker profile deep detail routes | Needs backend contract and route/product decisions. |
 | Persistent settings, notification preferences, integration credentials | Needs backend persistence and security contracts. |
 | Broad React route modularization | Useful later, but high risk before route-level polish and test coverage. |
-| Dependency remediation | `npm audit` findings remain, but package changes are out of scope for this baseline. |
+| Dependency remediation | Resolved by `HR-FRONTEND-SEC-00`; keep future package changes explicitly scoped. |
 | Use of `hr_data_expansion_result.md` | Protected untracked local file; do not stage or rely on it for committed evidence. |
 
 ## Recommended Next Sprint
