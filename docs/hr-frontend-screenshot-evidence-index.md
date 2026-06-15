@@ -18,9 +18,26 @@ The screenshot artifacts are local generated evidence and were not committed. Th
 | Playwright | Not installed; no dependency added |
 | Route viewport checks | 54 |
 | Screenshots | 61 |
-| Route findings | 1 desktop overflow finding on `/training-compliance` |
+| Route findings | QA-00 historical finding: 1 desktop overflow on `/training-compliance`; resolved by QA-01 focused CDP rerun |
 | Modal failures | 0 |
-| Console events | 2 missing `favicon.ico` 404 entries |
+| Console events | QA-00 historical finding: 2 missing `favicon.ico` 404 entries; resolved by QA-01 favicon fix |
+
+## HR-FRONTEND-QA-01 Focused Evidence
+
+QA-01 did not commit new PNG screenshots or generated metadata. It preserved the existing local QA evidence and added a focused Chrome/CDP rerun for the fixed route.
+
+| Check | Result |
+| --- | --- |
+| Route | `/training-compliance` |
+| Viewport | `1440x1000` |
+| Document width | `1425px` |
+| Viewport width | `1440px` |
+| Page-level horizontal overflow | `0px` |
+| Right-edge overflow elements | None |
+| Intrinsic overflow elements | None |
+| Raw JSON | None visible |
+| Framework overlay | None |
+| Console events | None after SVG favicon link/asset addition |
 
 ## Route Screenshot Inventory
 
@@ -36,7 +53,7 @@ The screenshot artifacts are local generated evidence and were not committed. Th
 | `/benefits` | `hr-benefits-desktop.png` | `hr-benefits-tablet.png` | `hr-benefits-mobile.png` | Pass |
 | `/pto-absence` | `hr-pto-absence-desktop.png` | `hr-pto-absence-tablet.png` | `hr-pto-absence-mobile.png` | Pass |
 | `/hiring-terminations` | `hr-hiring-terminations-desktop.png` | `hr-hiring-terminations-tablet.png` | `hr-hiring-terminations-mobile.png` | Pass |
-| `/training-compliance` | `hr-training-compliance-desktop.png` | `hr-training-compliance-tablet.png` | `hr-training-compliance-mobile.png` | Partial |
+| `/training-compliance` | `hr-training-compliance-desktop.png` | `hr-training-compliance-tablet.png` | `hr-training-compliance-mobile.png` | Pass after QA-01 focused rerun |
 | `/headcount-planning` | `hr-headcount-planning-desktop.png` | `hr-headcount-planning-tablet.png` | `hr-headcount-planning-mobile.png` | Pass |
 | `/labor-budget` | `hr-labor-budget-desktop.png` | `hr-labor-budget-tablet.png` | `hr-labor-budget-mobile.png` | Pass |
 | `/forecast-scenarios` | `hr-forecast-scenarios-desktop.png` | `hr-forecast-scenarios-tablet.png` | `hr-forecast-scenarios-mobile.png` | Pass |
@@ -45,7 +62,7 @@ The screenshot artifacts are local generated evidence and were not committed. Th
 | `/administration` | `hr-administration-desktop.png` | `hr-administration-tablet.png` | `hr-administration-mobile.png` | Pass |
 | `/health` | `hr-health-desktop.png` | `hr-health-tablet.png` | `hr-health-mobile.png` | Pass |
 
-`/training-compliance` is marked partial because desktop capture measured 200px page-level horizontal overflow. Tablet and mobile captures passed overflow checks.
+The original QA-00 `/training-compliance` desktop screenshot was captured before the fix and measured 200px page-level horizontal overflow. QA-01 reran the focused desktop check after the CSS change and measured `0px` page-level overflow. Tablet and mobile captures already passed overflow checks.
 
 ## Modal Screenshot Inventory
 
@@ -66,5 +83,6 @@ The screenshot artifacts are local generated evidence and were not committed. Th
 - No captured route displayed raw JSON, `[object Object]`, or a framework error overlay.
 - Route launch-disabled and readiness indicators were visible.
 - Representative guarded workflow modals opened and fit the desktop viewport.
-- The remaining visual QA item is desktop `/training-compliance` overflow.
-- The remaining console item is missing favicon noise, not an application runtime exception.
+- The desktop `/training-compliance` overflow was resolved by QA-01.
+- The missing favicon console noise was resolved by QA-01.
+- Remaining QA gaps are cross-browser, keyboard-only/focus-trap, and screen-reader passes.

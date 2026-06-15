@@ -23,7 +23,11 @@ Status: recommended backlog for future frontend implementation sprints
 
 The evidence captured 54 route viewport checks, 61 screenshots, 0 modal failures, 2 missing favicon console events, and 1 desktop `/training-compliance` overflow finding.
 
-The next frontend implementation sprint should focus on workflow modal consistency or the documented training/compliance overflow before broad redesign.
+## HR-FRONTEND-QA-01 Completion Note
+
+`HR-FRONTEND-QA-01` resolved the documented desktop `/training-compliance` overflow and missing favicon console noise. The fix was frontend-only, preserved package files, and did not deploy or activate `hr.teemails.com`.
+
+The next frontend implementation sprint should focus on workflow modal consistency or accessibility/focus QA before broad redesign.
 
 ## Classification
 
@@ -54,7 +58,7 @@ The next frontend implementation sprint should focus on workflow modal consisten
 | 12 | Benefits route workflow polish | `safe_now` | Align plan/enrollment/life-event modal messaging and dependency summaries. |
 | 13 | PTO / Absence route polish | `safe_now` | Clarify approval actions and refresh behavior. |
 | 14 | Talent route polish | `safe_now` | Make requisition, candidate, offer, onboarding, and termination groupings easier to parse. |
-| 15 | Training / Compliance route polish | `safe_now` | Clarify training status, reminders, certification renewal, and compliance labels. |
+| 15 | Training / Compliance route polish | `safe_now` | Desktop catalog overflow was resolved in `HR-FRONTEND-QA-01`; future work can clarify training status, reminders, certification renewal, and compliance labels. |
 | 16 | Planning routes visual consistency | `safe_now` | Align Headcount Planning, Labor Budget, Forecast Scenarios, and Plan vs Actual card/table patterns. |
 | 17 | Reports / Exports gating copy | `safe_now` | Separate export readiness, templates, latest manifest, and custom export placeholders. |
 | 18 | Administration panel organization | `safe_now` | Separate release readiness, simulator controls, audit, reports, notifications, integrations, and security placeholders. |
@@ -78,7 +82,7 @@ The next frontend implementation sprint should focus on workflow modal consisten
 | --- | --- |
 | `HR-FE-01` | Route-level refinement and enterprise usability polish: headings, actions, statuses, tables, modals, empty/loading/error states. |
 | `HR-FE-02` | Completed mobile/responsive dense-route and table interaction polish without route, backend, package, or launch changes. |
-| `HR-FE-03` | Workflow modal consistency pass across workforce, payroll, time, benefits, talent, training, and planning; include the QA-00 `/training-compliance` desktop overflow fix if Product wants it before modal work. |
+| `HR-FE-03` | Workflow modal consistency pass across workforce, payroll, time, benefits, talent, training, and planning; the QA-00 `/training-compliance` desktop overflow fix is already complete in `HR-FRONTEND-QA-01`. |
 | `HR-FE-04` | Administration, exports, reporting, integration, notification, and security placeholder hardening. |
 | `HR-FE-05` | Visual QA automation and screenshot refresh workflow if approved. |
 | `HR-CONTRACT-01` | Backend/product contract pass for worker profiles, org admin, persistent settings, approvals, notifications, and integrations. |

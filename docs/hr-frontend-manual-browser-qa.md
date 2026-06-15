@@ -27,6 +27,20 @@ Protected local file:
 
 Browser plugin support was unavailable and Playwright is not installed in the repository. No heavy tooling or dependency was introduced.
 
+## HR-FRONTEND-QA-01 Focused Rerun
+
+`HR-FRONTEND-QA-01` reran the `/training-compliance` desktop browser check through installed Chrome/CDP after the focused CSS and favicon fixes.
+
+| Check | Result |
+| --- | --- |
+| Route and viewport | `/training-compliance` at `1440x1000` |
+| Page identity | Pass: title `HR Workforce Simulator`, heading `Training / Compliance` |
+| Page-level horizontal overflow | Pass: document width `1425px`, viewport width `1440px`, overflow `0px` |
+| Raw JSON | Pass: no raw JSON or `[object Object]` visible |
+| Framework overlay | Pass: none |
+| Console health | Pass: no console events captured after favicon link/asset addition |
+| Deployment gating | Preserved: no deployment, DNS, or `hr.teemails.com` activation |
+
 ## Checklist
 
 | Section | Manual QA focus | Result | Notes |
@@ -34,7 +48,7 @@ Browser plugin support was unavailable and Playwright is not installed in the re
 | Shell/navigation | Sidebar groups, active route state, topbar, search/profile/notifications, footer metadata | Pass | All required routes navigable; route smoke returned 200. |
 | Route headers | Page title, route group, route path, helper text, action bar | Pass | Route metadata captured on all routes. |
 | Readiness and deployment-disabled messaging | Readiness chips, launch-disabled route metadata, no live `hr.teemails.com` action | Pass | Launch remains disabled; no deployment activation performed. |
-| Tables and dense lists | Table shells, row/list summaries, horizontal containment, no raw JSON | Partial | All dense routes passed except desktop `/training-compliance` overflow. |
+| Tables and dense lists | Table shells, row/list summaries, horizontal containment, no raw JSON | Pass | QA-01 fixed the desktop `/training-compliance` overflow. |
 | Mobile responsive layout | Header stacking, action wrapping, nav rail behavior, table/card scrolling | Pass | Mobile captures passed without page-level overflow. |
 | Worker/department/position workflows | Add Employee, Add Department, Add Position, staffing/lifecycle guarded actions | Pass | Representative Add Employee and Add Position modals opened with guard copy. |
 | Payroll/time/benefits/PTO workflows | Payroll run, timesheet/timecard, benefits, PTO/absence flows | Pass | Payroll, time, benefits representative modals opened; PTO route rendered. |
@@ -57,14 +71,14 @@ Browser plugin support was unavailable and Playwright is not installed in the re
 | Modal body scroll and action containment | Pass for representative modals |
 | Workflow panel readability | Pass in captured routes |
 | Planning/report/export cards on small screens | Pass |
-| No horizontal page overflow | Partial: desktop `/training-compliance` overflow remains |
+| No horizontal page overflow | Pass after QA-01 focused rerun |
 
 ## Manual QA Findings
 
 | Finding | Status |
 | --- | --- |
-| Desktop `/training-compliance` page-level overflow | Open follow-up |
-| Missing `favicon.ico` produces two console 404 entries | Low-priority follow-up |
+| Desktop `/training-compliance` page-level overflow | Resolved in `HR-FRONTEND-QA-01` |
+| Missing `favicon.ico` produces two console 404 entries | Resolved in `HR-FRONTEND-QA-01` |
 | Cross-browser QA | Deferred |
 | Keyboard-only and screen-reader QA | Deferred accessibility pass |
 | Production host QA | Blocked until HR hosting, DNS, TLS, health checks, and approvals |
@@ -72,4 +86,4 @@ Browser plugin support was unavailable and Playwright is not installed in the re
 
 ## Result
 
-Manual browser QA is sufficient for route visibility, guarded workflow/modal entry, launch-disabled messaging, and responsive smoke evidence. Production visual signoff should keep the `/training-compliance` desktop overflow and accessibility pass as remaining frontend QA items.
+Manual browser QA is sufficient for route visibility, guarded workflow/modal entry, launch-disabled messaging, responsive smoke evidence, and the QA-01 focused `/training-compliance` overflow fix. Production visual signoff should keep cross-browser, keyboard-only, focus-trap, and screen-reader passes as remaining frontend QA items.

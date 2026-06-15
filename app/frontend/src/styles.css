@@ -2181,6 +2181,7 @@ caption {
   display: grid;
   gap: 1rem;
   grid-template-columns: repeat(3, minmax(220px, 1fr));
+  min-width: 0;
 }
 
 .course-card {
@@ -2190,7 +2191,20 @@ caption {
   display: grid;
   gap: 0.8rem;
   min-height: 170px;
+  min-width: 0;
   padding: 1rem;
+}
+
+.course-card > * {
+  min-width: 0;
+}
+
+.course-card .metric-list.compact {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.course-card .metric-list.compact div {
+  min-width: 0;
 }
 
 .course-progress-row,

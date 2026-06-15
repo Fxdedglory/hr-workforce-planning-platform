@@ -101,6 +101,7 @@ Existing visual reference and screenshot evidence:
 | `docs/hr-frontend-qa-route-matrix.md` | Current HR-FRONTEND-QA-00 route matrix and browser QA findings. |
 | `docs/hr-frontend-manual-browser-qa.md` | Current manual browser QA checklist and responsive QA summary. |
 | `docs/hr-frontend-screenshot-evidence-index.md` | Current screenshot evidence index for local generated artifacts. |
+| `docs/hr-frontend-qa01-overflow-favicon-fix.md` | Focused QA-01 root-cause, fix, browser evidence, and validation record for `/training-compliance` and favicon noise. |
 | `metadata/visual_audit/hr/frontend_qa/current/manifest.json` | Local generated manifest: 54 route viewport checks, 61 screenshots, 1 route finding, 0 modal failures, 2 favicon console events. |
 
 Screenshots were refreshed in `HR-FRONTEND-QA-00` using installed Chrome through local CDP. The Browser plugin was not available and Playwright is not installed; no heavy screenshot tooling or dependency was added.
@@ -219,6 +220,20 @@ Updated validation:
 | Deployment gating | `hr.teemails.com` launch remained disabled; no deployment, DNS, or launch-link activation occurred. |
 | Evidence docs | `docs/hr-frontend-qa-route-matrix.md`, `docs/hr-frontend-manual-browser-qa.md`, `docs/hr-frontend-screenshot-evidence-index.md` |
 
+### HR-FRONTEND-QA-01 Update
+
+`HR-FRONTEND-QA-01` resolved the two focused QA-00 findings:
+
+| Area | Result |
+| --- | --- |
+| `/training-compliance` root cause | Course cards inherited a four-column `.metric-list.compact` with 150px minimum tracks, forcing a 600px intrinsic metric strip inside approximately 382px cards. |
+| Overflow fix | Course-card metric strips now use two flexible columns with explicit min-width containment on the grid and card children. |
+| Focused browser evidence | Chrome/CDP rerun at `1440x1000` measured document width `1425px`, viewport width `1440px`, and `0px` overflow. |
+| Favicon fix | Added `app/frontend/public/favicon.svg` and an HTML icon declaration; focused rerun captured no console events. |
+| Validation | Preflight, 250 backend tests, frontend build, npm audit, App Service startup check, Vite preview route smoke, focused browser check, and diff checks passed. |
+| Package files | `app/frontend/package.json` and `app/frontend/package-lock.json` remained clean. |
+| Deployment gating | No deployment, DNS, or `hr.teemails.com` launch activation occurred. |
+
 ## UX Inventory
 
 | Area | Current observation | Recommended handling |
@@ -229,7 +244,7 @@ Updated validation:
 | Empty/loading/error states | Shared `DataTable` and status components provide basic states; bespoke module tables vary. | Standardize wording and badge treatment for route-specific empty/error states. |
 | Disabled actions | Visual-only, backend-pending, and auth/RBAC-pending actions are guarded through modals or disabled buttons. | Preserve visible workflows; clarify "read-only", "visual only", and "requires backend contract" copy. |
 | Modal behavior | Most domains use preview/commit modals; generic action forms disable save when persistence is missing. `HR-FE-02` improved narrow-viewport modal padding, form stacking, and action sizing. | Normalize modal titles, dependency messages, preview summaries, and save button states in `HR-FE-03`. |
-| Tables | Shared and bespoke tables expose real source columns but vary in density and action placement. `HR-FE-02` improved table shell overflow, cell padding, touch scroll behavior, and mobile action stacking. | Prioritize route-specific scanability and optional compact summaries after design approval. |
+| Tables | Shared and bespoke tables expose real source columns but vary in density and action placement. `HR-FE-02` improved table shell overflow, cell padding, touch scroll behavior, and mobile action stacking. `HR-FRONTEND-QA-01` fixed the desktop training catalog card overflow. | Prioritize route-specific scanability and optional compact summaries after design approval. |
 | Status badges | `StatusBadge`, `status-pill`, readiness chips, and module-specific statuses are all used. `HR-FE-02` reduced mobile overflow risk for badges and chips. | Continue converging on a shared status vocabulary before adding more statuses. |
 | Forms | Workflow modals are comprehensive but can be long and dependency-heavy. | Improve grouping, helper copy, and validation summaries without backend changes. |
 | Accessibility | Core semantic elements exist, but icon-only buttons, contrast, focus, and dense tables need manual QA. | Add an accessibility pass after route-level polish. |

@@ -106,7 +106,7 @@ The responsive foundation is improved, but the following items remain appropriat
 
 | Item | Classification | Notes |
 | --- | --- | --- |
-| Desktop `/training-compliance` overflow | `safe_now` | QA-00 captured a 200px page-level horizontal overflow at desktop `1440x1000`; tablet/mobile captures passed. |
+| Desktop `/training-compliance` overflow | `resolved` | Resolved in `HR-FRONTEND-QA-01`; focused CDP rerun at desktop `1440x1000` measured `0px` page-level overflow. |
 | Route-specific mobile card alternatives for very wide tables | `needs_design_decision` | HR-FE-02 preserved table contracts and added scroll affordances; converting tables to cards needs product approval. |
 | Workflow modal content hierarchy by domain | `safe_now` | HR-FE-02 improved mobile stacking; HR-FE-03 can refine copy and preview sections per workflow family. |
 | Worker profile/detail routes | `needs_backend_contract` | Requires route and API contract decisions. |
@@ -140,3 +140,12 @@ Suggested scope:
 | Console events | 2 missing `favicon.ico` 404 entries |
 | Large chunk warning | Still present: Vite JS chunk `653.50 kB` exceeds the 500 kB advisory threshold |
 | Evidence docs | `docs/hr-frontend-qa-route-matrix.md`, `docs/hr-frontend-manual-browser-qa.md`, `docs/hr-frontend-screenshot-evidence-index.md` |
+
+`HR-FRONTEND-QA-01` added the focused follow-up:
+
+| Evidence | Result |
+| --- | --- |
+| `/training-compliance` desktop overflow | Resolved: document width `1425px` inside `1440px` viewport, overflow `0px`. |
+| Favicon console noise | Resolved: SVG favicon asset and icon declaration added; focused rerun captured no console events. |
+| Package files | Remained clean; no dependency or package lock change. |
+| Deployment gating | Preserved; no deployment, DNS, or `hr.teemails.com` activation. |

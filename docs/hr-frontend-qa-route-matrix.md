@@ -62,7 +62,19 @@ Package files:
 | Framework overlay | No |
 | Route smoke | Passed HTTP 200 for every required route |
 
-The route finding is a desktop-only page-level overflow on `/training-compliance` at `1440x1000`, measured at 200px. Tablet and mobile captures rendered without page-level overflow.
+The original route finding was a desktop-only page-level overflow on `/training-compliance` at `1440x1000`, measured at 200px. Tablet and mobile captures rendered without page-level overflow.
+
+## HR-FRONTEND-QA-01 Update
+
+`HR-FRONTEND-QA-01` resolved the desktop `/training-compliance` overflow and favicon console noise.
+
+| Check | Result |
+| --- | --- |
+| `/training-compliance` desktop focused CDP check | Passed at `1440x1000`; document width `1425px`, viewport width `1440px`, overflow `0px`. |
+| Root cause | Course cards inherited a four-column `.metric-list.compact` with 150px minimum tracks, forcing a 600px intrinsic card width. |
+| Fix | Course-card metric strips now use two flexible columns and explicit min-width containment. |
+| Favicon | Added lightweight SVG favicon and HTML icon declaration; focused browser rerun captured no console events. |
+| Deployment state | No deployment, DNS, or `hr.teemails.com` activation performed. |
 
 ## Route Matrix
 
@@ -78,7 +90,7 @@ The route finding is a desktop-only page-level overflow on `/training-compliance
 | `/benefits` | Benefits | Benefit plans, enrollment periods, enrollments, life events | Add Plan, Open Enrollment, Report Life Event, Enroll Employee | Readiness and launch-disabled indicators | Benefits workflow commit is guarded | Benefit cards/panels render without page overflow | Modal/offline warnings available | Desktop/tablet/mobile captured | Pass | Add Plan workflow modal opened. |
 | `/pto-absence` | PTO / Absence | PTO balances and absence requests | Approval/refresh workflow actions where available | Readiness and launch-disabled indicators | Saves remain guarded by workflow/backend state | PTO and absence tables render without page overflow | Shared empty/error states available | Desktop/tablet/mobile captured | Pass | Dense route check passed. |
 | `/hiring-terminations` | Hiring & Terminations | Requisitions, candidates, offers, onboarding, lifecycle events | Create Requisition, Add Candidate, Extend Offer, Create Onboarding Task | Readiness and launch-disabled indicators | Talent workflows remain guarded | Talent tables and lists render | Empty/error states available | Desktop/tablet/mobile captured | Pass | No raw JSON visible. |
-| `/training-compliance` | Training / Compliance | Training courses, assignments, reminders, certifications | Add Course, Assign Course, Add Certification | Readiness and launch-disabled indicators | Training workflow saves remain guarded | Training data renders | Empty/error states available | Tablet/mobile captured; desktop has overflow | Partial | Desktop capture shows 200px page-level horizontal overflow. |
+| `/training-compliance` | Training / Compliance | Training courses, assignments, reminders, certifications | Add Course, Assign Course, Add Certification | Readiness and launch-disabled indicators | Training workflow saves remain guarded | Training data renders | Empty/error states available | Desktop/tablet/mobile validated; QA-01 fixed desktop overflow | Pass | QA-01 focused CDP check at `1440x1000` shows `0px` page-level overflow. |
 | `/headcount-planning` | Headcount Planning | Plans, plan lines, approval workflow context | Create Headcount Plan, Submit for Approval | Readiness and launch-disabled indicators | Adaptive write/approval workflow remains guarded | Planning tables render without page overflow | Workflow warnings available | Desktop/tablet/mobile captured | Pass | Create Headcount Plan modal opened. |
 | `/labor-budget` | Labor Budget | Budget views, budget lines, finance planning context | Create Labor Budget, Export Budget | Readiness and launch-disabled indicators | Budget writes/exports guarded | Budget tables render without page overflow | Empty/error states available | Desktop/tablet/mobile captured | Pass | Dense route check passed. |
 | `/forecast-scenarios` | Forecast Scenarios | Scenario assumptions, versions, forecast outputs | Create Scenario, Compare Scenarios | Readiness and launch-disabled indicators | Scenario write/promote workflows guarded | Forecast tables render without page overflow | Empty/error states available | Desktop/tablet/mobile captured | Pass | Dense route check passed. |
@@ -103,5 +115,5 @@ The route finding is a desktop-only page-level overflow on `/training-compliance
 
 | Finding | Severity | Evidence | Recommendation |
 | --- | --- | --- | --- |
-| `/training-compliance` desktop page-level horizontal overflow | Medium | CDP route audit at desktop `1440x1000` measured 200px overflow; route content still rendered and route smoke returned 200. | Queue a focused CSS/table containment follow-up before production visual signoff. |
-| Missing favicon console noise | Low | Two `favicon.ico` 404 console entries during capture. | Add a favicon asset or suppress favicon requests in a later polish pass if desired. |
+| `/training-compliance` desktop page-level horizontal overflow | Resolved | QA-00 CDP route audit measured 200px overflow; QA-01 focused CDP rerun measured `0px` overflow. | Fixed with course-card metric-grid containment. |
+| Missing favicon console noise | Resolved | QA-00 captured two `favicon.ico` 404 console entries; QA-01 focused browser rerun captured no console events. | Fixed with SVG favicon asset and HTML icon declaration. |
