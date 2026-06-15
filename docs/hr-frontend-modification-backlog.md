@@ -8,7 +8,11 @@ Status: recommended backlog for future frontend implementation sprints
 
 `HR-FE-01` completed the first safe frontend polish layer: shared route headers, readiness launch-disabled messaging, generic table readability, toolbar wrapping, status badge token consistency, disabled-action modal copy, focus-visible styling, and mobile wrapping improvements.
 
-The next frontend implementation sprint should focus on dense mobile route interactions and table usability rather than broad redesign.
+## HR-FE-02 Completion Note
+
+`HR-FE-02` completed the next safe frontend polish layer: mobile dense-route interaction hardening, table overflow affordances, horizontally scrollable mobile navigation/tabs, stacked mobile action clusters, narrow modal/form behavior, and badge/chip wrapping safeguards.
+
+The next frontend implementation sprint should focus on workflow modal consistency rather than broad redesign.
 
 ## Classification
 
@@ -44,7 +48,7 @@ The next frontend implementation sprint should focus on dense mobile route inter
 | 17 | Reports / Exports gating copy | `safe_now` | Separate export readiness, templates, latest manifest, and custom export placeholders. |
 | 18 | Administration panel organization | `safe_now` | Separate release readiness, simulator controls, audit, reports, notifications, integrations, and security placeholders. |
 | 19 | Accessibility contrast/focus review | `safe_now` | Manual QA first; avoid new tooling until approved. |
-| 20 | Responsive table/mobile route pass | `needs_design_decision` | CSS breakpoints exist; product should approve compact table/card patterns. |
+| 20 | Responsive table/mobile route pass | `safe_now` | Completed foundational CSS and interaction pass in `HR-FE-02`; compact table-to-card substitutions still need product/design approval. |
 | 21 | Worker profile/detail routes | `needs_backend_contract` | Requires route model, API contract, and product scope for tabs/documents/contacts/compensation. |
 | 22 | Department and position create/edit/freeze | `needs_backend_contract` | Needs workflow and persistence contracts. |
 | 23 | Durable approval inbox and notification delivery | `needs_backend_contract` | Current stubs/read-only panels should remain guarded. |
@@ -62,7 +66,7 @@ The next frontend implementation sprint should focus on dense mobile route inter
 | Sprint | Recommended scope |
 | --- | --- |
 | `HR-FE-01` | Route-level refinement and enterprise usability polish: headings, actions, statuses, tables, modals, empty/loading/error states. |
-| `HR-FE-02` | Mobile/responsive table patterns after product/design approval. |
+| `HR-FE-02` | Completed mobile/responsive dense-route and table interaction polish without route, backend, package, or launch changes. |
 | `HR-FE-03` | Workflow modal consistency pass across workforce, payroll, time, benefits, talent, training, and planning. |
 | `HR-FE-04` | Administration, exports, reporting, integration, notification, and security placeholder hardening. |
 | `HR-FE-05` | Visual QA automation and screenshot refresh workflow if approved. |
@@ -81,3 +85,13 @@ The next frontend implementation sprint should focus on dense mobile route inter
 - Unavailable workflows are labeled with clear operational copy rather than hidden.
 - Build, preflight, backend tests, route smoke, and `git diff --check` are rerun.
 - `npm audit --audit-level=high` remains clean after the `HR-FRONTEND-SEC-00` package update.
+
+## Recommended HR-FE-03 Scope
+
+`HR-FE-03` should be a frontend-only workflow modal consistency sprint with the following acceptance criteria:
+
+- Existing preview and commit API contracts remain unchanged.
+- Workflow modal titles, intent notes, dependency messages, preview summaries, and result states use consistent operational copy.
+- Save and commit buttons remain disabled or guarded where backend, auth, or deployment support is unavailable.
+- No backend workflow logic, database schema, package, deployment, DNS, or launch-link changes are introduced.
+- Route smoke, npm audit, build, preflight, backend tests, and diff checks continue to pass.

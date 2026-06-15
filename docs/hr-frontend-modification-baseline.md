@@ -176,18 +176,42 @@ No deployment, DNS, launch activation, backend workflow logic, database schema, 
 
 Whitespace validation passed for both unstaged and staged diffs before commit.
 
+### HR-FE-02 Update
+
+`HR-FE-02` implemented frontend-only mobile dense-route and table usability polish in `app/frontend/src/styles.css`. The implementation added viewport overflow protections, stronger wrapping for route metadata and header controls, a horizontally scrollable grouped mobile navigation rail, tablet/mobile table overflow affordances, horizontally scrollable module tabs/selectors, stacked mobile row/modal actions, collapsed wide workflow form fields, and safer status/badge wrapping.
+
+Preserved boundaries:
+
+- No deployment, DNS, or `hr.teemails.com` activation.
+- No backend workflow logic, database schema, or API contract changes.
+- No package file, dependency, or UI library changes.
+- No unrelated dirty file changes.
+- Protected untracked `hr_data_expansion_result.md` remained unmodified and unstaged.
+
+Updated validation:
+
+| Command | Result |
+| --- | --- |
+| `.\.venv\Scripts\python.exe scripts\preflight_check.py` | Passed: `Preflight passed.` |
+| `.\.venv\Scripts\python.exe -m pytest` | Passed: 250 tests passed in 205.95s. |
+| `cd app\frontend; npm run build` | Passed under Vite `8.0.16`; large single JS chunk warning remains at 653.50 kB. |
+| `cd app\frontend; npm audit --audit-level=high` | Passed: found 0 vulnerabilities. |
+| `.\.venv\Scripts\python.exe scripts\start_app_service.py --check` | Passed: startup target `app.backend.main:app`, frontend serving enabled, `status=ok`. |
+| Local Vite preview route smoke | Passed for all manifest routes. |
+| `npm run check` | Not defined in `app/frontend/package.json`; no check script was invented. |
+
 ## UX Inventory
 
 | Area | Current observation | Recommended handling |
 | --- | --- | --- |
 | Navigation | All primary routes are visible and navigable. `/health` is an Administration alias. | Keep route labels stable; add polish only after preserving current route contract. |
 | Layout density | Dashboard is polished; operational pages are dense and table-heavy. | Improve scan hierarchy route by route without broad redesign. |
-| Mobile/responsive | CSS includes tablet and phone breakpoints, but dense tables require horizontal scroll. | Add responsive table affordances and compact summaries in a later focused sprint. |
+| Mobile/responsive | `HR-FE-02` strengthened tablet and phone behavior for the shell, nav, dense tables, tabs, action clusters, and workflow modals. Dense tables still use horizontal scroll rather than product-specific card substitutions. | Use later design/product approval for route-specific compact card alternatives. |
 | Empty/loading/error states | Shared `DataTable` and status components provide basic states; bespoke module tables vary. | Standardize wording and badge treatment for route-specific empty/error states. |
 | Disabled actions | Visual-only, backend-pending, and auth/RBAC-pending actions are guarded through modals or disabled buttons. | Preserve visible workflows; clarify "read-only", "visual only", and "requires backend contract" copy. |
-| Modal behavior | Most domains use preview/commit modals; generic action forms disable save when persistence is missing. | Normalize modal titles, dependency messages, preview summaries, and save button states. |
-| Tables | Shared and bespoke tables expose real source columns but vary in density and action placement. | Prioritize table scanability, sticky context, and action grouping. |
-| Status badges | `StatusBadge`, `status-pill`, readiness chips, and module-specific statuses are all used. | Create a shared status vocabulary before adding more statuses. |
+| Modal behavior | Most domains use preview/commit modals; generic action forms disable save when persistence is missing. `HR-FE-02` improved narrow-viewport modal padding, form stacking, and action sizing. | Normalize modal titles, dependency messages, preview summaries, and save button states in `HR-FE-03`. |
+| Tables | Shared and bespoke tables expose real source columns but vary in density and action placement. `HR-FE-02` improved table shell overflow, cell padding, touch scroll behavior, and mobile action stacking. | Prioritize route-specific scanability and optional compact summaries after design approval. |
+| Status badges | `StatusBadge`, `status-pill`, readiness chips, and module-specific statuses are all used. `HR-FE-02` reduced mobile overflow risk for badges and chips. | Continue converging on a shared status vocabulary before adding more statuses. |
 | Forms | Workflow modals are comprehensive but can be long and dependency-heavy. | Improve grouping, helper copy, and validation summaries without backend changes. |
 | Accessibility | Core semantic elements exist, but icon-only buttons, contrast, focus, and dense tables need manual QA. | Add an accessibility pass after route-level polish. |
 | Copy clarity | The app already labels offline preview and out-of-scope auth. Some module messages remain technical. | Rewrite user-facing blockers in operational language. |
