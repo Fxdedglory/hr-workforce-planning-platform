@@ -60,3 +60,5 @@ tree/*
 Thumbs.db
 .idea/
 .vscode/
+
+artifacts/
