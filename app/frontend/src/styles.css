@@ -2604,3 +2604,170 @@ select {
     justify-items: start;
   }
 }
+
+.hr-action-modal-backdrop {
+  align-items: center;
+  background: rgba(15, 23, 42, 0.58);
+  display: flex;
+  inset: 0;
+  justify-content: center;
+  padding: 1rem;
+  position: fixed;
+  z-index: 300;
+}
+
+.hr-action-modal-card {
+  background: #ffffff;
+  border: 1px solid var(--border-soft, #edf2f8);
+  border-radius: 22px;
+  box-shadow: 0 28px 80px rgba(15, 23, 42, 0.24);
+  display: grid;
+  gap: 1rem;
+  max-height: calc(100vh - 2rem);
+  max-width: 900px;
+  overflow: auto;
+  padding: 1.2rem;
+  width: min(900px, 100%);
+}
+
+.hr-action-modal-card::before {
+  background: var(--blue, #2563eb);
+  border-radius: 999px;
+  content: "";
+  display: block;
+  height: 4px;
+  width: 100%;
+}
+
+.hr-action-modal-header {
+  align-items: flex-start;
+  display: flex;
+  gap: 1rem;
+  justify-content: space-between;
+}
+
+.hr-action-modal-header h2 {
+  color: var(--navy, #172033);
+  font-size: 1.45rem;
+  line-height: 1.1;
+  margin: 0.1rem 0 0.35rem;
+}
+
+.hr-action-modal-header span {
+  color: var(--muted, #667085);
+  display: block;
+  line-height: 1.45;
+}
+
+.hr-action-eyebrow {
+  color: var(--blue, #2563eb);
+  font-size: 0.74rem;
+  font-weight: 950;
+  letter-spacing: 0.08em;
+  margin: 0 0 0.35rem;
+  text-transform: uppercase;
+}
+
+.hr-action-modal-grid {
+  display: grid;
+  gap: 0.9rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.hr-action-field {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.hr-action-field span {
+  color: var(--text, #172033);
+  font-size: 0.84rem;
+  font-weight: 850;
+}
+
+.hr-action-field input,
+.hr-action-field select,
+.hr-action-field textarea {
+  background: #ffffff;
+  border: 1px solid var(--border, #dde5f0);
+  border-radius: 12px;
+  color: var(--text, #172033);
+  min-height: 42px;
+  padding: 0.65rem 0.75rem;
+  width: 100%;
+}
+
+.hr-action-field textarea {
+  min-height: 96px;
+  resize: vertical;
+}
+
+.hr-action-field input:focus,
+.hr-action-field select:focus,
+.hr-action-field textarea:focus {
+  border-color: var(--blue, #2563eb);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+  outline: none;
+}
+
+.hr-action-modal-actions {
+  align-items: center;
+  display: flex;
+  gap: 0.65rem;
+  justify-content: flex-end;
+  margin-top: 1rem;
+}
+
+.hr-action-ghost-button {
+  background: #ffffff;
+  border: 1px solid var(--border, #dde5f0);
+  color: var(--text, #172033);
+}
+
+.hr-action-ghost-button:hover {
+  background: #f8fafd;
+  border-color: var(--border, #dde5f0);
+  color: var(--text, #172033);
+}
+
+.hr-action-toast {
+  background: #ffffff;
+  border: 1px solid var(--border-soft, #edf2f8);
+  border-left: 5px solid var(--blue, #2563eb);
+  border-radius: 16px;
+  bottom: 1rem;
+  box-shadow: 0 12px 34px rgba(23, 43, 77, 0.14);
+  display: grid;
+  gap: 0.2rem;
+  max-width: 520px;
+  padding: 0.85rem 1rem;
+  position: fixed;
+  right: 1rem;
+  z-index: 250;
+}
+
+.hr-action-toast strong {
+  color: var(--navy, #172033);
+}
+
+.hr-action-toast span {
+  color: var(--muted, #667085);
+  line-height: 1.4;
+}
+
+@media (max-width: 760px) {
+  .hr-action-modal-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .hr-action-modal-header,
+  .hr-action-modal-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .hr-action-toast {
+    left: 1rem;
+    max-width: none;
+  }
+}

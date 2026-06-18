@@ -1,5 +1,6 @@
 ﻿import { useEffect, useMemo, useState } from 'react';
 import { API_BASE_URL, HRIS_USER_ID, loadHrisData, sendHrEvent, getHrRecentEvents } from './api';
+import HrActionFormController from './hrActionForms.jsx';
 
 const sampleWorkers = [
   {
@@ -483,6 +484,7 @@ function App() {
     return (
       <>
         <PortfolioRibbon />
+        <HrActionFormController />
         <LoginScreen onSubmit={signIn} />
       </>
     );
@@ -491,6 +493,7 @@ function App() {
   return (
     <>
       <PortfolioRibbon />
+      <HrActionFormController />
       <div className="hr-shell">
       <Sidebar path={routePath} navigate={navigate} signOut={signOut} />
 
