@@ -92,6 +92,11 @@ export function sendHrEvent(event) {
   });
 }
 
+
+export async function getHrRecentEvents(limit = 25) {
+  return getJson(`/api/hr/events/recent?limit=${encodeURIComponent(limit)}`);
+}
+
 export async function loadHrisData() {
   const keys = Object.keys(endpoints);
   const results = await Promise.all(keys.map(loadEndpoint));

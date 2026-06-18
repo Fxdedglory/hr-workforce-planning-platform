@@ -1,5 +1,5 @@
 ﻿import { useEffect, useMemo, useState } from 'react';
-import { API_BASE_URL, HRIS_USER_ID, loadHrisData, sendHrEvent } from './api';
+import { API_BASE_URL, HRIS_USER_ID, loadHrisData, sendHrEvent, getHrRecentEvents } from './api';
 
 const sampleWorkers = [
   {
@@ -3077,6 +3077,25 @@ function AddSavedReportModal({ domains, selectedDomain, onClose, onCreateReport 
 
 function AdministrationPage({ errors }) {
   const [activeTab, setActiveTab] = useState('overview');
+  const [lakeEvents, setLakeEvents] = useState([]);
+  const [lakeEventsStatus, setLakeEventsStatus] = useState('Loading data lake events');
+
+  function loadRecentLakeEvents() {
+    setLakeEventsStatus('Loading data lake events');
+
+    getHrRecentEvents(20)
+      .then((payload) => {
+        setLakeEvents(Array.isArray(payload?.events) ? payload.events : []);
+        setLakeEventsStatus('Loaded');
+      })
+      .catch((error) => {
+        setLakeEventsStatus(error?.message || 'Could not load recent events');
+      });
+  }
+
+  useEffect(() => {
+    loadRecentLakeEvents();
+  }, []);
   const [userSearch, setUserSearch] = useState('');
   const [auditSearch, setAuditSearch] = useState('');
   const [selectedUser, setSelectedUser] = useState(null);
@@ -3351,14 +3370,22 @@ function AdministrationPage({ errors }) {
       </div>
 
       {activeTab === 'overview' && (
-        <AdminOverview
-          users={users}
-          roles={roles}
-          integrations={integrations}
-          auditEvents={auditEvents}
-          errorCount={errorCount}
-          setActiveTab={setActiveTab}
-        />
+        <>
+          <AdminOverview
+            users={users}
+            roles={roles}
+            integrations={integrations}
+            auditEvents={auditEvents}
+            errorCount={errorCount}
+            setActiveTab={setActiveTab}
+          />
+
+          <HrDataLakeEventsPanel
+            events={lakeEvents}
+            status={lakeEventsStatus}
+            onRefresh={loadRecentLakeEvents}
+          />
+        </>
       )}
 
       {activeTab === 'users' && (
@@ -3410,6 +3437,46 @@ function AdministrationPage({ errors }) {
         />
       )}
     </section>
+  );
+}
+
+function HrDataLakeEventsPanel({ events, status, onRefresh }) {
+  return (
+    <Card title="Data Lake Events">
+      <div className="lake-events-header">
+        <div>
+          <p className="muted">
+            Recent HR domain events written to the Azure data lake through the HR App Service managed identity.
+          </p>
+          <span className="status-pill info">{status}</span>
+        </div>
+
+        <button type="button" onClick={onRefresh}>Refresh Events</button>
+      </div>
+
+      {events.length === 0 ? (
+        <div className="empty-state">
+          <strong>No recent events returned yet.</strong>
+          <span>Interact with Workers, Positions, PTO, Payroll, Benefits, Reports, or Administration to generate events.</span>
+        </div>
+      ) : (
+        <div className="lake-events-list">
+          {events.slice(0, 10).map((event, index) => (
+            <div className="lake-event-row" key={event.event_id || event.blob_name || index}>
+              <div>
+                <strong>{event.event_type || 'hr.event'}</strong>
+                <span>{event.blob_name || event.aggregate_id || event.event_id}</span>
+              </div>
+
+              <div className="lake-event-meta">
+                <StatusPill status={event.sensitivity_classification || 'public_internal'} />
+                <small>{event.received_at || event.occurred_at || 'recent'}</small>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
   );
 }
 
