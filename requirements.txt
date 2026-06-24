@@ -7,4 +7,4 @@ httpx==0.28.1
 psycopg[binary]==3.2.3
 pyarrow>=23.0.1,<24.0.0
 azure-identity>=1.17.0,<2.0.0
-azure-storage-blob>=12.20.0,<13.0.0
+azure-storage-blob>=12.30.0,<13.0.0
